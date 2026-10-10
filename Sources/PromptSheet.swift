@@ -50,14 +50,6 @@ struct PromptSheet: View {
                             }
                         }
                     }
-                    Section("Image") {
-                        field("File", row.n)
-                        field("Seed", str(info["seed"]))
-                        field("Mix id", str(info["mix_id"]))
-                        field("Character", str(info["character"]))
-                        field("Prompt id", str(info["prompt_id"]))
-                        if !row.labels.isEmpty { field("Labels", row.labels.joined(separator: ", ")) }
-                    }
                     ForEach(blocks(info)) { b in
                         Section(b.title) {
                             VStack(alignment: .leading, spacing: 6) {
@@ -71,6 +63,14 @@ struct PromptSheet: View {
                                 }
                             }
                         }
+                    }
+                    Section("Image") {
+                        field("File", row.n)
+                        field("Seed", str(info["seed"]))
+                        field("Mix id", str(info["mix_id"]))
+                        field("Character", str(info["character"]))
+                        field("Prompt id", str(info["prompt_id"]))
+                        if !row.labels.isEmpty { field("Labels", row.labels.joined(separator: ", ")) }
                     }
                 }
             }

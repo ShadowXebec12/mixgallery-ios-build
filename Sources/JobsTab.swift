@@ -593,7 +593,7 @@ struct JobsTab: View {
                 control("Run", "run", true)
                 control("Stop", "stop", false)
                 control("Resume", "resume", false)
-                control("Clear queue", "clearqueue", false)
+                control("Clear", "clearqueue", false)
             }
         }
         .padding(.vertical, 4)
@@ -603,7 +603,7 @@ struct JobsTab: View {
         Button {
             Task { await store.run(cmd, [:], title: title); await refresh() }
         } label: {
-            Text(title).font(.footnote.weight(.semibold)).frame(maxWidth: .infinity)
+            Text(title).font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity)
         }
         .buttonStyle(.bordered)
         .tint(prominent ? .blue : (cmd == "stop" ? .red : .gray))
