@@ -22,6 +22,8 @@ jobs:
           name: MixGallery-ipa
           path: MixGallery.ipa
   uitest:
+    # simulator tests cost macOS minutes: run them only when asked ("[uitest]" in the commit message, or manually)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[uitest]')
     runs-on: macos-15
     timeout-minutes: 45
     steps:

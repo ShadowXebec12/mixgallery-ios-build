@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Filters (same parameters the web gallery sends)
 
-struct FilterState: Hashable {
+struct FilterState: Hashable, Codable {
     var include: [String] = []   // label include (all must match)
     var exclude: [String] = []   // label exclude
     var chars: [String] = []
@@ -10,6 +10,11 @@ struct FilterState: Hashable {
     var styles: [String] = []
     var mixes: [String] = []
     var chunks: [String] = []
+    var qt: [String] = []        // quick-tag lists the image must be in
+    var qtExclude: [String] = [] // quick-tag lists the image must not be in
+    var pids: [String] = []      // prompt ids (prefix picks the tier, like the web gallery)
+    var nameq = ""               // filename contains (global search)
+    var hashq = ""               // signed_hash contains (global search)
     var fav = false
     var dateFrom = ""
     var dateTo = ""
@@ -17,7 +22,9 @@ struct FilterState: Hashable {
 
     var activeCount: Int {
         include.count + exclude.count + chars.count + series.count + styles.count + mixes.count
-            + chunks.count + (fav ? 1 : 0) + (dateFrom.isEmpty ? 0 : 1) + (dateTo.isEmpty ? 0 : 1)
+            + chunks.count + qt.count + qtExclude.count + pids.count
+            + (nameq.isEmpty ? 0 : 1) + (hashq.isEmpty ? 0 : 1)
+            + (fav ? 1 : 0) + (dateFrom.isEmpty ? 0 : 1) + (dateTo.isEmpty ? 0 : 1)
     }
 
     var isActive: Bool { activeCount > 0 || !sort.isEmpty }
@@ -31,24 +38,59 @@ struct FilterState: Hashable {
         styles.forEach { o.append(("style", $0)) }
         mixes.forEach { o.append(("mix", $0)) }
         chunks.forEach { o.append(("chunk", $0)) }
+        qt.forEach { o.append(("qt", $0)) }
+        qtExclude.forEach { o.append(("qt_exclude", $0)) }
+        pids.forEach { o.append(("pid", $0)) }
+        if !nameq.isEmpty { o.append(("nameq", nameq)) }
+        if !hashq.isEmpty { o.append(("hashq", hashq)) }
         if fav { o.append(("fav", "1")) }
         if !dateFrom.isEmpty { o.append(("date_from", dateFrom)) }
         if !dateTo.isEmpty { o.append(("date_to", dateTo)) }
         if !sort.isEmpty { o.append(("sort", sort)) }
         return o
     }
+
+    /// Short human summary for bookmarks and the title bar.
+    var summary: String {
+        var parts: [String] = []
+        if !nameq.isEmpty { parts.append("name: " + nameq) }
+        if !hashq.isEmpty { parts.append("hash: " + hashq) }
+        if !pids.isEmpty { parts.append("prompt " + pids.joined(separator: ",")) }
+        if !include.isEmpty { parts.append("+" + include.joined(separator: " +")) }
+        if !exclude.isEmpty { parts.append("-" + exclude.joined(separator: " -")) }
+        if !chars.isEmpty { parts.append(chars.joined(separator: ", ")) }
+        if !series.isEmpty { parts.append(series.joined(separator: ", ")) }
+        if !mixes.isEmpty { parts.append("mix " + mixes.joined(separator: ",")) }
+        if !chunks.isEmpty { parts.append(chunks.joined(separator: ", ")) }
+        if !styles.isEmpty { parts.append(styles.joined(separator: ", ")) }
+        if !qt.isEmpty { parts.append("qt " + qt.joined(separator: ",")) }
+        if !qtExclude.isEmpty { parts.append("not " + qtExclude.joined(separator: ",")) }
+        if fav { parts.append("favs") }
+        if !dateFrom.isEmpty || !dateTo.isEmpty { parts.append(dateFrom + ".." + dateTo) }
+        if !sort.isEmpty { parts.append("sort " + sort) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// The six fixed quick-tag lists (same keys as the server's QUICKTAG_FILES).
+enum QuickTags {
+    static let all: [(key: String, title: String)] = [
+        ("bad", "Bad"), ("average", "Average"), ("no_name", "No name"),
+        ("cref", "Cref"), ("i2i_only", "i2i only"), ("watermark", "Watermark"),
+    ]
 }
 
 // MARK: - What the grid is showing
 
-struct Source: Hashable {
-    enum Kind: String, Hashable { case album, label, mix, query }
+struct Source: Hashable, Codable {
+    enum Kind: String, Hashable, Codable { case album, label, mix, query, global, paths }
 
     var kind: Kind
     var name: String
     var pose: String? = nil      // label scoped to one album
     var v3 = false
     var filter = FilterState()
+    var paths: [String] = []     // kind == .paths: an explicit list of images (mix samples, wiki tag samples)
 
     var title: String {
         switch kind {
@@ -56,6 +98,10 @@ struct Source: Hashable {
         case .label: return "# " + name + (pose.map { " in " + $0 } ?? "")
         case .mix: return "mix " + name
         case .query: return name
+        case .global:
+            let s = filter.summary
+            return s.isEmpty ? (v3 ? "All V3 albums" : "All albums") : s
+        case .paths: return name
         }
     }
 
@@ -67,7 +113,7 @@ struct Source: Hashable {
         }
     }
 
-    var supportsFilters: Bool { kind == .album || kind == .label }
+    var supportsFilters: Bool { kind == .album || kind == .label || kind == .global }
 }
 
 private func oneShot(_ q: String, _ page: Int) async throws -> ([Row], Int) {
@@ -92,10 +138,20 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
         items += f.items()
         let r = try await API.get(RowsResponse.self, "/labelfilter", items: items)
         return (r.rows, r.total ?? r.rows.count)
+    case .global:
+        var items: [(String, String)] = [("page", String(page)), ("per", "400")]
+        items += s.filter.items()
+        // v4.5 routes a series search through its own grouped endpoint, exactly like the web gallery
+        let path = s.v3 ? "/v3globalfilter" : (s.filter.series.isEmpty ? "/globalfilter" : "/seriesfilter")
+        let r = try await API.get(RowsResponse.self, path, items: items)
+        return (r.rows, r.total ?? r.rows.count)
     case .mix:
         return try await oneShot("mix:" + s.name, page)
     case .query:
         return try await oneShot(s.name, page)
+    case .paths:
+        if page > 0 { return ([], 0) }
+        return (s.paths.map { Row(path: $0) }, s.paths.count)
     }
 }
 
@@ -134,6 +190,10 @@ func fetchFacets(_ s: Source) async throws -> FacetsResponse {
     case .label:
         items = [("label", s.name), ("source", "label")]
         if let p = s.pose { items.append(("pose", p)) }
+    case .global:
+        // counting every album at once is only sensible once something narrows it
+        if !s.filter.isActive { return FacetsResponse() }
+        items = [("source", "global")]
     default:
         return FacetsResponse()
     }
@@ -156,7 +216,9 @@ final class LabelCatalog: ObservableObject {
         if loadedV3 == v3 { return }
         do {
             let r = try await API.get(LabelsResponse.self, v3 ? "/v3labels" : "/labels", ["counts": "1"])
-            names = r.all
+            var all = Set(r.all)
+            for k in (r.counts ?? [:]).keys { all.insert(k) }
+            names = all.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             meta = Set((r.meta ?? []).map { $0.lowercased() })
             loadedV3 = v3
         } catch {
@@ -172,9 +234,12 @@ final class LabelCatalog: ObservableObject {
 @MainActor
 final class RatingsStore: ObservableObject {
     static let shared = RatingsStore()
+    @Published private(set) var version = 0
     private(set) var stars: [String: Int] = [:]
     private(set) var favs: Set<String> = []
     private(set) var favsV3: Set<String> = []
+    private(set) var favMixes: Set<String> = []
+    private(set) var favMixesV3: Set<String> = []
 
     func refresh() async {
         guard let any = try? await API.getAny("/fav"), let d = any as? [String: Any] else { return }
@@ -190,14 +255,77 @@ final class RatingsStore: ObservableObject {
         }
         favs = keys(d["images"])
         favsV3 = keys(d["images_v3"])
+        favMixes = keys(d["mixes"])
+        favMixesV3 = keys(d["mixes_v3"])
+        version += 1
     }
 
     func star(_ path: String, fallback: Int?) -> Int { stars[path] ?? fallback ?? 0 }
     func isFav(_ path: String, v3: Bool) -> Bool { (v3 ? favsV3 : favs).contains(path) }
+    func isFavMix(_ name: String, v3: Bool) -> Bool { (v3 ? favMixesV3 : favMixes).contains(name) }
 
-    func setStar(_ path: String, _ v: Int) { stars[path] = v }
+    func setStar(_ path: String, _ v: Int) { stars[path] = v; version += 1 }
+
     func setFav(_ path: String, v3: Bool, on: Bool) {
         if v3 { if on { favsV3.insert(path) } else { favsV3.remove(path) } }
         else { if on { favs.insert(path) } else { favs.remove(path) } }
+        version += 1
+    }
+
+    func setFavMix(_ name: String, v3: Bool, on: Bool) {
+        if v3 { if on { favMixesV3.insert(name) } else { favMixesV3.remove(name) } }
+        else { if on { favMixes.insert(name) } else { favMixes.remove(name) } }
+        version += 1
+    }
+}
+
+// MARK: - Bookmarks (saved views) and pinned filters
+
+@MainActor
+final class BookmarkStore: ObservableObject {
+    static let shared = BookmarkStore()
+    private static let key = "view_bookmarks"
+    private static let cap = 30
+    @Published private(set) var items: [Source] = []
+
+    init() {
+        if let d = UserDefaults.standard.data(forKey: Self.key),
+           let a = try? JSONDecoder().decode([Source].self, from: d) {
+            items = a
+        }
+    }
+
+    private func save() {
+        if let d = try? JSONEncoder().encode(Array(items.prefix(Self.cap))) {
+            UserDefaults.standard.set(d, forKey: Self.key)
+        }
+    }
+
+    func contains(_ s: Source) -> Bool { items.contains(s) }
+
+    func toggle(_ s: Source) {
+        if let i = items.firstIndex(of: s) { items.remove(at: i) }
+        else { items.insert(s, at: 0); items = Array(items.prefix(Self.cap)) }
+        save()
+    }
+
+    func remove(at offsets: IndexSet) {
+        for i in offsets.sorted(by: >) where i < items.count { items.remove(at: i) }
+        save()
+    }
+}
+
+enum PinnedFilters {
+    private static let key = "pinned_filters"
+
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: "pinFilters") }
+
+    static func save(_ f: FilterState) {
+        if let d = try? JSONEncoder().encode(f) { UserDefaults.standard.set(d, forKey: key) }
+    }
+
+    static func load() -> FilterState? {
+        guard isOn, let d = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(FilterState.self, from: d)
     }
 }

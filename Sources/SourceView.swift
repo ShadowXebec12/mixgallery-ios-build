@@ -1,0 +1,594 @@
+import SwiftUI
+
+// MARK: - Paged grid model
+
+@MainActor
+final class GridModel: ObservableObject {
+    @Published var rows: [Row] = []
+    @Published var total = 0
+    @Published var loading = false
+    @Published var error: String?
+    private var page = 0
+    private var done = false
+    private let fetch: (Int) async throws -> ([Row], Int)
+
+    init(fetch: @escaping (Int) async throws -> ([Row], Int)) { self.fetch = fetch }
+
+    func loadFirst() async {
+        guard rows.isEmpty, !loading else { return }
+        await run()
+    }
+
+    func loadMore() {
+        guard !loading, !done else { return }
+        Task { await run() }
+    }
+
+    private func run() async {
+        loading = true
+        defer { loading = false }
+        do {
+            let (r, t) = try await fetch(page)
+            total = t
+            if r.isEmpty {
+                done = true
+            } else {
+                rows.append(contentsOf: r)
+                page += 1
+                if rows.count >= t { done = true }
+            }
+        } catch {
+            self.error = error.localizedDescription
+            done = true
+        }
+    }
+}
+
+struct Opened: Identifiable {
+    let index: Int
+    var autoplay = false
+    var id: String { "\(index)-\(autoplay)" }
+}
+
+// MARK: - A source's screen: filter chips + grid + toolbar (filters, select, view options)
+
+struct SourceView: View {
+    @Binding var source: Source
+    var onOpenMixCards: (() -> Void)? = nil
+
+    @State private var selecting = false
+    @State private var autoplay = false
+    @State private var showFilters = false
+    @State private var showAlbumInfo = false
+    @AppStorage("thumbShape") private var shapeRaw = ThumbShape.tall.rawValue
+    @AppStorage("columns") private var columns = 3
+    @AppStorage("tileButtons") private var tileButtons = false
+    @AppStorage("showCount") private var showCount = true
+    @AppStorage("pinFilters") private var pinFilters = false
+    @ObservedObject private var bookmarks = BookmarkStore.shared
+
+    private var shape: ThumbShape { ThumbShape(rawValue: shapeRaw) ?? .tall }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if source.filter.isActive { FilterChips(filter: $source.filter) }
+            GridScreen(source: source, shape: shape, columns: columns, tileButtons: tileButtons, showCount: showCount,
+                       selecting: $selecting, autoplay: $autoplay)
+                .id(source)
+        }
+        .navigationTitle(source.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if source.supportsFilters {
+                    Button { showFilters = true } label: {
+                        Image(systemName: source.filter.isActive ? "line.3.horizontal.decrease.circle.fill"
+                                                                 : "line.3.horizontal.decrease.circle")
+                    }
+                    .accessibilityIdentifier("toolbar-filters")
+                }
+                Button { selecting.toggle() } label: {
+                    Image(systemName: selecting ? "checkmark.circle.fill" : "checkmark.circle")
+                }
+                .accessibilityIdentifier("toolbar-select")
+                viewOptions
+            }
+        }
+        .sheet(isPresented: $showFilters) {
+            FilterSheet(source: source) { s in
+                source = s
+                if pinFilters { PinnedFilters.save(s.filter) }
+            }
+        }
+        .sheet(isPresented: $showAlbumInfo) {
+            if let a = source.albumName {
+                NavigationStack { AlbumWikiView(album: a, labels: source.filter.include, embedded: true) }
+            }
+        }
+        .onChange(of: source) { _ in selecting = false }
+    }
+
+    /// The top-right settings popup: card view and the other view options.
+    private var viewOptions: some View {
+        Menu {
+            Picker("Thumbnails", selection: $shapeRaw) {
+                ForEach(ThumbShape.allCases) { s in Label(s.title, systemImage: s.symbol).tag(s.rawValue) }
+            }
+            Picker("Columns", selection: $columns) {
+                ForEach(1...8, id: \.self) { n in Text("\(n) columns").tag(n) }
+            }
+            .pickerStyle(.menu)
+            Toggle("Buttons over images", isOn: $tileButtons)
+            Toggle("Show image count", isOn: $showCount)
+            if let open = onOpenMixCards {
+                Button { open() } label: { Label("Mix card view", systemImage: "square.grid.2x2") }
+            }
+            Divider()
+            Button { autoplay = true } label: { Label("Slideshow", systemImage: "play.rectangle") }
+            Button { bookmarks.toggle(source) } label: {
+                Label(bookmarks.contains(source) ? "Remove bookmark" : "Bookmark this view",
+                      systemImage: bookmarks.contains(source) ? "bookmark.fill" : "bookmark")
+            }
+            Toggle("Keep filters when switching albums", isOn: $pinFilters)
+            if source.albumName != nil {
+                Button { showAlbumInfo = true } label: { Label("Album tags and random prompt", systemImage: "info.circle") }
+            }
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+        }
+        .accessibilityIdentifier("toolbar-view")
+    }
+}
+
+// MARK: - Active filter chips (tap the x to drop one)
+
+struct FilterChips: View {
+    @Binding var filter: FilterState
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(filter.include, id: \.self) { v in chip("+ " + v, .green) { filter.include.removeAll { $0 == v } } }
+                ForEach(filter.exclude, id: \.self) { v in chip("- " + v, .red) { filter.exclude.removeAll { $0 == v } } }
+                ForEach(filter.chars, id: \.self) { v in chip(v, .gray) { filter.chars.removeAll { $0 == v } } }
+                ForEach(filter.series, id: \.self) { v in chip(v, .gray) { filter.series.removeAll { $0 == v } } }
+                ForEach(filter.mixes, id: \.self) { v in chip("mix " + v, .gray) { filter.mixes.removeAll { $0 == v } } }
+                ForEach(filter.chunks, id: \.self) { v in chip(v, .gray) { filter.chunks.removeAll { $0 == v } } }
+                ForEach(filter.styles, id: \.self) { v in chip(v, .gray) { filter.styles.removeAll { $0 == v } } }
+                ForEach(filter.qt, id: \.self) { v in chip("tag " + v, .green) { filter.qt.removeAll { $0 == v } } }
+                ForEach(filter.qtExclude, id: \.self) { v in chip("not " + v, .red) { filter.qtExclude.removeAll { $0 == v } } }
+                ForEach(filter.pids, id: \.self) { v in chip("prompt " + v, .gray) { filter.pids.removeAll { $0 == v } } }
+                if !filter.nameq.isEmpty { chip("name: " + filter.nameq, .gray) { filter.nameq = "" } }
+                if !filter.hashq.isEmpty { chip("hash: " + filter.hashq, .gray) { filter.hashq = "" } }
+                if filter.fav { chip("favorites", .gray) { filter.fav = false } }
+                if !filter.dateFrom.isEmpty || !filter.dateTo.isEmpty {
+                    chip(filter.dateFrom + " .. " + filter.dateTo, .gray) { filter.dateFrom = ""; filter.dateTo = "" }
+                }
+                if !filter.sort.isEmpty { chip("sort " + filter.sort, .gray) { filter.sort = "" } }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+        }
+        .background(Color(white: 0.07))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("filter-chips")
+    }
+
+    private func chip(_ text: String, _ tint: Color, _ remove: @escaping () -> Void) -> some View {
+        Button(action: remove) {
+            HStack(spacing: 5) {
+                Text(text).lineLimit(1)
+                Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(tint == .green ? Color(red: 0.12, green: 0.37, blue: 0.18)
+                        : (tint == .red ? Color(red: 0.48, green: 0.14, blue: 0.14) : Color.white.opacity(0.14)),
+                        in: Capsule())
+            .foregroundColor(.white)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("chip-" + text)
+    }
+}
+
+// MARK: - Grid + selection + batch actions
+
+struct GridScreen: View {
+    let source: Source
+    let shape: ThumbShape
+    let columns: Int
+    let tileButtons: Bool
+    let showCount: Bool
+    @Binding var selecting: Bool
+    @Binding var autoplay: Bool
+
+    @StateObject private var model: GridModel
+    @ObservedObject private var ratings = RatingsStore.shared
+    @State private var opened: Opened?
+    @State private var selected: Set<Int> = []
+    @State private var toast: String?
+    @State private var showLabelPicker = false
+    @State private var showRemoveLabelPicker = false
+    @State private var showAlbumPicker = false
+    @State private var showGen = false
+
+    init(source: Source, shape: ThumbShape, columns: Int, tileButtons: Bool, showCount: Bool,
+         selecting: Binding<Bool>, autoplay: Binding<Bool>) {
+        self.source = source
+        self.shape = shape
+        self.columns = columns
+        self.tileButtons = tileButtons
+        self.showCount = showCount
+        _selecting = selecting
+        _autoplay = autoplay
+        _model = StateObject(wrappedValue: GridModel(fetch: { page in try await fetchPage(source, page) }))
+    }
+
+    var body: some View {
+        ZStack {
+            GridRepresentable(rows: model.rows,
+                              shape: shape,
+                              columns: columns,
+                              tileButtons: tileButtons,
+                              isV3: source.v3,
+                              ratingsVersion: ratings.version,
+                              selecting: selecting,
+                              selected: $selected,
+                              onOpen: { i in opened = Opened(index: i) },
+                              onNearEnd: { model.loadMore() },
+                              onBeginSelect: { i in selected.insert(i); selecting = true },
+                              onFavToggle: { i in toggleFav(i) })
+            if model.rows.isEmpty {
+                if let e = model.error {
+                    Text(e).foregroundColor(.secondary).multilineTextAlignment(.center).padding()
+                } else if model.loading {
+                    ProgressView()
+                } else {
+                    Text("No images").foregroundColor(.secondary)
+                }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            VStack(spacing: 8) {
+                if showCount && model.total > 0 && !selecting {
+                    Text("\(model.rows.count.formatted()) / \(model.total.formatted())")
+                        .font(.caption2.monospacedDigit())
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("grid-count")
+                }
+                if selecting { batchBar }
+            }
+            .padding(.bottom, 8)
+        }
+        .overlay(alignment: .top) {
+            if let t = toast {
+                Text(t).font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.top, 8)
+                    .accessibilityIdentifier("grid-toast")
+                    .allowsHitTesting(false)
+            }
+        }
+        .task {
+            await model.loadFirst()
+            await ratings.refresh()
+        }
+        .onChange(of: selecting) { on in if !on { selected = [] } }
+        .onChange(of: autoplay) { on in
+            guard on else { return }
+            if !model.rows.isEmpty { opened = Opened(index: selected.min() ?? 0, autoplay: true) }
+            autoplay = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .genStatus)) { n in
+            if opened == nil, let t = n.userInfo?["text"] as? String { show(t) }
+        }
+        .fullScreenCover(item: $opened) { o in
+            ViewerRepresentable(rows: model.rows, start: o.index, isV3: source.v3, autoplay: o.autoplay,
+                                pose: source.albumName ?? "", selected: selected,
+                                onSelectionChanged: { s in
+                                    selected = s
+                                    if !s.isEmpty { selecting = true }
+                                },
+                                onClose: { opened = nil })
+                .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showLabelPicker) {
+            LabelPickerSheet(v3: source.v3, title: "Add label") { label in batchLabel(label, "add") }
+        }
+        .sheet(isPresented: $showRemoveLabelPicker) {
+            LabelPickerSheet(v3: source.v3, title: "Remove label") { label in batchLabel(label, "remove") }
+        }
+        .sheet(isPresented: $showAlbumPicker) {
+            AlbumPickerSheet { names in batchImmich(names) }
+        }
+        .sheet(isPresented: $showGen) {
+            GenSheet(rows: selectedRows, pose: source.albumName ?? "", v3: source.v3) { msg in show(msg) }
+        }
+    }
+
+    // MARK: batch bar (button order comes from Settings > Order)
+
+    private var batchBar: some View {
+        VStack(spacing: 6) {
+            Text("\(selected.count) selected").font(.footnote.weight(.semibold))
+                .accessibilityIdentifier("batch-count")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(OrderList.batchActions.current, id: \.self) { id in batchItem(id) }
+                }
+                .padding(.horizontal, 12)
+            }
+        }
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.horizontal, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("batch-bar")
+    }
+
+    @ViewBuilder
+    private func batchItem(_ id: String) -> some View {
+        switch id {
+        case "selectAll": chip("Select all", "checkmark.circle") { selected = Set(0..<model.rows.count) }
+        case "clear": chip("Clear", "xmark.circle") { selected = [] }
+        case "copy":
+            Menu {
+                Button("Copy filenames") { copyJoined { $0.n } }
+                Button("Copy paths") { copyJoined { $0.p } }
+                Button("Copy hashes") { copyJoined { $0.h ?? "" } }
+            } label: { chipLabel("Copy", "doc.on.doc") }
+                .accessibilityIdentifier("batch-Copy")
+        case "fav": chip("Fav", "heart") { batchFav(true) }
+        case "rate":
+            Menu {
+                ForEach([5, 4, 3, 2, 1], id: \.self) { n in
+                    Button(String(repeating: "★", count: n)) { batchRate(n) }
+                }
+                Button("Clear rating") { batchRate(0) }
+            } label: { chipLabel("Rate", "star") }
+                .accessibilityIdentifier("batch-Rate")
+        case "quickTag":
+            Menu {
+                ForEach(QuickTags.all, id: \.key) { q in Button(q.title) { batchQuickTag(q.key) } }
+            } label: { chipLabel("Quick tag", "tag") }
+                .accessibilityIdentifier("batch-QuickTag")
+        case "label": chip("Label...", "tag.circle") { showLabelPicker = true }
+        case "removeLabel": chip("Remove label...", "tag.slash") { showRemoveLabelPicker = true }
+        case "gen":
+            Menu {
+                Button("Regen") { batchGen(.regen) }
+                if !source.v3 { Button("Regen actual") { batchGen(.actual) } }
+                Button("i2i " + String(format: "%.2f", GenDefaults.i2iStrength)) { batchGen(.i2i) }
+                Button("Generate with options...") { if selected.isEmpty { show("Nothing selected") } else { showGen = true } }
+            } label: { chipLabel("Generate", "wand.and.stars") }
+                .accessibilityIdentifier("batch-Generate")
+        case "queueJob": chip("Queue for job", "tray.and.arrow.down") {
+            let n = JobQueue.shared.add(selectedRows.map { $0.p })
+            show("Queued \(n) for a job (\(JobQueue.shared.paths.count) total)")
+        }
+        case "immich": chip("Immich...", "photo.on.rectangle.angled") { showAlbumPicker = true }
+        case "pcClip": chip("PC clip", "desktopcomputer") { batchPcClip() }
+        case "save": chip("Save", "square.and.arrow.down") { batch("Save") { r in try await PhotoSaver.save(path: r.p) } }
+        case "done": chip("Done", "checkmark") { selecting = false }
+        default: EmptyView()
+        }
+    }
+
+    private func chipLabel(_ title: String, _ symbol: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+            Text(title)
+        }
+        .font(.footnote.weight(.semibold))
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Color.white.opacity(0.12), in: Capsule())
+    }
+
+    private func chip(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { chipLabel(title, symbol) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("batch-" + title)
+    }
+
+    // MARK: actions
+
+    private var selectedRows: [Row] {
+        selected.sorted().compactMap { $0 < model.rows.count ? model.rows[$0] : nil }
+    }
+
+    private func show(_ t: String) {
+        toast = t
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) { if toast == t { toast = nil } }
+    }
+
+    private func toggleFav(_ i: Int) {
+        guard i < model.rows.count else { return }
+        let r = model.rows[i]
+        let v3 = source.v3
+        let now = !ratings.isFav(r.p, v3: v3)
+        ratings.setFav(r.p, v3: v3, on: now)
+        Task { @MainActor in
+            do { try await API.postJSON("/fav", ["kind": v3 ? "images_v3" : "images", "key": r.p, "on": now]) }
+            catch { ratings.setFav(r.p, v3: v3, on: !now); show("Fav failed: " + error.localizedDescription) }
+        }
+    }
+
+    private func copyJoined(_ f: (Row) -> String) {
+        let rs = selectedRows
+        guard !rs.isEmpty else { show("Nothing selected"); return }
+        Clip.copy(rs.map(f).filter { !$0.isEmpty }.joined(separator: "\n"))
+        show("Copied \(rs.count)")
+    }
+
+    private func batch(_ title: String, _ op: @escaping (Row) async throws -> Void) {
+        let rs = selectedRows
+        guard !rs.isEmpty else { show("Nothing selected"); return }
+        Task { @MainActor in
+            var failed = 0
+            var lastErr = ""
+            for (i, r) in rs.enumerated() {
+                show("\(title) \(i + 1)/\(rs.count)")
+                do { try await op(r) } catch { failed += 1; lastErr = error.localizedDescription }
+            }
+            show(failed == 0 ? "\(title): \(rs.count) done" : "\(title): \(rs.count - failed) done, \(failed) failed (\(lastErr))")
+        }
+    }
+
+    private func batchFav(_ on: Bool) {
+        let v3 = source.v3
+        batch("Fav") { r in
+            try await API.postJSON("/fav", ["kind": v3 ? "images_v3" : "images", "key": r.p, "on": on])
+            await MainActor.run { RatingsStore.shared.setFav(r.p, v3: v3, on: on) }
+        }
+    }
+
+    private func batchRate(_ n: Int) {
+        batch(n == 0 ? "Clear rating" : "Rate \(n)") { r in
+            try await API.postJSON("/rate", ["path": r.p, "value": n])
+            await MainActor.run { RatingsStore.shared.setStar(r.p, n) }
+        }
+    }
+
+    private func batchQuickTag(_ key: String) {
+        let v3 = source.v3
+        batch("Tag " + key) { r in
+            try await API.postJSON("/quicktag_append", ["path": r.p, "list": key, "v3": v3])
+        }
+    }
+
+    private func batchLabel(_ label: String, _ op: String) {
+        batch((op == "add" ? "Label " : "Unlabel ") + label) { r in
+            try await API.postJSON("/label", ["path": r.p, "label": label, "op": op])
+        }
+    }
+
+    private func batchGen(_ preset: GenOptions.Preset) {
+        let rs = selectedRows
+        guard !rs.isEmpty else { show("Nothing selected"); return }
+        var o = GenOptions()
+        o.preset = preset
+        let pose = source.albumName ?? ""
+        show("\(preset.title): sending \(rs.count)...")
+        Task { @MainActor in show(await GenService.send(rows: rs, pose: pose, opts: o)) }
+    }
+
+    private func batchImmich(_ albums: [String]) {
+        let paths = selectedRows.map { $0.p }
+        guard !paths.isEmpty, !albums.isEmpty else { show("Nothing selected"); return }
+        show("Immich: sending \(paths.count)...")
+        Task { @MainActor in
+            do {
+                // 25 per request, like the web gallery
+                var i = 0
+                while i < paths.count {
+                    let slice = Array(paths[i..<min(i + 25, paths.count)])
+                    try await API.postJSON("/immich_add_paths", ["paths": slice, "albums": albums], timeout: 180)
+                    i += 25
+                }
+                show("Immich: \(paths.count) added to \(albums.joined(separator: ", "))")
+            } catch {
+                show("Immich failed: " + error.localizedDescription)
+            }
+        }
+    }
+
+    private func batchPcClip() {
+        let paths = selectedRows.map { $0.p }
+        guard !paths.isEmpty else { show("Nothing selected"); return }
+        Task { @MainActor in
+            do {
+                try await API.postJSON("/clip_paths_pc", ["paths": paths, "paste": false])
+                show("PC clipboard: \(paths.count) files")
+            } catch {
+                show("PC clip failed: " + error.localizedDescription)
+            }
+        }
+    }
+}
+
+// MARK: - Pickers used by the batch bar
+
+struct LabelPickerSheet: View {
+    let v3: Bool
+    var title: String = "Add label"
+    let onPick: (String) -> Void
+    @ObservedObject private var catalog = LabelCatalog.shared
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(catalog.names.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }, id: \.self) { n in
+                    Button { onPick(n); dismiss() } label: {
+                        HStack {
+                            Image(systemName: catalog.isMeta(n) ? "tag.fill" : "tag")
+                            Text(n)
+                            Spacer()
+                        }.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .listStyle(.plain)
+            .searchable(text: $query, prompt: "Filter labels")
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        .task { await catalog.load(v3: v3) }
+    }
+}
+
+struct AlbumPickerSheet: View {
+    let onPick: ([String]) -> Void
+    @State private var albums: [String] = []
+    @State private var query = ""
+    @State private var newName = ""
+    @State private var err: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("New album") {
+                    HStack {
+                        TextField("album name", text: $newName)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled(true)
+                        Button("Create + add") {
+                            let t = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !t.isEmpty { onPick([t]); dismiss() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+                Section("Immich albums") {
+                    if let e = err { Text(e).font(.footnote).foregroundColor(.secondary) }
+                    ForEach(albums.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }, id: \.self) { n in
+                        Button { onPick([n]); dismiss() } label: {
+                            HStack { Image(systemName: "rectangle.stack"); Text(n); Spacer() }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .searchable(text: $query, prompt: "Filter albums")
+            .navigationTitle("Add to Immich album")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        .task {
+            do {
+                let any = try await API.getAny("/immich_albums_phone")
+                if let d = any as? [String: Any], let a = d["all"] as? [String] {
+                    albums = a.filter { !$0.hasPrefix("+") }
+                }
+            } catch { err = error.localizedDescription }
+        }
+    }
+}

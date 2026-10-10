@@ -39,6 +39,17 @@ struct PromptSheet: View {
                     ProgressView()
                 }
                 if let info = info {
+                    Section("Quick copy") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(quickCopies(info), id: \.0) { item in
+                                    Button(item.0) { Clip.copy(item.1) }
+                                        .buttonStyle(.bordered)
+                                        .font(.footnote)
+                                }
+                            }
+                        }
+                    }
                     Section("Image") {
                         field("File", row.n)
                         field("Seed", str(info["seed"]))
@@ -73,6 +84,28 @@ struct PromptSheet: View {
         }
     }
 
+    /// The web gallery's copy buttons: Copy prompt, Seed, Body only, Body + pose, Mix, Mix ID, Hash, Cleaned, Copy actual.
+    private func quickCopies(_ info: [String: Any]) -> [(String, String)] {
+        let s = (info["sections"] as? [String: Any]) ?? [:]
+        let boxes = ((s["char_boxes"] as? [[String: Any]]) ?? []).map { str($0["text"]) }.filter { !$0.isEmpty }
+        let full = ([str(info["prompt"])] + boxes).filter { !$0.isEmpty }.joined(separator: "\n")
+        let actual = (s["actual"] as? [String: Any]) ?? [:]
+        let actualBoxes = ((actual["char_boxes"] as? [[String: Any]]) ?? []).map { str($0["text"]) }.filter { !$0.isEmpty }
+        let actualText = ([str(actual["text"])] + actualBoxes).filter { !$0.isEmpty }.joined(separator: "\n")
+        let all: [(String, String)] = [
+            ("Copy prompt", full),
+            ("Seed", str(info["seed"]).isEmpty ? (row.s ?? "") : str(info["seed"])),
+            ("Body only", str(s["body"])),
+            ("Body + pose", str(s["body_pose"])),
+            ("Mix", str((s["artist_mix"] as? [String: Any])?["text"])),
+            ("Mix ID", str(info["mix_id"])),
+            ("Hash", str(info["signed_hash"])),
+            ("Cleaned", str(s["cleaned"])),
+            ("Copy actual", actualText),
+        ]
+        return all.filter { !$0.1.isEmpty }
+    }
+
     // MARK: building the readable blocks
 
     private func blocks(_ info: [String: Any]) -> [PromptBlock] {
@@ -80,8 +113,10 @@ struct PromptSheet: View {
         let secs = (info["sections"] as? [String: Any]) ?? [:]
         var used = Set<String>()
 
-        for (key, title) in Self.order {
-            used.insert(key)
+        for (key, _) in Self.order { used.insert(key) }
+        // the user's own order from Settings > Order > Prompt sections
+        for key in OrderList.promptSections.current {
+            let title = OrderList.promptSections.name(key)
             guard let v = secs[key] else { continue }
             let (text, sub) = render(v)
             if !text.isEmpty { out.append(PromptBlock(title: title, text: text, sub: sub)) }

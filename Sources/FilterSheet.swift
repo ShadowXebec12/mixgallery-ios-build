@@ -16,7 +16,7 @@ struct FilterSheet: View {
     @StateObject private var mixStore = MixStore.shared
     @Environment(\.dismiss) private var dismiss
 
-    private let segs = ["Tags", "Characters", "Series", "Mixes", "Chunks", "Styles", "Dates", "Sort"]
+    private let segs = ["Tags", "Characters", "Series", "Mixes", "Chunks", "Styles", "Quick tags", "Text", "Dates", "Sort"]
 
     private static let sorts: [(key: String, title: String)] = [
         ("", "Default"), ("date:desc", "Newest first"), ("date:asc", "Oldest first"),
@@ -100,7 +100,9 @@ struct FilterSheet: View {
         case 3: mixList
         case 4: multiList(facets.chunks, \.chunks)
         case 5: multiList(facets.styles, \.styles)
-        case 6: datesContent
+        case 6: quickTagContent
+        case 7: textContent
+        case 8: datesContent
         default: sortContent
         }
     }
@@ -114,7 +116,9 @@ struct FilterSheet: View {
         case 3: n = draft.mixes.count
         case 4: n = draft.chunks.count
         case 5: n = draft.styles.count
-        case 6: n = (draft.dateFrom.isEmpty ? 0 : 1) + (draft.dateTo.isEmpty ? 0 : 1)
+        case 6: n = draft.qt.count + draft.qtExclude.count
+        case 7: n = draft.pids.count + (draft.nameq.isEmpty ? 0 : 1) + (draft.hashq.isEmpty ? 0 : 1)
+        case 8: n = (draft.dateFrom.isEmpty ? 0 : 1) + (draft.dateTo.isEmpty ? 0 : 1)
         default: n = draft.sort.isEmpty ? 0 : 1
         }
         return n > 0 ? " \(n)" : ""
@@ -143,12 +147,12 @@ struct FilterSheet: View {
             ProgressView()
         }
         if !pose.isEmpty {
-            Section("Pose labels (tap: include, again: exclude)") {
+            Section("Pose labels (tap: include, X: exclude)") {
                 ForEach(pose, id: \.0) { t in tagRow(t.0, t.1) }
             }
         }
         if !meta.isEmpty {
-            Section("Meta labels (tap: include, again: exclude)") {
+            Section("Meta labels (tap: include, X: exclude)") {
                 ForEach(meta, id: \.0) { t in tagRow(t.0, t.1) }
             }
         }
@@ -163,24 +167,88 @@ struct FilterSheet: View {
 
     private func tagRow(_ n: String, _ count: Int) -> some View {
         let st = tagState(n)
-        return Button {
-            switch st {
-            case 0: draft.include.append(n)
-            case 1: draft.include.removeAll { $0 == n }; draft.exclude.append(n)
-            default: draft.exclude.removeAll { $0 == n }
+        return HStack(spacing: 10) {
+            Button {
+                draft.exclude.removeAll { $0 == n }
+                if st == 1 { draft.include.removeAll { $0 == n } } else { draft.include.append(n) }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: st == 1 ? "checkmark.circle.fill" : "circle")
+                        .foregroundColor(st == 1 ? .green : .secondary)
+                    Text(n).strikethrough(st == 2)
+                    Spacer()
+                    if count > 0 { Text(count.formatted()).font(.footnote).foregroundColor(.secondary) }
+                }
+                .contentShape(Rectangle())
             }
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: st == 1 ? "checkmark.circle.fill" : (st == 2 ? "minus.circle.fill" : "circle"))
-                    .foregroundColor(st == 1 ? .green : (st == 2 ? .red : .secondary))
-                Text(n).strikethrough(st == 2)
-                Spacer()
-                if count > 0 { Text(count.formatted()).font(.footnote).foregroundColor(.secondary) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("tag-" + n)
+            Button {
+                draft.include.removeAll { $0 == n }
+                if st == 2 { draft.exclude.removeAll { $0 == n } } else { draft.exclude.append(n) }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .frame(width: 34, height: 34)
+                    .background(st == 2 ? Color(red: 0.63, green: 0.15, blue: 0.15) : Color.white.opacity(0.1), in: Circle())
+                    .foregroundColor(st == 2 ? .white : .secondary)
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("tagx-" + n)
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("tag-" + n)
+    }
+
+    // MARK: quick tags (include / exclude) and text filters
+
+    @ViewBuilder
+    private var quickTagContent: some View {
+        Section("Quick tags (tap: must have, X: must not have)") {
+            ForEach(QuickTags.all, id: \.key) { q in
+                HStack(spacing: 10) {
+                    Button {
+                        draft.qtExclude.removeAll { $0 == q.key }
+                        if let i = draft.qt.firstIndex(of: q.key) { draft.qt.remove(at: i) } else { draft.qt.append(q.key) }
+                    } label: {
+                        HStack {
+                            Image(systemName: draft.qt.contains(q.key) ? "checkmark.circle.fill" : "circle")
+                                .foregroundColor(draft.qt.contains(q.key) ? .green : .secondary)
+                            Text(q.title).strikethrough(draft.qtExclude.contains(q.key))
+                            Spacer()
+                        }.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        draft.qt.removeAll { $0 == q.key }
+                        if let i = draft.qtExclude.firstIndex(of: q.key) { draft.qtExclude.remove(at: i) } else { draft.qtExclude.append(q.key) }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .frame(width: 34, height: 34)
+                            .background(draft.qtExclude.contains(q.key) ? Color(red: 0.63, green: 0.15, blue: 0.15) : Color.white.opacity(0.1), in: Circle())
+                            .foregroundColor(draft.qtExclude.contains(q.key) ? .white : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var textContent: some View {
+        Section("Filename contains (all-albums search)") {
+            TextField("text in the filename", text: $draft.nameq)
+                .textInputAutocapitalization(.never).autocorrectionDisabled(true)
+        }
+        Section("Hash contains (all-albums search)") {
+            TextField("part of the signed hash", text: $draft.hashq)
+                .textInputAutocapitalization(.never).autocorrectionDisabled(true)
+        }
+        Section("Prompt ids, comma separated") {
+            TextField("PHXXC0, Q7SCN4", text: Binding(
+                get: { draft.pids.joined(separator: ", ") },
+                set: { draft.pids = $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).uppercased() }.filter { !$0.isEmpty } }))
+                .textInputAutocapitalization(.characters).autocorrectionDisabled(true)
+        }
     }
 
     // MARK: single-select lists (characters, series, chunks, styles, mixes)

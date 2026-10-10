@@ -12,12 +12,26 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Mix Gallery
-        CFBundleShortVersionString: "0.1"
+        CFBundleShortVersionString: "0.3"
         UILaunchScreen: {}
         CFBundleURLTypes:
           - CFBundleURLName: com.shadowxebec12.mixgallery
             CFBundleURLSchemes: [mixgallery]
         NSLocalNetworkUsageDescription: Connects to your gallery server on the local network.
+        NSPhotoLibraryAddUsageDescription: Saves images you choose to your photo library.
+        UIApplicationShortcutItems:
+          - UIApplicationShortcutItemType: albums
+            UIApplicationShortcutItemTitle: Albums
+            UIApplicationShortcutItemIconSymbolName: square.grid.2x2
+          - UIApplicationShortcutItemType: search
+            UIApplicationShortcutItemTitle: Search
+            UIApplicationShortcutItemIconSymbolName: magnifyingglass
+          - UIApplicationShortcutItemType: jobs
+            UIApplicationShortcutItemTitle: Jobs
+            UIApplicationShortcutItemIconSymbolName: list.bullet.rectangle
+          - UIApplicationShortcutItemType: wiki
+            UIApplicationShortcutItemTitle: Wiki
+            UIApplicationShortcutItemIconSymbolName: book
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
     settings:

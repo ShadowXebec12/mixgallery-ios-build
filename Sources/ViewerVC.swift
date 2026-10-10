@@ -8,6 +8,9 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
     let start: Int
     var isV3: Bool = false
     var autoplay: Bool = false
+    var pose: String = ""
+    var selected: Set<Int> = []
+    var onSelectionChanged: (Set<Int>) -> Void = { _ in }
     let onClose: () -> Void
 
     func makeUIViewController(context: Context) -> ViewerVC {
@@ -16,11 +19,17 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
         vc.index = min(max(start, 0), max(rows.count - 1, 0))
         vc.isV3 = isV3
         vc.autoplay = autoplay
+        vc.pose = pose
+        vc.selected = selected
+        vc.onSelectionChanged = onSelectionChanged
         vc.onClose = onClose
         return vc
     }
 
-    func updateUIViewController(_ vc: ViewerVC, context: Context) {}
+    func updateUIViewController(_ vc: ViewerVC, context: Context) {
+        vc.onSelectionChanged = onSelectionChanged
+        vc.onClose = onClose
+    }
 }
 
 // MARK: - One zoomable page
@@ -31,7 +40,6 @@ final class ImagePageVC: UIViewController, UIScrollViewDelegate {
     private let scroll = UIScrollView()
     private let iv = UIImageView()
     private var task: URLSessionDataTask?
-    var onDoubleTap: (() -> Void)?
 
     var isZoomed: Bool { scroll.zoomScale > 1.01 }
     var currentImage: UIImage? { iv.image }
@@ -57,10 +65,6 @@ final class ImagePageVC: UIViewController, UIScrollViewDelegate {
         scroll.addSubview(iv)
         view.addSubview(scroll)
 
-        let dt = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
-        dt.numberOfTapsRequired = 2
-        scroll.addGestureRecognizer(dt)
-
         if let t = API.url("/thumb", ["p": row.p]) { iv.image = ImageLoader.shared.cached(t) }
         if let u = API.url("/img", ["p": row.p]) {
             task = ImageLoader.shared.load(u) { [weak self] img in
@@ -80,7 +84,9 @@ final class ImagePageVC: UIViewController, UIScrollViewDelegate {
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { iv }
 
-    @objc private func doubleTapped() { onDoubleTap?() }
+    func toggleZoom() {
+        scroll.setZoomScale(isZoomed ? 1 : 2.5, animated: true)
+    }
 
     deinit { task?.cancel() }
 }
@@ -89,6 +95,7 @@ final class ImagePageVC: UIViewController, UIScrollViewDelegate {
 
 final class FilmCell: UICollectionViewCell {
     private let iv = UIImageView()
+    private let mark = UIView()
     private var task: URLSessionDataTask?
     private var key = ""
 
@@ -101,6 +108,12 @@ final class FilmCell: UICollectionViewCell {
         iv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         contentView.addSubview(iv)
         contentView.layer.borderColor = UIColor.white.cgColor
+        mark.backgroundColor = .systemBlue
+        mark.layer.cornerRadius = 5
+        mark.frame = CGRect(x: contentView.bounds.width - 13, y: 3, width: 10, height: 10)
+        mark.autoresizingMask = [.flexibleLeftMargin]
+        mark.isHidden = true
+        contentView.addSubview(mark)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -112,11 +125,13 @@ final class FilmCell: UICollectionViewCell {
         key = ""
         iv.image = nil
         contentView.layer.borderWidth = 0
+        mark.isHidden = true
     }
 
-    func configure(url: URL?, current: Bool) {
+    func configure(url: URL?, current: Bool, selected: Bool) {
         contentView.layer.borderWidth = current ? 2 : 0
         alpha = current ? 1 : 0.65
+        mark.isHidden = !selected
         guard let url = url else { return }
         key = url.absoluteString
         if let hit = ImageLoader.shared.cached(url) { iv.image = hit; return }
@@ -128,7 +143,7 @@ final class FilmCell: UICollectionViewCell {
     }
 }
 
-// MARK: - Pager with gestures, filmstrip, ratings and slideshow
+// MARK: - Pager with gestures, filmstrip, ratings, selection and slideshow
 
 final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageViewControllerDelegate,
                       UIGestureRecognizerDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
@@ -136,21 +151,27 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     var index = 0
     var isV3 = false
     var autoplay = false
+    var pose = ""
+    var selected: Set<Int> = []
+    var onSelectionChanged: ((Set<Int>) -> Void)?
     var onClose: (() -> Void)?
 
     private let pager = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal,
                                              options: [.interPageSpacing: 12])
     private let nameLabel = UILabel()
     private let toastLabel = UILabel()
+    private let selLabel = UILabel()
     private let starStack = UIStackView()
     private var starButtons: [UIButton] = []
     private var favButton: UIButton!
     private var playButton: UIButton!
     private var moreButton: UIButton!
+    private var selectButton: UIButton!
     private var film: UICollectionView!
     private var timer: Timer?
     private var playing = false
     private var closing = false
+    private var statusObserver: NSObjectProtocol?
 
     override var prefersStatusBarHidden: Bool { true }
 
@@ -158,6 +179,8 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         let v = UserDefaults.standard.double(forKey: "slideshowSecs")
         return v > 0 ? v : 3
     }
+
+    private let symCfg = UIImage.SymbolConfiguration(pointSize: 26, weight: .regular)
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -177,19 +200,18 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
         nameLabel.lineBreakMode = .byTruncatingMiddle
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.addSubview(nameLabel)
 
-        let close = makeButton("xmark.circle.fill")
-        close.accessibilityIdentifier = "viewer-close"
+        let close = makeButton("xmark.circle.fill", "viewer-close")
         close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-        playButton = makeButton("play.circle.fill")
-        playButton.accessibilityIdentifier = "viewer-play"
+        selectButton = makeButton("checkmark.circle", "viewer-select")
+        selectButton.addTarget(self, action: #selector(selectTapped), for: .touchUpInside)
+        playButton = makeButton("play.circle.fill", "viewer-play")
         playButton.addTarget(self, action: #selector(playTapped), for: .touchUpInside)
-        favButton = makeButton("heart")
-        favButton.accessibilityIdentifier = "viewer-fav"
+        favButton = makeButton("heart", "viewer-fav")
         favButton.addTarget(self, action: #selector(favTapped), for: .touchUpInside)
-        moreButton = makeButton("ellipsis.circle.fill")
-        moreButton.accessibilityIdentifier = "viewer-more"
+        moreButton = makeButton("ellipsis.circle.fill", "viewer-more")
         moreButton.showsMenuAsPrimaryAction = true
         moreButton.menu = buildMenu()
 
@@ -203,9 +225,29 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             favButton.topAnchor.constraint(equalTo: g.topAnchor, constant: 6),
             playButton.trailingAnchor.constraint(equalTo: favButton.leadingAnchor, constant: -2),
             playButton.topAnchor.constraint(equalTo: g.topAnchor, constant: 6),
+            selectButton.trailingAnchor.constraint(equalTo: playButton.leadingAnchor, constant: -2),
+            selectButton.topAnchor.constraint(equalTo: g.topAnchor, constant: 6),
             nameLabel.leadingAnchor.constraint(equalTo: close.trailingAnchor, constant: 6),
-            nameLabel.trailingAnchor.constraint(equalTo: playButton.leadingAnchor, constant: -6),
+            nameLabel.trailingAnchor.constraint(equalTo: selectButton.leadingAnchor, constant: -6),
             nameLabel.centerYAnchor.constraint(equalTo: close.centerYAnchor),
+        ])
+
+        // "N selected" pill
+        selLabel.textColor = .white
+        selLabel.backgroundColor = UIColor(red: 0, green: 0.4, blue: 0.8, alpha: 1)
+        selLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        selLabel.textAlignment = .center
+        selLabel.layer.cornerRadius = 12
+        selLabel.clipsToBounds = true
+        selLabel.isHidden = true
+        selLabel.accessibilityIdentifier = "viewer-selcount"
+        selLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(selLabel)
+        NSLayoutConstraint.activate([
+            selLabel.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 12),
+            selLabel.topAnchor.constraint(equalTo: close.bottomAnchor, constant: 8),
+            selLabel.heightAnchor.constraint(equalToConstant: 24),
+            selLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 96),
         ])
 
         // filmstrip
@@ -221,6 +263,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         film.register(FilmCell.self, forCellWithReuseIdentifier: "f")
         film.accessibilityIdentifier = "viewer-filmstrip"
         film.translatesAutoresizingMaskIntoConstraints = false
+        film.isHidden = !Prefs.showFilmstrip
         view.addSubview(film)
         NSLayoutConstraint.activate([
             film.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -233,6 +276,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         starStack.axis = .horizontal
         starStack.spacing = 4
         starStack.translatesAutoresizingMaskIntoConstraints = false
+        starStack.isHidden = !Prefs.showViewerStars
         for n in 1...5 {
             let b = UIButton(type: .system)
             b.tag = n
@@ -246,10 +290,10 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             starStack.addArrangedSubview(b)
         }
         view.addSubview(starStack)
-        NSLayoutConstraint.activate([
-            starStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            starStack.bottomAnchor.constraint(equalTo: film.topAnchor, constant: -4),
-        ])
+        let starBottom = Prefs.showFilmstrip
+            ? starStack.bottomAnchor.constraint(equalTo: film.topAnchor, constant: -4)
+            : starStack.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -8)
+        NSLayoutConstraint.activate([starStack.centerXAnchor.constraint(equalTo: view.centerXAnchor), starBottom])
 
         // toast
         toastLabel.textColor = .white
@@ -265,14 +309,16 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         view.addSubview(toastLabel)
         NSLayoutConstraint.activate([
             toastLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            toastLabel.bottomAnchor.constraint(equalTo: starStack.topAnchor, constant: -10),
+            toastLabel.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -132),
             toastLabel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48),
             toastLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
         ])
 
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
-        pan.delegate = self
-        view.addGestureRecognizer(pan)
+        installGestures()
+
+        statusObserver = NotificationCenter.default.addObserver(forName: .genStatus, object: nil, queue: .main) { [weak self] n in
+            if let t = n.userInfo?["text"] as? String { self?.toast(t) }
+        }
 
         updateChrome()
         Task { @MainActor in
@@ -294,15 +340,16 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
 
     deinit {
         timer?.invalidate()
+        if let o = statusObserver { NotificationCenter.default.removeObserver(o) }
     }
 
     // MARK: helpers
 
-    private func makeButton(_ symbol: String) -> UIButton {
+    private func makeButton(_ symbol: String, _ id: String) -> UIButton {
         let b = UIButton(type: .system)
-        let cfg = UIImage.SymbolConfiguration(pointSize: 26, weight: .regular)
-        b.setImage(UIImage(systemName: symbol, withConfiguration: cfg), for: .normal)
+        b.setImage(UIImage(systemName: symbol, withConfiguration: symCfg), for: .normal)
         b.tintColor = UIColor(white: 1, alpha: 0.88)
+        b.accessibilityIdentifier = id
         b.translatesAutoresizingMaskIntoConstraints = false
         b.widthAnchor.constraint(equalToConstant: 40).isActive = true
         b.heightAnchor.constraint(equalToConstant: 40).isActive = true
@@ -315,22 +362,16 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
 
     private func page(_ i: Int) -> ImagePageVC? {
         guard i >= 0, i < rows.count else { return nil }
-        let p = ImagePageVC(row: rows[i], index: i)
-        p.onDoubleTap = { [weak self] in
-            guard let self = self, let r = self.rows[safe: i] else { return }
-            Clip.copy(r.n)
-            self.toast("Copied filename")
-        }
-        return p
+        return ImagePageVC(row: rows[i], index: i)
     }
 
     func toast(_ text: String) {
         toastLabel.text = "  " + text + "  "
         UIView.animate(withDuration: 0.15) { self.toastLabel.alpha = 1 }
-        UIView.animate(withDuration: 0.3, delay: 1.8, options: []) { self.toastLabel.alpha = 0 }
+        UIView.animate(withDuration: 0.3, delay: 2.0, options: []) { self.toastLabel.alpha = 0 }
     }
 
-    /// Refresh name, stars, heart and filmstrip highlight for the current image.
+    /// Refresh name, stars, heart, selection and filmstrip highlight for the current image.
     private func updateChrome() {
         guard let r = currentRow else { return }
         nameLabel.text = r.n
@@ -340,16 +381,22 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             b.accessibilityValue = b.tag <= cur ? "on" : "off"
         }
         let fav = RatingsStore.shared.isFav(r.p, v3: isV3)
-        let cfg = UIImage.SymbolConfiguration(pointSize: 26, weight: .regular)
-        favButton.setImage(UIImage(systemName: fav ? "heart.fill" : "heart", withConfiguration: cfg), for: .normal)
+        favButton.setImage(UIImage(systemName: fav ? "heart.fill" : "heart", withConfiguration: symCfg), for: .normal)
         favButton.tintColor = fav ? .systemPink : UIColor(white: 1, alpha: 0.88)
         favButton.accessibilityValue = fav ? "on" : "off"
+        let sel = selected.contains(index)
+        selectButton.setImage(UIImage(systemName: sel ? "checkmark.circle.fill" : "checkmark.circle", withConfiguration: symCfg),
+                              for: .normal)
+        selectButton.tintColor = sel ? .systemBlue : UIColor(white: 1, alpha: 0.88)
+        selectButton.accessibilityValue = sel ? "on" : "off"
+        selLabel.isHidden = selected.isEmpty
+        selLabel.text = "  \(selected.count) selected  "
         film?.reloadData()
         scrollFilm(animated: true)
     }
 
     private func scrollFilm(animated: Bool) {
-        guard film != nil, index >= 0, index < rows.count else { return }
+        guard film != nil, !film.isHidden, index >= 0, index < rows.count else { return }
         film.scrollToItem(at: IndexPath(item: index, section: 0), at: .centeredHorizontally, animated: animated)
     }
 
@@ -368,8 +415,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         timer?.invalidate()
         timer = nil
         UIApplication.shared.isIdleTimerDisabled = on
-        let cfg = UIImage.SymbolConfiguration(pointSize: 26, weight: .regular)
-        playButton?.setImage(UIImage(systemName: on ? "pause.circle.fill" : "play.circle.fill", withConfiguration: cfg),
+        playButton?.setImage(UIImage(systemName: on ? "pause.circle.fill" : "play.circle.fill", withConfiguration: symCfg),
                              for: .normal)
         if on && rows.count > 1 {
             timer = Timer.scheduledTimer(withTimeInterval: slideSecs, repeats: true) { [weak self] _ in
@@ -384,7 +430,15 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         toast(playing ? "Slideshow \(Int(slideSecs)) s" : "Slideshow stopped")
     }
 
-    // MARK: rating and favorite
+    // MARK: selection, rating and favorite
+
+    @objc private func selectTapped() { toggleSelect() }
+
+    private func toggleSelect() {
+        if selected.contains(index) { selected.remove(index) } else { selected.insert(index) }
+        onSelectionChanged?(selected)
+        updateChrome()
+    }
 
     @objc private func starTapped(_ b: UIButton) {
         guard let r = currentRow else { return }
@@ -417,47 +471,115 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         }
     }
 
-    // MARK: menu
+    // MARK: actions (menu items and assignable gestures share these)
+
+    func perform(_ a: GestureAction) {
+        guard let r = currentRow else { return }
+        switch a {
+        case .none: break
+        case .share: shareImage()
+        case .regen: quickGen(.regen)
+        case .regenActual: quickGen(.actual)
+        case .i2i: quickGen(.i2i)
+        case .genSheet: showGenSheet()
+        case .favorite: favTapped()
+        case .select: toggleSelect()
+        case .copyName: Clip.copy(r.n); toast("Copied filename")
+        case .registerCref: run("Char ref") { try await Chargen.registerCref(path: r.p) }
+        case .registerVibe: run("Vibe") { try await Chargen.registerVibe(path: r.p) }
+        case .queueJob: toast(JobQueue.shared.add(r.p) ? "Queued for job (\(JobQueue.shared.paths.count))" : "Already queued")
+        case .promptInfo: showPrompt()
+        case .labels: showLabels()
+        case .zoom: currentPage?.toggleZoom()
+        }
+    }
+
+    private func run(_ label: String, _ op: @escaping () async throws -> String) {
+        toast(label + "...")
+        Task { @MainActor in
+            do { self.toast(try await op()) }
+            catch { self.toast(label + " failed: " + error.localizedDescription) }
+        }
+    }
+
+    private func quickGen(_ preset: GenOptions.Preset) {
+        guard let r = currentRow else { return }
+        if isV3 && !(preset == .regen || preset == .i2i) { toast("Not available for V3 images"); return }
+        var o = GenOptions()
+        o.preset = preset
+        toast(preset.title + ": sending...")
+        let pose = self.pose
+        Task { @MainActor in
+            self.toast(await GenService.send(rows: [r], pose: pose, opts: o))
+        }
+    }
 
     private func buildMenu() -> UIMenu {
-        let info = UIAction(title: "Prompt info", image: UIImage(systemName: "text.alignleft")) { [weak self] _ in self?.showPrompt() }
-        let share = UIAction(title: "Share image", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.shareImage() }
-        let name = UIAction(title: "Copy filename", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
-            if let r = self?.currentRow { Clip.copy(r.n); self?.toast("Copied filename") }
-        }
-        let path = UIAction(title: "Copy path", image: UIImage(systemName: "folder")) { [weak self] _ in
-            if let r = self?.currentRow { Clip.copy(r.p); self?.toast("Copied path") }
-        }
-        let speeds: [Double] = [1, 2, 3, 5, 10, 20, 30]
-        let speedMenu = UIMenu(title: "Slideshow speed", image: UIImage(systemName: "timer"),
-                               children: speeds.map { s in
-            UIAction(title: "\(Int(s)) s", state: abs(s - self.slideSecs) < 0.01 ? .on : .off) { [weak self] _ in
-                UserDefaults.standard.set(s, forKey: "slideshowSecs")
-                if self?.playing == true { self?.setPlaying(true) }
-                self?.moreButton.menu = self?.buildMenu()
-                self?.toast("Slideshow \(Int(s)) s")
+        var elements: [UIMenuElement] = []
+        for id in OrderList.viewerMenu.current {
+            switch id {
+            case "promptInfo":
+                elements.append(UIAction(title: "Prompt info", image: UIImage(systemName: "text.alignleft")) { [weak self] _ in self?.showPrompt() })
+            case "labels":
+                elements.append(UIAction(title: "Labels and quick tags", image: UIImage(systemName: "tag")) { [weak self] _ in self?.showLabels() })
+            case "poseList":
+                elements.append(UIAction(title: "Add to pose list", image: UIImage(systemName: "list.bullet")) { [weak self] _ in self?.showPoseList() })
+            case "share":
+                elements.append(UIAction(title: "Share image", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.shareImage() })
+            case "save":
+                elements.append(UIAction(title: "Save to Photos", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+                    guard let r = self?.currentRow else { return }
+                    self?.run("Save") { try await PhotoSaver.save(path: r.p); return "Saved to Photos" }
+                })
+            case "copyPC":
+                elements.append(UIAction(title: "Copy image to PC", image: UIImage(systemName: "desktopcomputer")) { [weak self] _ in
+                    guard let r = self?.currentRow else { return }
+                    self?.run("Copy to PC") { try await API.postJSON("/copyimage", ["path": r.p]); return "Image copied on the PC" }
+                })
+            case "copy":
+                let name = UIAction(title: "Filename") { [weak self] _ in self?.perform(.copyName) }
+                let path = UIAction(title: "Path") { [weak self] _ in
+                    if let r = self?.currentRow { Clip.copy(r.p); self?.toast("Copied path") }
+                }
+                let hash = UIAction(title: "Hash") { [weak self] _ in
+                    if let r = self?.currentRow { Clip.copy(r.h ?? ""); self?.toast((r.h ?? "").isEmpty ? "No hash" : "Copied hash") }
+                }
+                elements.append(UIMenu(title: "Copy", image: UIImage(systemName: "doc.on.doc"), children: [name, path, hash]))
+            case "cref":
+                elements.append(UIAction(title: "Register as char ref", image: UIImage(systemName: "person.crop.square")) { [weak self] _ in self?.perform(.registerCref) })
+            case "vibe":
+                elements.append(UIAction(title: "Register as vibe", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.perform(.registerVibe) })
+            case "queueJob":
+                elements.append(UIAction(title: "Queue for job", image: UIImage(systemName: "tray.and.arrow.down")) { [weak self] _ in self?.perform(.queueJob) })
+            case "slideshowSpeed":
+                let speeds: [Double] = [1, 2, 3, 5, 10, 20, 30]
+                let now = slideSecs
+                elements.append(UIMenu(title: "Slideshow speed", image: UIImage(systemName: "timer"), children: speeds.map { s in
+                    UIAction(title: "\(Int(s)) s", state: abs(s - now) < 0.01 ? .on : .off) { [weak self] _ in
+                        UserDefaults.standard.set(s, forKey: "slideshowSecs")
+                        if self?.playing == true { self?.setPlaying(true) }
+                        self?.moreButton.menu = self?.buildMenu()
+                        self?.toast("Slideshow \(Int(s)) s")
+                    }
+                }))
+            default:
+                break
             }
-        })
-        let regen = UIAction(title: "Regen (full)", image: UIImage(systemName: "arrow.triangle.2.circlepath")) { [weak self] _ in
-            self?.send("/regen_phone", ["mode": "full"], label: "Regen")
         }
-        let asChar = UIAction(title: "Regen as character...", image: UIImage(systemName: "person.2")) { [weak self] _ in
-            self?.pickCharacter()
+        var gens: [UIMenuElement] = [
+            UIAction(title: "Regen", image: UIImage(systemName: "arrow.triangle.2.circlepath")) { [weak self] _ in self?.quickGen(.regen) },
+        ]
+        if !isV3 {
+            gens.append(UIAction(title: "Regen actual", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.quickGen(.actual) })
         }
-        let withMix = UIAction(title: "Regen with mix...", image: UIImage(systemName: "paintpalette")) { [weak self] _ in
-            self?.pickMix()
-        }
-        let i2i = UIAction(title: "Regen i2i", image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in
-            self?.send("/regen_phone", ["mode": "i2i", "strength": "0.7"], label: "i2i")
-        }
-        let cref = UIAction(title: "Use as character ref", image: UIImage(systemName: "person.crop.square")) { [weak self] _ in
-            self?.send("/cref_phone", ["mode": "character"], label: "Char ref")
-        }
-        let gen = UIMenu(title: "Generate", options: .displayInline, children: [regen, asChar, withMix, i2i, cref])
-        return UIMenu(children: [info, share, name, path, speedMenu, gen])
+        gens.append(UIAction(title: "i2i " + String(format: "%.2f", GenDefaults.i2iStrength), image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in self?.quickGen(.i2i) })
+        gens.append(UIAction(title: "Generate with options...", image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in self?.showGenSheet() })
+        elements.append(UIMenu(title: "Generate", options: .displayInline, children: gens))
+        return UIMenu(children: elements)
     }
 
     private func presentSheet(_ host: UIViewController, large: Bool) {
+        if playing { setPlaying(false) }
         host.modalPresentationStyle = .pageSheet
         if let sheet = host.sheetPresentationController {
             sheet.detents = large ? [.large()] : [.medium(), .large()]
@@ -471,50 +593,29 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         presentSheet(UIHostingController(rootView: PromptSheet(row: r, v3: isV3)), large: false)
     }
 
-    private func pickCharacter() {
-        presentSheet(UIHostingController(rootView: CharPickerSheet(onPick: { [weak self] name in
-            self?.send("/regen_phone", ["mode": "full", "char": name], label: "Regen " + name)
-        })), large: true)
+    private func showLabels() {
+        guard let r = currentRow else { return }
+        presentSheet(UIHostingController(rootView: LabelsSheet(row: r, v3: isV3)), large: true)
     }
 
-    private func pickMix() {
-        presentSheet(UIHostingController(rootView: MixPickerSheet(onPick: { [weak self] id in
-            self?.send("/regen_phone", ["mode": "full", "mix_id": id], label: "Regen mix " + id)
-        })), large: true)
+    private func showPoseList() {
+        guard let r = currentRow else { return }
+        presentSheet(UIHostingController(rootView: PoseListSheet(row: r)), large: true)
+    }
+
+    private func showGenSheet() {
+        guard let r = currentRow else { return }
+        let sheet = GenSheet(rows: [r], pose: pose, v3: isV3) { [weak self] msg in self?.toast(msg) }
+        presentSheet(UIHostingController(rootView: sheet), large: true)
     }
 
     private func shareImage() {
         guard let img = currentPage?.currentImage else { toast("Image not loaded yet"); return }
+        if playing { setPlaying(false) }
         let vc = UIActivityViewController(activityItems: [img], applicationActivities: nil)
         vc.popoverPresentationController?.sourceView = view
         vc.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: 60, width: 1, height: 1)
         present(vc, animated: true)
-    }
-
-    private func send(_ path: String, _ query: [String: String], label: String) {
-        guard let r = currentRow, let imgURL = API.url("/img", ["p": r.p]), let target = API.url(path, query) else {
-            toast("Set the server address first")
-            return
-        }
-        toast(label + ": sending...")
-        Task { @MainActor in
-            do {
-                let (data, _) = try await URLSession.shared.data(from: imgURL)
-                var req = URLRequest(url: target)
-                req.httpMethod = "POST"
-                req.httpBody = data
-                req.timeoutInterval = 180
-                let (resp, _) = try await URLSession.shared.data(for: req)
-                var msg = String(data: resp, encoding: .utf8) ?? "done"
-                if let obj = try? JSONSerialization.jsonObject(with: resp) as? [String: Any] {
-                    if let ok = obj["ok"] as? Bool, ok { msg = "ok" }
-                    else if let e = obj["error"] as? String { msg = e }
-                }
-                self.toast(label + ": " + String(msg.prefix(80)))
-            } catch {
-                self.toast(label + " failed: " + error.localizedDescription)
-            }
-        }
     }
 
     // MARK: pager data source / delegate
@@ -550,7 +651,9 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "f", for: indexPath) as! FilmCell
-        cell.configure(url: API.url("/thumb", ["p": rows[indexPath.item].p]), current: indexPath.item == index)
+        cell.configure(url: API.url("/thumb", ["p": rows[indexPath.item].p]),
+                       current: indexPath.item == index,
+                       selected: selected.contains(indexPath.item))
         return cell
     }
 
@@ -564,20 +667,66 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         goTo(indexPath.item, animated: true)
     }
 
-    // MARK: gestures
+    // MARK: gestures (each one runs the action picked in Settings)
+
+    private func installGestures() {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
+        pan.delegate = self
+        view.addGestureRecognizer(pan)
+
+        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
+        double.numberOfTapsRequired = 2
+        double.delegate = self
+        view.addGestureRecognizer(double)
+
+        if ViewerGesture.tripleTap.action != .none {
+            let triple = UITapGestureRecognizer(target: self, action: #selector(tripleTapped))
+            triple.numberOfTapsRequired = 3
+            triple.delegate = self
+            view.addGestureRecognizer(triple)
+            double.require(toFail: triple)
+        }
+
+        let two = UITapGestureRecognizer(target: self, action: #selector(twoFingerTapped))
+        two.numberOfTouchesRequired = 2
+        two.delegate = self
+        view.addGestureRecognizer(two)
+
+        let long = UILongPressGestureRecognizer(target: self, action: #selector(longPressed(_:)))
+        long.minimumPressDuration = 0.45
+        long.delegate = self
+        view.addGestureRecognizer(long)
+    }
+
+    @objc private func doubleTapped() { perform(ViewerGesture.doubleTap.action) }
+    @objc private func tripleTapped() { perform(ViewerGesture.tripleTap.action) }
+    @objc private func twoFingerTapped() { perform(ViewerGesture.twoFingerTap.action) }
+    @objc private func longPressed(_ g: UILongPressGestureRecognizer) {
+        if g.state == .began { perform(ViewerGesture.longPress.action) }
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // never steal touches meant for the bar buttons, the stars or the filmstrip
+        var v: UIView? = touch.view
+        while let cur = v {
+            if cur is UIControl || cur === film || cur === starStack { return false }
+            v = cur.superview
+        }
+        return true
+    }
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard let pan = g as? UIPanGestureRecognizer else { return true }
         if currentPage?.isZoomed == true { return false }
         let v = pan.velocity(in: view)
-        // do not steal horizontal scrubbing of the filmstrip
-        let loc = pan.location(in: view)
-        if film != nil, film.frame.contains(loc) { return false }
         return abs(v.y) > abs(v.x) * 1.3
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer,
-                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        // the pan may run alongside the pager; taps and long press should not double-fire with each other
+        return g is UIPanGestureRecognizer || other is UIPanGestureRecognizer
+    }
 
     @objc private func panned(_ g: UIPanGestureRecognizer) {
         guard !closing else { return }
@@ -601,7 +750,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                     self.view.transform = .identity
                     self.view.alpha = 1
                 }
-                if up { showPrompt() }
+                if up { perform(ViewerGesture.swipeUp.action) }
             }
         default:
             break
@@ -612,8 +761,4 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         setPlaying(false)
         onClose?()
     }
-}
-
-private extension Array {
-    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }

@@ -1,0 +1,229 @@
+import Foundation
+
+// MARK: - What a viewer gesture can do
+
+enum GestureAction: String, CaseIterable, Identifiable {
+    case none, share, regen, regenActual, i2i, genSheet, favorite, select, copyName,
+         registerCref, registerVibe, queueJob, promptInfo, labels, zoom
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .none: return "Nothing"
+        case .share: return "Share sheet"
+        case .regen: return "Regen"
+        case .regenActual: return "Regen actual"
+        case .i2i: return "i2i"
+        case .genSheet: return "Generate with options"
+        case .favorite: return "Favorite"
+        case .select: return "Select"
+        case .copyName: return "Copy filename"
+        case .registerCref: return "Register as char ref"
+        case .registerVibe: return "Register as vibe"
+        case .queueJob: return "Queue for job"
+        case .promptInfo: return "Prompt info"
+        case .labels: return "Labels and quick tags"
+        case .zoom: return "Zoom in / out"
+        }
+    }
+}
+
+enum ViewerGesture: String, CaseIterable, Identifiable {
+    case doubleTap, swipeUp, longPress, twoFingerTap, tripleTap
+
+    var id: String { rawValue }
+    var key: String { "gesture_" + rawValue }
+
+    var title: String {
+        switch self {
+        case .doubleTap: return "Double tap"
+        case .swipeUp: return "Swipe up"
+        case .longPress: return "Long press"
+        case .twoFingerTap: return "Two-finger tap"
+        case .tripleTap: return "Triple tap"
+        }
+    }
+
+    var defaultAction: GestureAction {
+        switch self {
+        case .doubleTap: return .copyName
+        case .swipeUp: return .promptInfo
+        case .longPress: return .genSheet
+        case .twoFingerTap: return .select
+        case .tripleTap: return .none
+        }
+    }
+
+    var action: GestureAction {
+        GestureAction(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? defaultAction
+    }
+}
+
+// MARK: - Simple typed preferences (same keys the Settings page edits with @AppStorage)
+
+enum Prefs {
+    static func bool(_ key: String, _ fallback: Bool) -> Bool {
+        (UserDefaults.standard.object(forKey: key) as? Bool) ?? fallback
+    }
+
+    static var tileButtons: Bool { bool("tileButtons", false) }
+    static var showFilmstrip: Bool { bool("showFilmstrip", true) }
+    static var showViewerStars: Bool { bool("showViewerStars", true) }
+    static var account: String { UserDefaults.standard.string(forKey: "chargenAccount") ?? "default" }
+
+    /// Launch-argument hooks for the simulator UI tests:
+    /// `-uiTestReset` wipes saved settings, `-uiTestSet key=value` stores one typed value.
+    static func applyTestHooks() {
+        let args = ProcessInfo.processInfo.arguments
+        let d = UserDefaults.standard
+        if args.contains("-uiTestReset"), let id = Bundle.main.bundleIdentifier {
+            d.removePersistentDomain(forName: id)
+        }
+        for (i, a) in args.enumerated() where a == "-uiTestSet" && i + 1 < args.count {
+            let pair = args[i + 1]
+            guard let eq = pair.firstIndex(of: "=") else { continue }
+            let key = String(pair[..<eq])
+            let value = String(pair[pair.index(after: eq)...])
+            if let n = Int(value) { d.set(n, forKey: key) }
+            else if value == "true" || value == "false" { d.set(value == "true", forKey: key) }
+            else { d.set(value, forKey: key) }
+        }
+    }
+}
+
+// MARK: - User-ordered lists (Settings > Order): what shows first
+
+enum OrderList: String, CaseIterable, Identifiable {
+    case promptSections, viewerMenu, batchActions, tagGroups
+
+    var id: String { rawValue }
+    private var key: String { "order_" + rawValue }
+
+    var title: String {
+        switch self {
+        case .promptSections: return "Prompt sections"
+        case .viewerMenu: return "Viewer menu"
+        case .batchActions: return "Selection bar buttons"
+        case .tagGroups: return "Tag groups in the sidebar"
+        }
+    }
+
+    /// (id, display name) in the default order.
+    var items: [(id: String, name: String)] {
+        switch self {
+        case .promptSections:
+            return [("artist_mix", "Artist mix"), ("character", "Character"), ("male", "Male"), ("body", "Body"),
+                    ("pose", "Pose"), ("sex_acts", "Sex acts"), ("face", "Face"), ("clothes", "Clothes"),
+                    ("scene", "Scene / background"), ("style", "Style"), ("quality", "Quality"), ("age", "Age"),
+                    ("skin", "Skin"), ("skin_tone", "Skin tone"), ("other", "Other")]
+        case .viewerMenu:
+            return [("promptInfo", "Prompt info"), ("labels", "Labels and quick tags"), ("poseList", "Add to pose list"),
+                    ("share", "Share image"), ("save", "Save to Photos"), ("copyPC", "Copy image to PC"),
+                    ("copy", "Copy (name, path, hash)"), ("cref", "Register as char ref"),
+                    ("vibe", "Register as vibe"), ("queueJob", "Queue for job"), ("slideshowSpeed", "Slideshow speed")]
+        case .batchActions:
+            return [("selectAll", "Select all"), ("clear", "Clear"), ("copy", "Copy"), ("fav", "Fav"), ("rate", "Rate"),
+                    ("quickTag", "Quick tag"), ("label", "Add label"), ("removeLabel", "Remove label"),
+                    ("gen", "Generate"), ("queueJob", "Queue for job"), ("immich", "Immich"),
+                    ("pcClip", "PC clip"), ("save", "Save to Photos"), ("done", "Done")]
+        case .tagGroups:
+            return [("pose", "Pose labels"), ("meta", "Meta labels"), ("style", "Styles")]
+        }
+    }
+
+    func name(_ id: String) -> String { items.first(where: { $0.id == id })?.name ?? id }
+
+    /// Saved order, with unknown ids dropped and any new default ids appended.
+    var current: [String] {
+        let known = items.map { $0.id }
+        var out = (UserDefaults.standard.stringArray(forKey: key) ?? []).filter { known.contains($0) }
+        for k in known where !out.contains(k) { out.append(k) }
+        return out
+    }
+
+    func save(_ ids: [String]) { UserDefaults.standard.set(ids, forKey: key) }
+    func reset() { UserDefaults.standard.removeObject(forKey: key) }
+}
+
+// MARK: - Images queued for a job (filled by the "Queue for job" action, sent from the Jobs tab)
+
+@MainActor
+final class JobQueue: ObservableObject {
+    static let shared = JobQueue()
+    private static let key = "job_queue_paths"
+    @Published private(set) var paths: [String] = []
+
+    init() { paths = UserDefaults.standard.stringArray(forKey: Self.key) ?? [] }
+
+    private func save() { UserDefaults.standard.set(paths, forKey: Self.key) }
+
+    /// Returns true when the path was added (false when it was already queued).
+    @discardableResult
+    func add(_ p: String) -> Bool {
+        guard !paths.contains(p) else { return false }
+        paths.append(p)
+        save()
+        return true
+    }
+
+    func add(_ ps: [String]) -> Int {
+        var n = 0
+        for p in ps where !paths.contains(p) { paths.append(p); n += 1 }
+        save()
+        return n
+    }
+
+    func remove(at offsets: IndexSet) {
+        for i in offsets.sorted(by: >) where i < paths.count { paths.remove(at: i) }
+        save()
+    }
+
+    func clear() { paths = []; save() }
+}
+
+// MARK: - Cross-tab navigation requests (deep links, Shortcuts, Home Screen quick actions)
+
+@MainActor
+final class Router: ObservableObject {
+    static let shared = Router()
+    @Published var tab = 0                 // 0 Albums, 1 Search, 2 Jobs, 3 Wiki
+    @Published var albumsSource: Source?   // set to open a view in the Albums tab
+    @Published var wikiAlbum: String?      // set to open an album in the Wiki tab
+    @Published var runJobName: String?     // set to run a saved job by title in the Jobs tab
+
+    func handle(_ url: URL) {
+        guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+        func q(_ k: String) -> String? { c.queryItems?.first(where: { $0.name == k })?.value }
+        let v3 = q("v3") == "1"
+        switch c.host {
+        case "albums":
+            tab = 0
+        case "album", "pose":
+            tab = 0
+            if let n = q("name") { albumsSource = Source(kind: .album, name: n, v3: v3) }
+        case "label":
+            tab = 0
+            if let n = q("name") { albumsSource = Source(kind: .label, name: n, pose: q("pose"), v3: v3) }
+        case "search":
+            if let s = q("q"), !s.isEmpty {
+                tab = 0
+                var f = FilterState()
+                f.nameq = s
+                albumsSource = Source(kind: .global, name: "", v3: v3, filter: f)
+            } else {
+                tab = 1
+            }
+        case "jobs":
+            tab = 2
+        case "job":
+            tab = 2
+            runJobName = q("name")
+        case "wiki":
+            tab = 3
+            wikiAlbum = q("album")
+        default:
+            break
+        }
+    }
+}

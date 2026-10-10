@@ -24,6 +24,14 @@ struct Row: Decodable, Identifiable, Hashable {
 
     enum K: String, CodingKey { case p, n, s, h, pid, mid, stars, d, labels }
 
+    /// A bare image path (mix samples, wiki tag samples): the name is the last path component.
+    init(path: String) {
+        p = path
+        let cut = path.lastIndex(where: { $0 == "\\" || $0 == "/" })
+        n = cut.map { String(path[path.index(after: $0)...]) } ?? path
+        labels = []
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         p = try c.decode(String.self, forKey: .p)
@@ -204,6 +212,11 @@ final class ImageLoader {
         }
         task.resume()
         return task
+    }
+
+    func clearCache() {
+        mem.removeAllObjects()
+        session.configuration.urlCache?.removeAllCachedResponses()
     }
 
     func prefetch(_ url: URL) {
