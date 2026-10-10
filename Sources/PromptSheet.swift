@@ -1,11 +1,34 @@
 import SwiftUI
 import UIKit
 
+/// One displayable block of the parsed prompt.
+private struct PromptBlock: Identifiable {
+    let id = UUID()
+    let title: String
+    let text: String
+    var sub: String? = nil
+}
+
 struct PromptSheet: View {
     let row: Row
+    var v3: Bool = false
+
     @State private var info: [String: Any]? = nil
     @State private var err: String? = nil
     @State private var loading = true
+
+    // main sections in reading order; everything else goes under "More"
+    private static let order: [(key: String, title: String)] = [
+        ("artist_mix", "Artist mix"), ("character", "Character"), ("male", "Male"),
+        ("body", "Body"), ("pose", "Pose"), ("sex_acts", "Sex acts"), ("face", "Face"),
+        ("clothes", "Clothes"), ("scene", "Scene / background"), ("style", "Style"),
+        ("quality", "Quality"), ("age", "Age"), ("skin", "Skin"), ("skin_tone", "Skin tone"),
+        ("other", "Other"),
+    ]
+    private static let hidden: Set<String> = [
+        "main", "seed", "request_type", "params", "comment_pretty", "chunks_used", "randomizer_choices",
+        "body_section", "body_pose", "actual", "char_boxes", "negative", "uc", "negative_weights",
+    ]
 
     var body: some View {
         NavigationStack {
@@ -24,17 +47,19 @@ struct PromptSheet: View {
                         field("Prompt id", str(info["prompt_id"]))
                         if !row.labels.isEmpty { field("Labels", row.labels.joined(separator: ", ")) }
                     }
-                    if let secs = info["sections"] as? [String: Any] {
-                        ForEach(secs.keys.sorted(), id: \.self) { k in
-                            let text = str(secs[k])
-                            if !text.isEmpty {
-                                Section(k) { block(k, text) }
+                    ForEach(blocks(info)) { b in
+                        Section(b.title) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Spacer()
+                                    Button("Copy") { Clip.copy(b.text) }.buttonStyle(.borderless)
+                                }
+                                Text(b.text).font(.footnote).textSelection(.enabled)
+                                if let s = b.sub, !s.isEmpty {
+                                    Text(s).font(.caption2).foregroundColor(.secondary)
+                                }
                             }
                         }
-                    }
-                    let full = str(info["prompt"])
-                    if !full.isEmpty {
-                        Section("Full prompt") { block("Prompt", full) }
                     }
                 }
             }
@@ -42,10 +67,78 @@ struct PromptSheet: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .task {
-            do { info = try await API.promptJSON(row.p) }
+            do { info = try await API.promptJSON(row.p, v3: v3) }
             catch { err = error.localizedDescription }
             loading = false
         }
+    }
+
+    // MARK: building the readable blocks
+
+    private func blocks(_ info: [String: Any]) -> [PromptBlock] {
+        var out: [PromptBlock] = []
+        let secs = (info["sections"] as? [String: Any]) ?? [:]
+        var used = Set<String>()
+
+        for (key, title) in Self.order {
+            used.insert(key)
+            guard let v = secs[key] else { continue }
+            let (text, sub) = render(v)
+            if !text.isEmpty { out.append(PromptBlock(title: title, text: text, sub: sub)) }
+        }
+
+        // character boxes: one block per box, with its gender
+        if let boxes = secs["char_boxes"] as? [[String: Any]] {
+            for (i, b) in boxes.enumerated() {
+                let t = str(b["text"])
+                if t.isEmpty { continue }
+                let g = str(b["gender"])
+                out.append(PromptBlock(title: "Character box \(i + 1)" + (g.isEmpty ? "" : " (\(g))"), text: t))
+            }
+        }
+
+        // everything else that is a plain readable string
+        for key in secs.keys.sorted() where !used.contains(key) && !Self.hidden.contains(key) {
+            let (text, sub) = render(secs[key] as Any)
+            if !text.isEmpty { out.append(PromptBlock(title: key.replacingOccurrences(of: "_", with: " ").capitalized,
+                                                     text: text, sub: sub)) }
+        }
+
+        let neg = str(secs["negative"]).isEmpty ? str(info["negative"]) : str(secs["negative"])
+        if !neg.isEmpty { out.append(PromptBlock(title: "Negative", text: neg)) }
+        let full = str(info["prompt"])
+        if !full.isEmpty { out.append(PromptBlock(title: "Full prompt", text: full)) }
+        return out
+    }
+
+    /// Turn any section value into readable text (never raw JSON). Returns (text, optional sub line).
+    private func render(_ v: Any) -> (String, String?) {
+        if let s = v as? String { return (s.trimmingCharacters(in: .whitespacesAndNewlines), nil) }
+        if let n = v as? NSNumber { return (n.stringValue, nil) }
+        if let d = v as? [String: Any] {
+            let text = str(d["text"])
+            if let seq = d["sequence"] as? [Any], !seq.isEmpty {
+                return (text, "Artists: " + seq.map { str($0) }.joined(separator: ", "))
+            }
+            if !text.isEmpty { return (text, nil) }
+            // dict without text: show simple "key: value" lines for scalar entries only
+            let lines = d.keys.sorted().compactMap { k -> String? in
+                let s = str(d[k]); return s.isEmpty ? nil : "\(k): \(s)"
+            }
+            return (lines.joined(separator: "\n"), nil)
+        }
+        if let a = v as? [Any] {
+            let parts = a.map { item -> String in
+                if let d = item as? [String: Any] {
+                    let t = str(d["text"])
+                    let g = str(d["gender"])
+                    return g.isEmpty ? t : "[\(g)] \(t)"
+                }
+                return str(item)
+            }.filter { !$0.isEmpty }
+            return (parts.joined(separator: "\n\n"), nil)
+        }
+        return ("", nil)
     }
 
     @ViewBuilder
@@ -61,24 +154,12 @@ struct PromptSheet: View {
         }
     }
 
-    private func block(_ title: String, _ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Spacer()
-                Button("Copy") { Clip.copy(text) }.buttonStyle(.borderless)
-            }
-            Text(text).font(.footnote).textSelection(.enabled)
-        }
-    }
-
+    /// Scalar to string; collections of scalars joined with commas; anything else empty.
     private func str(_ v: Any?) -> String {
         guard let v = v else { return "" }
         if let s = v as? String { return s }
         if let n = v as? NSNumber { return n.stringValue }
         if let a = v as? [Any] { return a.map { str($0) }.filter { !$0.isEmpty }.joined(separator: ", ") }
-        if JSONSerialization.isValidJSONObject(v),
-           let d = try? JSONSerialization.data(withJSONObject: v, options: [.prettyPrinted]),
-           let s = String(data: d, encoding: .utf8) { return s }
         return ""
     }
 }

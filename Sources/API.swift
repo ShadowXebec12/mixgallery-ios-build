@@ -18,10 +18,11 @@ struct Row: Decodable, Identifiable, Hashable {
     var pid: String?
     var mid: String?
     var stars: Int?
+    var d: Double?
     var labels: [String]
     var id: String { p }
 
-    enum K: String, CodingKey { case p, n, s, h, pid, mid, stars, labels }
+    enum K: String, CodingKey { case p, n, s, h, pid, mid, stars, d, labels }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -32,6 +33,7 @@ struct Row: Decodable, Identifiable, Hashable {
         pid = try? c.decode(String.self, forKey: .pid)
         mid = try? c.decode(String.self, forKey: .mid)
         stars = try? c.decode(Int.self, forKey: .stars)
+        d = try? c.decode(Double.self, forKey: .d)
         labels = (try? c.decode([String].self, forKey: .labels)) ?? []
     }
 }
@@ -44,17 +46,18 @@ struct RowsResponse: Decodable {
 struct LabelsResponse: Decodable {
     let all: [String]
     let counts: [String: Int]?
+    let meta: [String]?
 }
 
 // MARK: - API
 
 enum APIError: LocalizedError {
     case noServer
-    case http(Int)
+    case http(Int, String)
     var errorDescription: String? {
         switch self {
         case .noServer: return "Set the server address in Settings (gear in the sidebar)."
-        case .http(let c): return "Server returned HTTP \(c)."
+        case .http(let c, let m): return m.isEmpty ? "Server returned HTTP \(c)." : "HTTP \(c): \(m)"
         }
     }
 }
@@ -76,38 +79,70 @@ enum API {
         s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 
-    static func url(_ path: String, _ q: [String: String] = [:]) -> URL? {
+    /// Ordered, repeatable query items (the server reads repeated keys such as label/exclude/char).
+    static func urlItems(_ path: String, _ items: [(String, String)]) -> URL? {
         let b = base
         guard !b.isEmpty, var c = URLComponents(string: b) else { return nil }
         c.path = path
-        if !q.isEmpty {
-            c.percentEncodedQuery = q.map { enc($0.key) + "=" + enc($0.value) }.joined(separator: "&")
+        if !items.isEmpty {
+            c.percentEncodedQuery = items.map { enc($0.0) + "=" + enc($0.1) }.joined(separator: "&")
         }
         return c.url
     }
 
-    private static func fetch(_ path: String, _ q: [String: String]) async throws -> Data {
-        guard let u = url(path, q) else { throw APIError.noServer }
+    static func url(_ path: String, _ q: [String: String] = [:]) -> URL? {
+        urlItems(path, q.map { ($0.key, $0.value) })
+    }
+
+    private static func fetch(_ u: URL) async throws -> Data {
         var req = URLRequest(url: u)
-        req.timeoutInterval = 60
+        req.timeoutInterval = 90
         let (d, r) = try await URLSession.shared.data(for: req)
-        if let h = r as? HTTPURLResponse, h.statusCode >= 400 { throw APIError.http(h.statusCode) }
+        if let h = r as? HTTPURLResponse, h.statusCode >= 400 {
+            var msg = ""
+            if let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let e = o["error"] as? String { msg = e }
+            throw APIError.http(h.statusCode, msg)
+        }
         return d
     }
 
     static func get<T: Decodable>(_ type: T.Type, _ path: String, _ q: [String: String] = [:]) async throws -> T {
-        let d = try await fetch(path, q)
-        return try JSONDecoder().decode(type, from: d)
+        guard let u = url(path, q) else { throw APIError.noServer }
+        return try JSONDecoder().decode(type, from: try await fetch(u))
+    }
+
+    static func get<T: Decodable>(_ type: T.Type, _ path: String, items: [(String, String)]) async throws -> T {
+        guard let u = urlItems(path, items) else { throw APIError.noServer }
+        return try JSONDecoder().decode(type, from: try await fetch(u))
     }
 
     static func getAny(_ path: String, _ q: [String: String] = [:]) async throws -> Any {
-        let d = try await fetch(path, q)
-        return try JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed])
+        guard let u = url(path, q) else { throw APIError.noServer }
+        return try JSONSerialization.jsonObject(with: try await fetch(u), options: [.fragmentsAllowed])
     }
 
-    static func promptJSON(_ p: String) async throws -> [String: Any] {
-        let any = try await getAny("/prompt", ["p": p])
+    static func promptJSON(_ p: String, v3: Bool = false) async throws -> [String: Any] {
+        let any = try await getAny(v3 ? "/v3prompt" : "/prompt", ["p": p])
         return (any as? [String: Any]) ?? [:]
+    }
+
+    @discardableResult
+    static func postJSON(_ path: String, _ body: [String: Any], timeout: TimeInterval = 60) async throws -> [String: Any] {
+        guard let u = url(path) else { throw APIError.noServer }
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        req.timeoutInterval = timeout
+        let (d, r) = try await URLSession.shared.data(for: req)
+        let obj = (try? JSONSerialization.jsonObject(with: d) as? [String: Any]) ?? [:]
+        if let h = r as? HTTPURLResponse, h.statusCode >= 400 {
+            throw APIError.http(h.statusCode, (obj["error"] as? String) ?? "")
+        }
+        if let ok = obj["ok"] as? Bool, !ok {
+            throw APIError.http(200, (obj["error"] as? String) ?? (obj["err"] as? String) ?? "failed")
+        }
+        return obj
     }
 }
 
