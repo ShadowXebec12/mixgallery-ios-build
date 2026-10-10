@@ -214,7 +214,10 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         let cref = UIAction(title: "Use as character ref", image: UIImage(systemName: "person.crop.square")) { [weak self] _ in
             self?.send("/cref_phone", ["mode": "character"], label: "Char ref")
         }
-        let gen = UIMenu(title: "Generate", options: .displayInline, children: [regen, i2i, cref])
+        let asChar = UIAction(title: "Regen as character...", image: UIImage(systemName: "person.2")) { [weak self] _ in
+            self?.pickCharacter()
+        }
+        let gen = UIMenu(title: "Generate", options: .displayInline, children: [regen, asChar, i2i, cref])
         return UIMenu(children: [info, share, name, path, gen])
     }
 
@@ -224,6 +227,18 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         host.modalPresentationStyle = .pageSheet
         if let sheet = host.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+        }
+        present(host, animated: true)
+    }
+
+    private func pickCharacter() {
+        let host = UIHostingController(rootView: CharPickerSheet(onPick: { [weak self] name in
+            self?.send("/regen_phone", ["mode": "full", "char": name], label: "Regen " + name)
+        }))
+        host.modalPresentationStyle = .pageSheet
+        if let sheet = host.sheetPresentationController {
+            sheet.detents = [.large()]
             sheet.prefersGrabberVisible = true
         }
         present(host, animated: true)
