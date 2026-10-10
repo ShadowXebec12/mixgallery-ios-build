@@ -295,7 +295,7 @@ struct SidebarView: View {
 // MARK: - Settings
 
 struct SettingsView: View {
-    @AppStorage("server") private var server = ""
+    @AppStorage("server") private var server = API.defaultServer
     @AppStorage("sendToPC") private var sendToPC = true
     @State private var status = ""
     @Environment(\.dismiss) private var dismiss
@@ -349,7 +349,7 @@ struct BrowserView: View {
     @State private var dragX: CGFloat = 0
     @State private var showSettings = false
     @State private var search = ""
-    @AppStorage("server") private var server = ""
+    @AppStorage("server") private var server = API.defaultServer
 
     var body: some View {
         GeometryReader { geo in

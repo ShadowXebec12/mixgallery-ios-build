@@ -60,9 +60,11 @@ enum APIError: LocalizedError {
 }
 
 enum API {
+    static let defaultServer = "http://192.168.1.4:8899"
+
     static var base: String {
-        var s = (UserDefaults.standard.string(forKey: "server") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.isEmpty { return "" }
+        var s = (UserDefaults.standard.string(forKey: "server") ?? defaultServer).trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty { s = defaultServer }
         if !s.lowercased().hasPrefix("http") { s = "http://" + s }
         while s.hasSuffix("/") { s.removeLast() }
         return s
