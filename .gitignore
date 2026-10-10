@@ -1,0 +1,6 @@
+*.xcodeproj
+build/
+Sources/Info.plist
+backup/
+Sources/backup/
+.DS_Store

@@ -1,0 +1,28 @@
+name: MixGallery
+options:
+  bundleIdPrefix: com.shadowxebec12
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  MixGallery:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Mix Gallery
+        CFBundleShortVersionString: "0.1"
+        UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLName: com.shadowxebec12.mixgallery
+            CFBundleURLSchemes: [mixgallery]
+        NSLocalNetworkUsageDescription: Connects to your gallery server on the local network.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shadowxebec12.mixgallery
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
