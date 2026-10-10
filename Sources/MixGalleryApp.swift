@@ -310,7 +310,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("Gallery server") {
-                    TextField("http://192.168.x.x:8899", text: $server)
+                    TextField(API.defaultServer, text: $server)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
@@ -342,6 +342,14 @@ struct SettingsView: View {
 
 @main
 struct MixGalleryApp: App {
+    init() {
+        // An earlier build stored an empty address; an empty value must fall back to the real one.
+        let d = UserDefaults.standard
+        if (d.string(forKey: "server") ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            d.set(API.defaultServer, forKey: "server")
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             BrowserView().preferredColorScheme(.dark)
