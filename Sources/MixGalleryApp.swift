@@ -151,6 +151,7 @@ struct GridScreen: View {
                         Button("Copy paths") { copyJoined { $0.p } }
                         Button("Copy hashes") { copyJoined { $0.h ?? "" } }
                     } label: { chipLabel("Copy", "doc.on.doc") }
+                        .accessibilityIdentifier("batch-Copy")
                     chip("Fav", "heart") { batchFav(true) }
                     Menu {
                         ForEach([5, 4, 3, 2, 1], id: \.self) { n in
@@ -158,6 +159,7 @@ struct GridScreen: View {
                         }
                         Button("Clear rating") { batchRate(0) }
                     } label: { chipLabel("Rate", "star") }
+                        .accessibilityIdentifier("batch-Rate")
                     Menu {
                         Button("Bad") { batchQuickTag("bad") }
                         Button("Average") { batchQuickTag("average") }
@@ -166,6 +168,7 @@ struct GridScreen: View {
                         Button("i2i only") { batchQuickTag("i2i_only") }
                         Button("Watermark") { batchQuickTag("watermark") }
                     } label: { chipLabel("Quick tag", "tag") }
+                        .accessibilityIdentifier("batch-QuickTag")
                     chip("Label...", "tag.circle") { showLabelPicker = true }
                     chip("Immich...", "photo.on.rectangle.angled") { showAlbumPicker = true }
                     chip("PC clip", "desktopcomputer") { batchPcClip() }
@@ -688,7 +691,7 @@ struct BrowserView: View {
                             }
                         }
                     }
-                    .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic),
+                    .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always),
                                 prompt: "mix:ID  prompt:ID  name:text")
                     .onSubmit(of: .search) { runSearch() }
                 }

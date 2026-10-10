@@ -337,11 +337,13 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         let cur = RatingsStore.shared.star(r.p, fallback: r.stars)
         for b in starButtons {
             b.setImage(UIImage(systemName: b.tag <= cur ? "star.fill" : "star"), for: .normal)
+            b.accessibilityValue = b.tag <= cur ? "on" : "off"
         }
         let fav = RatingsStore.shared.isFav(r.p, v3: isV3)
         let cfg = UIImage.SymbolConfiguration(pointSize: 26, weight: .regular)
         favButton.setImage(UIImage(systemName: fav ? "heart.fill" : "heart", withConfiguration: cfg), for: .normal)
         favButton.tintColor = fav ? .systemPink : UIColor(white: 1, alpha: 0.88)
+        favButton.accessibilityValue = fav ? "on" : "off"
         film?.reloadData()
         scrollFilm(animated: true)
     }

@@ -26,3 +26,24 @@ targets:
         SWIFT_VERSION: "5.0"
         CODE_SIGNING_ALLOWED: NO
         TARGETED_DEVICE_FAMILY: "1,2"
+  MixGalleryUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests/UITests]
+    dependencies:
+      - target: MixGallery
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shadowxebec12.mixgallery.uitests
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: MixGallery
+        TARGETED_DEVICE_FAMILY: "1,2"
+schemes:
+  MixGallery:
+    build:
+      targets:
+        MixGallery: all
+        MixGalleryUITests: [test]
+    test:
+      targets: [MixGalleryUITests]

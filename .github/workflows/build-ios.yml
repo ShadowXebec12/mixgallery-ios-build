@@ -21,3 +21,43 @@ jobs:
         with:
           name: MixGallery-ipa
           path: MixGallery.ipa
+  uitest:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Start mock gallery server
+        run: |
+          python3 Tests/mock_server.py 8899 > mock.log 2>&1 &
+          for i in $(seq 1 20); do curl -s http://127.0.0.1:8899/poses >/dev/null && break; sleep 1; done
+          curl -s http://127.0.0.1:8899/poses | head -c 160
+      - name: Pick and boot a simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 Tests/pick_sim.py)
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b || true
+      - name: UI tests in the simulator
+        run: |
+          xcodebuild test -project MixGallery.xcodeproj -scheme MixGallery -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath build-test -resultBundlePath TestResults.xcresult CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO > xcodebuild-test.log 2>&1 || true
+          grep -E "Test Case .*(passed|failed)|error:|XCTAssert|missing:|Executed [0-9]+ tests|\*\* TEST" xcodebuild-test.log | tail -80
+          grep -q "\*\* TEST SUCCEEDED \*\*" xcodebuild-test.log
+      - name: Export screenshots and server log
+        if: always()
+        run: |
+          mkdir -p shots
+          xcrun xcresulttool export attachments --path TestResults.xcresult --output-path shots || true
+          curl -s http://127.0.0.1:8899/_log > mock_posts.json || true
+          ls shots | head -60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uitest-results
+          path: |
+            shots
+            xcodebuild-test.log
+            mock.log
+            mock_posts.json

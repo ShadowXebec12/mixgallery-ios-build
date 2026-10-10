@@ -154,6 +154,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         cv.delegate = self
         cv.prefetchDataSource = self
         cv.register(ThumbCell.self, forCellWithReuseIdentifier: "c")
+        cv.accessibilityIdentifier = "grid"
         view.addSubview(cv)
         cv.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
     }
