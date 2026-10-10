@@ -217,7 +217,10 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         let asChar = UIAction(title: "Regen as character...", image: UIImage(systemName: "person.2")) { [weak self] _ in
             self?.pickCharacter()
         }
-        let gen = UIMenu(title: "Generate", options: .displayInline, children: [regen, asChar, i2i, cref])
+        let withMix = UIAction(title: "Regen with mix...", image: UIImage(systemName: "paintpalette")) { [weak self] _ in
+            self?.pickMix()
+        }
+        let gen = UIMenu(title: "Generate", options: .displayInline, children: [regen, asChar, withMix, i2i, cref])
         return UIMenu(children: [info, share, name, path, gen])
     }
 
@@ -235,6 +238,18 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     private func pickCharacter() {
         let host = UIHostingController(rootView: CharPickerSheet(onPick: { [weak self] name in
             self?.send("/regen_phone", ["mode": "full", "char": name], label: "Regen " + name)
+        }))
+        host.modalPresentationStyle = .pageSheet
+        if let sheet = host.sheetPresentationController {
+            sheet.detents = [.large()]
+            sheet.prefersGrabberVisible = true
+        }
+        present(host, animated: true)
+    }
+
+    private func pickMix() {
+        let host = UIHostingController(rootView: MixPickerSheet(onPick: { [weak self] id in
+            self?.send("/regen_phone", ["mode": "full", "mix_id": id], label: "Regen mix " + id)
         }))
         host.modalPresentationStyle = .pageSheet
         if let sheet = host.sheetPresentationController {

@@ -146,6 +146,7 @@ struct GridScreen: View {
 struct SideItem: Identifiable, Hashable {
     let name: String
     let count: Int
+    var title: String? = nil
     var id: String { name }
 }
 
@@ -165,7 +166,9 @@ struct SidebarView: View {
     private var items: [SideItem] {
         let base = seg == 0 ? albums : (seg == 1 ? labels : mixes)
         if filter.isEmpty { return base }
-        return base.filter { $0.name.localizedCaseInsensitiveContains(filter) }
+        return base.filter {
+            $0.name.localizedCaseInsensitiveContains(filter) || ($0.title ?? "").localizedCaseInsensitiveContains(filter)
+        }
     }
 
     var body: some View {
@@ -201,7 +204,12 @@ struct SidebarView: View {
                         HStack(spacing: 12) {
                             Image(systemName: seg == 0 ? "rectangle.stack" : (seg == 1 ? "tag" : "paintpalette"))
                                 .frame(width: 24)
-                            Text(it.name).lineLimit(2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(it.title ?? it.name).lineLimit(2)
+                                if it.title != nil {
+                                    Text(it.name).font(.caption2).foregroundColor(.secondary)
+                                }
+                            }
                             Spacer()
                             Text(it.count.formatted()).font(.footnote).foregroundColor(.secondary)
                         }
@@ -277,18 +285,8 @@ struct SidebarView: View {
             labels = r.all.map { SideItem(name: $0, count: r.counts?[$0] ?? 0) }
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         } catch { if err == nil { err = error.localizedDescription } }
-        if let any = try? await API.getAny("/genmixes") {
-            var list: [Any] = []
-            if let a = any as? [Any] { list = a }
-            else if let d = any as? [String: Any], let a = d["all"] as? [Any] { list = a }
-            mixes = list.compactMap { v -> SideItem? in
-                if let d = v as? [String: Any], let id = d["id"] as? String {
-                    return SideItem(name: id, count: (d["count"] as? Int) ?? 0)
-                }
-                if let s = v as? String { return SideItem(name: s, count: 0) }
-                return nil
-            }
-        }
+        await MixStore.shared.load(force: true)
+        mixes = MixStore.shared.items.map { SideItem(name: $0.id, count: $0.count, title: $0.name) }
     }
 }
 
