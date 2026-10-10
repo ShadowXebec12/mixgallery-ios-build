@@ -147,6 +147,7 @@ struct SideItem: Identifiable, Hashable {
     let name: String
     let count: Int
     var title: String? = nil
+    var group: String? = nil
     var id: String { name }
 }
 
@@ -162,9 +163,11 @@ struct SidebarView: View {
     @State private var filter = ""
     @State private var err: String?
     @State private var loading = false
+    @State private var mixGroup = "chunk"
 
     private var items: [SideItem] {
-        let base = seg == 0 ? albums : (seg == 1 ? labels : mixes)
+        var base = seg == 0 ? albums : (seg == 1 ? labels : mixes)
+        if seg == 2 { base = base.filter { $0.group == mixGroup } }
         if filter.isEmpty { return base }
         return base.filter {
             $0.name.localizedCaseInsensitiveContains(filter) || ($0.title ?? "").localizedCaseInsensitiveContains(filter)
@@ -194,6 +197,11 @@ struct SidebarView: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
             .padding(.horizontal, 14).padding(.top, 10)
+
+            if seg == 2 {
+                MixGroupChips(selected: $mixGroup, counts: Dictionary(grouping: mixes, by: { $0.group ?? "v45" }).mapValues { $0.count })
+                    .padding(.horizontal, 14).padding(.top, 8)
+            }
 
             if let e = err, items.isEmpty {
                 Text(e).font(.footnote).foregroundColor(.secondary).padding()
@@ -286,7 +294,7 @@ struct SidebarView: View {
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         } catch { if err == nil { err = error.localizedDescription } }
         await MixStore.shared.load(force: true)
-        mixes = MixStore.shared.items.map { SideItem(name: $0.id, count: $0.count, title: $0.name) }
+        mixes = MixStore.shared.items.map { SideItem(name: $0.id, count: $0.count, title: $0.name, group: $0.group) }
     }
 }
 
