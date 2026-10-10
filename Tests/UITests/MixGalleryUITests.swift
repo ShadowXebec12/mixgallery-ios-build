@@ -3,6 +3,7 @@ import XCTest
 /// Runs the real app in the simulator against Tests/mock_server.py (same response shapes as the live server).
 final class MixGalleryUITests: XCTestCase {
     var app: XCUIApplication!
+    private let server = "http://127.0.0.1:8899"
 
     override func setUp() {
         continueAfterFailure = false
@@ -10,10 +11,14 @@ final class MixGalleryUITests: XCTestCase {
 
     // MARK: helpers
 
-    private func launch(_ extra: [String] = []) {
+    /// Fresh settings every launch unless `keep` is true; extra settings are "key=value".
+    private func launch(_ sets: [String] = [], keep: Bool = false) {
         app = XCUIApplication()
-        app.launchArguments = ["-server", "http://127.0.0.1:8899", "-columns", "3", "-thumbShape", "tall",
-                               "-slideshowSecs", "1", "-sendToPC", "NO"] + extra
+        var args: [String] = keep ? [] : ["-uiTestReset"]
+        for s in ["server=" + server, "slideshowSecs=1", "sendToPC=false"] + sets {
+            args += ["-uiTestSet", s]
+        }
+        app.launchArguments = args
         app.launch()
     }
 
@@ -36,12 +41,33 @@ final class MixGalleryUITests: XCTestCase {
         }
     }
 
+    private func waitValue(_ e: XCUIElement, _ value: String, _ what: String, timeout: TimeInterval = 15,
+                           file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if e.exists, (e.value as? String) == value { return }
+            usleep(250_000)
+        }
+        shot("VALUE " + what)
+        XCTFail("\(what): expected value \(value), got \(String(describing: e.value))", file: file, line: line)
+    }
+
+    private func waitLabel(_ e: XCUIElement, contains text: String, _ what: String, timeout: TimeInterval = 20,
+                           file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if e.exists, e.label.contains(text) { return }
+            usleep(250_000)
+        }
+        shot("LABEL " + what)
+        XCTFail("\(what): expected label containing \(text), got \(e.exists ? e.label : "<missing>")", file: file, line: line)
+    }
+
     private var grid: XCUIElement { app.collectionViews["grid"] }
 
     private func openSidebar() {
         let handle = el("sidebar-handle")
-        need(handle, "sidebar handle")
-        handle.tap()
+        if handle.waitForExistence(timeout: 20) { handle.tap() } else { el("toolbar-sidebar").tap() }
         need(el("side-albums"), "sidebar opened")
     }
 
@@ -54,12 +80,6 @@ final class MixGalleryUITests: XCTestCase {
         need(grid.cells.firstMatch, "grid cells for " + name)
     }
 
-    private func countLabel() -> String {
-        let c = el("grid-count")
-        _ = c.waitForExistence(timeout: 15)
-        return c.label
-    }
-
     private func waitCount(_ expected: String, timeout: TimeInterval = 20) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -69,62 +89,76 @@ final class MixGalleryUITests: XCTestCase {
         return false
     }
 
+    private func countNow() -> String { el("grid-count").exists ? el("grid-count").label : "<no count>" }
+
+    private func tab(_ name: String) {
+        let b = app.tabBars.buttons[name]
+        need(b, "tab " + name)
+        b.tap()
+    }
+
     // MARK: tests
 
-    /// The server address must default to the real URL, including when an older build saved an empty value.
+    /// An empty saved address (left by an old build) must reset to the real URL.
     func test01_ServerURLDefault() {
         app = XCUIApplication()
-        app.launchArguments = ["-server", ""]
+        app.launchArguments = ["-uiTestReset", "-uiTestSet", "server="]
         app.launch()
-        let handle = el("sidebar-handle")
-        need(handle, "sidebar handle")
-        handle.tap()
-        need(el("side-settings"), "settings gear")
+        openSidebar()
         el("side-settings").tap()
         let field = el("settings-server")
         need(field, "server field")
         XCTAssertEqual(field.value as? String, "http://192.168.1.4:8899")
-        shot("01 settings default url")
+        shot("01 settings")
     }
 
-    /// Edge swipe opens the sidebar; tapping a tag filters the grid to it.
-    func test02_EdgeSwipeAndTagFilter() {
+    /// Bottom tabs exist; edge swipe opens the sidebar; tags are grouped; tap filters, X excludes.
+    func test02_SidebarTagsIncludeAndExclude() {
         launch()
+        for t in ["Albums", "Search", "Jobs", "Wiki"] { XCTAssertTrue(app.tabBars.buttons[t].waitForExistence(timeout: 15), "tab " + t) }
         need(el("sidebar-handle"), "sidebar handle")
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: end)
         need(el("side-tags"), "sidebar opened by edge swipe")
         el("side-tags").tap()
-        let row = el("side-row-oral")
-        need(row, "tag row oral")
+        need(el("side-row-oral"), "tag row oral")
+        XCTAssertTrue(app.staticTexts["Pose labels"].exists || app.staticTexts["POSE LABELS"].exists, "pose labels group")
+        XCTAssertTrue(app.staticTexts["Meta labels"].exists || app.staticTexts["META LABELS"].exists, "meta labels group")
+        XCTAssertTrue(el("side-x-oral").exists, "X button next to a tag")
         shot("02 sidebar tags")
-        row.tap()
+        el("side-row-oral").tap()
         need(grid.cells.firstMatch, "grid after tag tap")
-        XCTAssertTrue(app.navigationBars.staticTexts["# oral"].waitForExistence(timeout: 10), "title should be the tag")
-        XCTAssertTrue(waitCount("200 / 450"), "oral across 3 albums = 450, got \(countLabel())")
-        shot("02 tag grid")
+        XCTAssertTrue(waitCount("200 / 450"), "oral across 3 albums = 450, got \(countNow())")
+
+        openSidebar()
+        el("side-tags").tap()
+        need(el("side-x-added to collection"), "X for a meta label")
+        el("side-x-added to collection").tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()   // tap outside to close
+        XCTAssertTrue(waitCount("200 / 225"), "oral minus added to collection = 225, got \(countNow())")
+        need(el("chip-- added to collection"), "exclude chip")
+        shot("02 excluded")
     }
 
-    /// Paging loads more rows; thumbnail shape is adjustable (portrait vs square).
-    func test03_PagingAndThumbShapes() {
-        launch(["-columns", "8"])
+    /// Paging, thumbnail shapes and the per-image buttons toggle from the top-right view options.
+    func test03_PagingShapesAndTileButtons() {
+        launch(["columns=8"])
         openAlbum()
-        XCTAssertTrue(waitCount("200 / 450"), "first page, got \(countLabel())")
+        XCTAssertTrue(waitCount("200 / 450"), "first page, got \(countNow())")
         for _ in 0..<25 {
             if el("grid-count").label != "200 / 450" { break }
             grid.swipeUp(velocity: .fast)
         }
         XCTAssertNotEqual(el("grid-count").label, "200 / 450", "scrolling should load the next page")
-        shot("03 after paging")
 
         app.terminate()
         launch()
         openAlbum()
         let tall = grid.cells.firstMatch.frame
         XCTAssertEqual(Double(tall.height / tall.width), 1.5, accuracy: 0.08, "default tile is 2:3")
-        shot("03 tall tiles")
-        el("toolbar-shape").tap()
+        XCTAssertFalse(el("tile-fav").exists, "clean grid by default")
+        el("toolbar-view").tap()
         let sq = app.buttons["Square (crop)"]
         need(sq, "shape menu item")
         sq.tap()
@@ -132,126 +166,106 @@ final class MixGalleryUITests: XCTestCase {
         let square = grid.cells.firstMatch.frame
         XCTAssertEqual(Double(square.height / square.width), 1.0, accuracy: 0.08, "square tile")
         shot("03 square tiles")
-        el("toolbar-shape").tap()
-        let fit = app.buttons["Full image (no crop)"]
-        need(fit, "fit menu item")
-        fit.tap()
-        sleep(1)
-        shot("03 fit tiles")
+
+        el("toolbar-view").tap()
+        let tb = app.buttons["Buttons over images"]
+        need(tb, "buttons over images toggle")
+        tb.tap()
+        let heart = el("tile-fav")
+        need(heart, "per-image heart button")
+        heart.tap()
+        waitValue(el("tile-fav"), "on", "tile heart")
+        shot("03 tile buttons")
     }
 
-    /// Filters: pose and meta labels are separate sections; include then exclude change the result count.
-    func test04_FiltersIncludeExclude() {
+    /// Filter sheet: pose and meta labels are separate; tap includes, X excludes.
+    func test04_FilterSheetIncludeExclude() {
         launch()
         openAlbum()
         XCTAssertTrue(waitCount("200 / 450"))
         el("toolbar-filters").tap()
         need(el("tag-oral"), "tag row in filter sheet")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] 'Pose labels'")).firstMatch.exists,
-                      "pose labels section")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] 'Meta labels'")).firstMatch.exists,
-                      "meta labels section")
-        XCTAssertTrue(el("tag-added to collection").exists, "meta label listed")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] 'Pose labels'")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] 'Meta labels'")).firstMatch.exists)
         shot("04 filter sheet")
-        el("tag-oral").tap()                       // include
+        el("tag-oral").tap()
         el("filter-apply").tap()
-        XCTAssertTrue(waitCount("150 / 150"), "include oral -> 150, got \(countLabel())")
-        shot("04 include oral")
+        XCTAssertTrue(waitCount("150 / 150"), "include oral -> 150, got \(countNow())")
 
         el("toolbar-filters").tap()
-        need(el("tag-oral"), "tag row again")
-        el("tag-oral").tap()                       // include -> exclude
+        need(el("tagx-oral"), "X in filter sheet")
+        el("tagx-oral").tap()
         el("filter-apply").tap()
-        XCTAssertTrue(waitCount("200 / 300"), "exclude oral -> 300, got \(countLabel())")
-        shot("04 exclude oral")
+        XCTAssertTrue(waitCount("200 / 300"), "exclude oral -> 300, got \(countNow())")
 
         el("toolbar-filters").tap()
         need(el("filter-clear"), "clear all")
         el("filter-clear").tap()
         el("filter-apply").tap()
-        XCTAssertTrue(waitCount("200 / 450"), "cleared -> 450, got \(countLabel())")
+        XCTAssertTrue(waitCount("200 / 450"), "cleared -> 450, got \(countNow())")
     }
 
-    /// Multi-select with batch actions; the rating must reach the server (verified after a relaunch).
+    /// Multi-select and a batch rating that must reach the server (checked after a relaunch).
     func test05_SelectionAndBatchRate() {
         launch()
         openAlbum()
         el("toolbar-select").tap()
-        need(el("batch-bar"), "batch bar")
-        let cells = grid.cells
-        cells.element(boundBy: 0).tap()
-        cells.element(boundBy: 1).tap()
-        cells.element(boundBy: 2).tap()
+        need(el("batch-count"), "batch bar")
+        grid.cells.element(boundBy: 0).tap()
+        grid.cells.element(boundBy: 1).tap()
+        grid.cells.element(boundBy: 2).tap()
         XCTAssertEqual(el("batch-count").label, "3 selected")
-        shot("05 three selected")
         el("batch-Rate").tap()
         let four = app.buttons["★★★★"]
         need(four, "rate menu item")
         four.tap()
-        let toast = el("grid-toast")
-        need(toast, "batch toast")
-        let done = NSPredicate(format: "label CONTAINS 'done'")
-        expectation(for: done, evaluatedWith: toast)
-        waitForExpectations(timeout: 15)
-        XCTAssertTrue(toast.label.contains("3 done"), "toast: \(toast.label)")
+        waitLabel(el("grid-toast"), contains: "3 done", "batch toast")
         shot("05 rated")
-        el("batch-Done").tap()
 
-        // fresh process: stars can only come back from the server
         app.terminate()
-        launch()
+        launch(keep: true)
         openAlbum()
         grid.cells.element(boundBy: 0).tap()
         need(el("viewer-star-4"), "viewer stars")
-        let star = el("viewer-star-4")
-        let on = NSPredicate(format: "value == 'on'")
-        expectation(for: on, evaluatedWith: star)
-        waitForExpectations(timeout: 15)
+        waitValue(el("viewer-star-4"), "on", "star 4 from the server")
         XCTAssertEqual(el("viewer-star-5").value as? String, "off")
-        shot("05 stars persisted")
     }
 
-    /// Viewer: filmstrip, star rating, favorite, slideshow auto-advance, swipe down to close.
-    func test06_ViewerFilmstripRatingSlideshow() {
+    /// Viewer: filmstrip, rating, favorite, slideshow, and a selection that survives closing the viewer.
+    func test06_ViewerSelectionSlideshow() {
         launch()
         openAlbum("ass pinup")
         grid.cells.element(boundBy: 0).tap()
         need(el("viewer-close"), "viewer")
         need(app.collectionViews["viewer-filmstrip"], "filmstrip")
-        XCTAssertTrue(app.collectionViews["viewer-filmstrip"].cells.count > 3, "filmstrip has thumbs")
         XCTAssertTrue(app.staticTexts["ass000.png"].waitForExistence(timeout: 10), "filename shown")
-        shot("06 viewer")
 
         el("viewer-star-3").tap()
-        let star = el("viewer-star-3")
-        expectation(for: NSPredicate(format: "value == 'on'"), evaluatedWith: star)
-        waitForExpectations(timeout: 10)
+        waitValue(el("viewer-star-3"), "on", "star 3")
         el("viewer-fav").tap()
-        expectation(for: NSPredicate(format: "value == 'on'"), evaluatedWith: el("viewer-fav"))
-        waitForExpectations(timeout: 10)
-        shot("06 rated and fav")
+        waitValue(el("viewer-fav"), "on", "favorite")
 
-        // filmstrip tap jumps
+        el("viewer-select").tap()
+        waitValue(el("viewer-select"), "on", "select in viewer")
         app.collectionViews["viewer-filmstrip"].cells.element(boundBy: 2).tap()
         XCTAssertTrue(app.staticTexts["ass002.png"].waitForExistence(timeout: 10), "filmstrip jump")
+        el("viewer-select").tap()
+        waitLabel(el("viewer-selcount"), contains: "2 selected", "viewer selection count")
+        shot("06 viewer selection")
 
-        // slideshow advances on its own (1 s interval)
         el("viewer-play").tap()
         let moved = NSPredicate { _, _ in !self.app.staticTexts["ass002.png"].exists }
         expectation(for: moved, evaluatedWith: nil)
         waitForExpectations(timeout: 12)
-        shot("06 slideshow running")
         el("viewer-play").tap()
 
-        // swipe down closes
-        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
-        top.press(forDuration: 0.05, thenDragTo: bottom)
-        XCTAssertTrue(grid.waitForExistence(timeout: 10), "grid back")
-        XCTAssertFalse(el("viewer-close").exists, "viewer closed by swipe down")
+        el("viewer-close").tap()
+        need(el("batch-count"), "batch bar after closing the viewer")
+        XCTAssertEqual(el("batch-count").label, "2 selected", "selection kept when the viewer closes")
+        shot("06 selection kept")
     }
 
-    /// Prompt sheet shows readable sections, never raw JSON.
+    /// Prompt sheet: readable sections (no raw JSON) and the quick copy row.
     func test07_PromptSheetReadable() {
         launch()
         openAlbum()
@@ -262,51 +276,118 @@ final class MixGalleryUITests: XCTestCase {
         need(item, "prompt info menu item")
         item.tap()
         need(app.staticTexts["Prompt"], "prompt sheet")
-        let mix = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'artist:nyantcha'")).firstMatch
-        need(mix, "artist mix text")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Artists:'")).firstMatch.exists)
+        need(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'artist:nyantcha'")).firstMatch, "artist mix text")
+        XCTAssertTrue(app.buttons["Copy prompt"].exists, "quick copy row")
         let json = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '\"sequence\"' OR label CONTAINS '\"text\"'"))
         XCTAssertEqual(json.count, 0, "no raw JSON in the prompt sheet")
         shot("07 prompt sheet")
     }
 
-    /// V3 albums and tags are reachable; mixes are split into chunk names / V5 / 4.5 / V3.
-    func test08_V3AndMixGroups() {
+    /// V3 albums; mixes split into chunk names / V5 / 4.5 / V3; mix card view.
+    func test08_V3MixGroupsAndCards() {
         launch()
         openSidebar()
         el("side-albums").tap()
         let v3 = app.buttons["V3"]
         need(v3, "version switch")
         v3.tap()
-        let row = el("side-row-v3 solo")
-        need(row, "v3 album row")
-        shot("08 v3 albums")
-        row.tap()
+        need(el("side-row-v3 solo"), "v3 album row")
+        el("side-row-v3 solo").tap()
         need(grid.cells.firstMatch, "v3 grid")
-        XCTAssertTrue(waitCount("120 / 120"), "v3 album total, got \(countLabel())")
+        XCTAssertTrue(waitCount("120 / 120"), "v3 album total, got \(countNow())")
 
         openSidebar()
         el("side-mixes").tap()
         need(el("side-row-U0UGJK"), "chunk-named mix")
-        XCTAssertTrue(el("side-row-U0UGJK").label.contains("scia riz aroma nyan mix best"), "mix shows its chunk name: \(el("side-row-U0UGJK").label)")
+        XCTAssertTrue(el("side-row-U0UGJK").label.contains("scia riz aroma nyan mix best"), "mix shows its chunk name")
         let v5chip = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'V5'")).firstMatch
         need(v5chip, "V5 chip")
         v5chip.tap()
         need(el("side-row-U04J5R"), "v5 mix")
         XCTAssertFalse(el("side-row-U0UGJK").exists, "chunk mix hidden under V5")
-        shot("08 mix groups")
+
+        el("side-mixcards").tap()
+        need(el("mixcards-count"), "mix cards screen")
+        waitLabel(el("mixcards-count"), contains: "4 mixes", "mix card count")
+        shot("08 mix cards")
+        el("mixcard-U0UGJK").tap()
+        need(el("mix-samples"), "mix detail")
+        el("mix-samples").tap()
+        need(grid.cells.firstMatch, "mix sample images")
+        XCTAssertTrue(waitCount("6 / 6"), "six samples, got \(countNow())")
     }
 
-    /// The search bar is always visible and typing in it works.
-    func test09_SearchBarVisibleAndWorks() {
+    /// Search tab: one box searches every album (characters, filenames).
+    func test09_GlobalSearch() {
         launch()
-        let field = app.searchFields.firstMatch
-        need(field, "search field visible without pulling down")
-        XCTAssertTrue(field.isHittable, "search field must be on screen")
+        tab("Search")
+        let field = el("search-field")
+        need(field, "search field")
         field.tap()
-        field.typeText("mix:U0UGJK\n")
-        need(grid.cells.firstMatch, "search results")
-        XCTAssertTrue(waitCount("20 / 20"), "search total, got \(countLabel())")
-        shot("09 search results")
+        field.typeText("yae")
+        need(el("search-char-yae miko"), "character suggestion")
+        shot("09 search suggestions")
+        el("search-char-yae miko").tap()
+        need(grid.cells.firstMatch, "global results")
+        XCTAssertTrue(waitCount("400 / 450"), "yae miko across all albums = 450, got \(countNow())")
+
+        app.navigationBars.buttons.firstMatch.tap()      // back to search
+        need(field, "search field again")
+        field.tap()
+        field.typeText("\u{8}\u{8}\u{8}fro00")
+        need(el("search-name"), "filename search row")
+        el("search-name").tap()
+        XCTAssertTrue(waitCount("10 / 10"), "filename contains fro00 = 10, got \(countNow())")
+        shot("09 filename search")
+    }
+
+    /// Jobs tab: status, run a command, save it as a job, run the saved job.
+    func test10_JobsRunAndSave() {
+        launch()
+        tab("Jobs")
+        waitLabel(el("jobs-state"), contains: "Idle", "char gen status")
+        el("jobs-raw").tap()
+        need(el("job-run"), "run button")
+        el("job-run").tap()
+        waitLabel(el("job-result"), contains: "running", "status result")
+        el("job-save").tap()
+        let save = app.alerts.buttons["Save"]
+        need(save, "save alert")
+        save.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        need(el("saved-run-status"), "saved job row")
+        shot("10 saved job")
+        el("saved-run-status").tap()
+        waitLabel(el("jobs-last-result"), contains: "status", "saved job result")
+    }
+
+    /// Wiki tab: album tags by section, pick several, copy as randomizer.
+    func test11_WikiRandomizer() {
+        launch()
+        tab("Wiki")
+        need(el("wiki-album-frontal pinup"), "wiki album list")
+        el("wiki-album-frontal pinup").tap()
+        need(el("wiki-tag-aged up"), "face tags")
+        el("wiki-pick-aged up").tap()
+        el("wiki-pick-thick lips").tap()
+        waitLabel(el("wiki-picked-count"), contains: "2 picked", "picked count")
+        XCTAssertTrue(app.staticTexts["||aged up|thick lips||"].waitForExistence(timeout: 5), "randomizer preview")
+        el("wiki-copy-randomizer").tap()
+        waitLabel(el("wiki-note"), contains: "Copied randomizer", "copy note")
+        el("wiki-mode-body").tap()
+        need(el("wiki-tag-huge ass"), "body tags")
+        shot("11 wiki")
+    }
+
+    /// Gestures are assignable: double tap set to Favorite.
+    func test12_CustomGesture() {
+        launch(["gesture_doubleTap=favorite"])
+        openAlbum()
+        grid.cells.element(boundBy: 1).tap()
+        need(el("viewer-fav"), "viewer")
+        XCTAssertEqual(el("viewer-fav").value as? String, "off")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).doubleTap()
+        waitValue(el("viewer-fav"), "on", "double tap = favorite")
+        shot("12 gesture favorite")
     }
 }

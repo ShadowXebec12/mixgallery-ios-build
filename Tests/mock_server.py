@@ -2,7 +2,7 @@
 """Mock of the gallery server (response shapes copied from the live 8899 server) for simulator UI tests.
 
 Serves synthetic data on 127.0.0.1:8899. Every POST is recorded and readable at /_log so the UI
-tests can assert that the app really sent a rating, favorite, tag, etc.
+tests can assert that the app really sent a rating, favorite, tag, job command, etc.
 """
 import colorsys
 import json
@@ -30,14 +30,27 @@ MIXES = [
     ("U054W0", 400, "sciamano240, fellatrix, riz +3", "v45"),
     ("U0V3AA", 300, "v3 mix a", "v3"),
 ]
+WIKI_SECTIONS = ["face", "clothes", "scene", "body", "pose", "sex_acts", "male"]
+WIKI_TAGS = {
+    "face": [("aged up", 15685), ("thick lips", 9204), ("lipstick", 7311), ("smug", 4120)],
+    "clothes": [("skimpy clothes", 6805), ("gold bikini", 900)],
+    "scene": [("blurry background", 28172)],
+    "body": [("huge ass", 33101), ("wide hips", 12000)],
+    "pose": [("standing", 23785), ("arched back", 8000)],
+    "sex_acts": [("she's bimbofied", 930)],
+    "male": [("interracial", 500)],
+}
 
 LOG = []
 LOCK = threading.Lock()
 STARS = {}
-FAVS = {"images": {}, "images_v3": {}}
+FAVS = {"images": {}, "images_v3": {}, "mixes": {}, "mixes_v3": {}}
+LABEL_EDITS = {}      # path -> current labels (after /label edits)
+QUICK = {}            # path -> set of quick-tag lists
+POSELISTS = {}        # path -> set of pose list names
 
 
-def rows_for(slug, n, v3=False):
+def rows_for(slug, n):
     out = []
     for i in range(n):
         labs = [POSE_LABELS[i % 3]]
@@ -58,16 +71,16 @@ def rows_for(slug, n, v3=False):
     return out
 
 
-def all_rows(v3=False):
-    src = V3_ALBUMS if v3 else ALBUMS
-    rows = {}
-    for name, slug, n in src:
-        rows[name] = rows_for(slug, n, v3)
-    return rows
+V45 = {name: rows_for(slug, n) for name, slug, n in ALBUMS}
+V3 = {name: rows_for(slug, n) for name, slug, n in V3_ALBUMS}
 
 
-V45 = all_rows(False)
-V3 = all_rows(True)
+def labels_of(r):
+    return LABEL_EDITS.get(r["p"], r["labels"])
+
+
+def live(r):
+    return dict(r, stars=STARS.get(r["p"], 0), labels=labels_of(r))
 
 
 def apply_filters(rows, q):
@@ -75,10 +88,15 @@ def apply_filters(rows, q):
     exc = [x for x in q.get("exclude", []) if x]
     chars = [x for x in q.get("char", []) if x]
     mixes = [x for x in q.get("mix", []) if x]
+    qt = [x for x in q.get("qt", []) if x]
+    qtx = [x for x in q.get("qt_exclude", []) if x]
+    nameq = (q.get("nameq", [""])[0] or "").lower()
+    hashq = (q.get("hashq", [""])[0] or "").lower()
+    pids = [x.upper() for x in q.get("pid", []) if x]
     fav = (q.get("fav", [""])[0] or "") in ("1", "true")
     out = []
     for r in rows:
-        labs = set(r["labels"])
+        labs = set(labels_of(r))
         if inc and not all(x in labs for x in inc):
             continue
         if exc and any(x in labs for x in exc):
@@ -86,6 +104,17 @@ def apply_filters(rows, q):
         if chars and not any(c in r.get("chars", []) for c in chars):
             continue
         if mixes and r["mid"] not in mixes:
+            continue
+        if nameq and nameq not in r["n"].lower():
+            continue
+        if hashq and hashq not in r["h"].lower():
+            continue
+        if pids and r["pid"] not in pids:
+            continue
+        mine = QUICK.get(r["p"], set())
+        if qt and not any(k in mine for k in qt):
+            continue
+        if qtx and any(k in mine for k in qtx):
             continue
         if fav and r["p"] not in FAVS["images"]:
             continue
@@ -97,7 +126,7 @@ def apply_filters(rows, q):
 
 
 def png(w, h, hue):
-    """Tiny solid-color PNG with a lighter band so thumbnails are visually distinct."""
+    """Tiny PNG with alternating bands so thumbnails are visually distinct."""
     r, g, b = [int(255 * c) for c in colorsys.hsv_to_rgb(hue, 0.55, 0.9)]
     rows = bytearray()
     for y in range(h):
@@ -114,13 +143,6 @@ def png(w, h, hue):
             + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))
 
 
-def index_of(path):
-    try:
-        return int(path.rsplit("/", 1)[1][3:6] if path.rsplit("/", 1)[1].startswith("v3") is False else path.rsplit("/", 1)[1][3:6])
-    except Exception:
-        return 0
-
-
 def facets(rows):
     def count(key_fn):
         d = {}
@@ -130,13 +152,29 @@ def facets(rows):
         return d
     return {
         "total": len(rows),
-        "labels": count(lambda r: r["labels"]),
+        "labels": count(labels_of),
         "chars": count(lambda r: r.get("chars", [])),
         "mixes": count(lambda r: [r["mid"]]),
         "chunks": count(lambda r: ["milf,aged up"] if int(r["n"][3:6] or 0) % 2 == 0 else ["official style"]),
-        "styles": count(lambda r: ["best riz style"] if "best riz style" in r["labels"] else []),
+        "styles": count(lambda r: ["best riz style"] if "best riz style" in labels_of(r) else []),
         "series": {"one piece": len(rows) // 3, "genshin impact": len(rows) // 3},
     }
+
+
+def mix_file(group):
+    mixes = []
+    for rank, (mid, cnt, name, g) in enumerate([m for m in MIXES if (m[3] == group or (group == "v45" and m[3] == "chunk"))], 1):
+        mixes.append({"rank": str(rank), "count": str(cnt), "family": "fam a" if rank % 2 else "fam b", "name": name,
+                      "block": "0.5::sciamano240::, 1.9::artist:riz::, mix %s" % mid,
+                      "artists": ["sciamano240", "riz"], "id": mid,
+                      "images": ["/mock/fro/fro%03d.png" % i for i in range(rank, rank + 6)]})
+    return {"mixes": mixes, "families": ["fam a", "fam b"]}
+
+
+def page_of(rows, q, default_per):
+    page = int(q.get("page", ["0"])[0] or 0)
+    per = int(q.get("per", [str(default_per)])[0] or default_per)
+    return page, per, [live(r) for r in rows[page * per:(page + 1) * per]]
 
 
 class H(BaseHTTPRequestHandler):
@@ -159,6 +197,8 @@ class H(BaseHTTPRequestHandler):
         q = parse_qs(u.query)
         route = u.path
         v3 = route.startswith("/v3")
+        src = V3 if v3 else V45
+        everything = [r for rs in src.values() for r in rs]
 
         if route == "/_log":
             with LOCK:
@@ -167,23 +207,23 @@ class H(BaseHTTPRequestHandler):
             with LOCK:
                 LOG.clear()
                 STARS.clear()
-                FAVS["images"].clear()
-                FAVS["images_v3"].clear()
+                LABEL_EDITS.clear()
+                QUICK.clear()
+                POSELISTS.clear()
+                for k in FAVS:
+                    FAVS[k].clear()
             return self._send(200, {"ok": True})
 
         if route in ("/poses", "/v3poses"):
-            src = V3_ALBUMS if v3 else ALBUMS
             return self._send(200, [{"pose": n, "slug": s, "count": c, "sample": "/mock/%s/%s000.png" % (s, s)}
-                                    for n, s, c in src])
+                                    for n, s, c in (V3_ALBUMS if v3 else ALBUMS)])
 
         if route in ("/pose", "/v3pose"):
-            data = (V3 if v3 else V45).get(q.get("name", [""])[0])
+            data = src.get(q.get("name", [""])[0])
             if data is None:
                 return self._send(404, {"error": "unknown pose"})
             rows = apply_filters(data, q)
-            page = int(q.get("page", ["0"])[0] or 0)
-            per = int(q.get("per", ["200"])[0] or 200)
-            out = [dict(r, stars=STARS.get(r["p"], 0)) for r in rows[page * per:(page + 1) * per]]
+            page, per, out = page_of(rows, q, 200)
             return self._send(200, {"pose": q["name"][0], "total": len(rows), "page": page, "per": per,
                                     "labels": [], "exclude": [], "sort": "", "rows": out})
 
@@ -192,21 +232,26 @@ class H(BaseHTTPRequestHandler):
             pose = q.get("pose", [""])[0]
             if label not in ALL_LABELS:
                 return self._send(404, {"error": "unknown label: " + label})
-            src = V45
-            pool = src[pose] if pose else [r for rs in src.values() for r in rs]
+            pool = V45[pose] if pose else [r for rs in V45.values() for r in rs]
             q2 = dict(q)
             q2["label"] = [label] + [x for x in q.get("label", [])[1:] if x]
             rows = apply_filters(pool, q2)
-            page = int(q.get("page", ["0"])[0] or 0)
-            per = int(q.get("per", ["200"])[0] or 200)
+            page, per, out = page_of(rows, q, 200)
             return self._send(200, {"label": label, "pose": pose, "total": len(rows), "page": page, "per": per,
-                                    "rows": rows[page * per:(page + 1) * per]})
+                                    "rows": out})
+
+        if route in ("/globalfilter", "/v3globalfilter", "/seriesfilter"):
+            rows = apply_filters(everything, q)
+            if q.get("series"):
+                rows = rows[: len(rows) // 3]
+            page, per, out = page_of(rows, q, 400)
+            return self._send(200, {"total": len(rows), "page": page, "per": per, "truncated": False,
+                                    "groups": [], "rows": out})
 
         if route in ("/labels", "/v3labels"):
-            pool = [r for rs in (V3 if v3 else V45).values() for r in rs]
             counts = {}
-            for r in pool:
-                for l in r["labels"]:
+            for r in everything:
+                for l in labels_of(r):
                     counts[l] = counts.get(l, 0) + 1
             names = ALL_LABELS if not v3 else ["oral", "added to collection"]
             return self._send(200, {"all": names, "meta": [m.lower() for m in META_LABELS],
@@ -214,29 +259,53 @@ class H(BaseHTTPRequestHandler):
 
         if route in ("/facets", "/v3facets"):
             name = q.get("name", [""])[0]
-            src = V3 if v3 else V45
             if name:
                 rows = apply_filters(src.get(name, []), q)
+            elif q.get("source", [""])[0] == "global":
+                rows = apply_filters(everything, q)
             else:
                 label = q.get("label", [""])[0]
-                pool = [r for rs in src.values() for r in rs]
                 q2 = dict(q)
                 q2["label"] = [label] + [x for x in q.get("label", [])[1:] if x]
-                rows = apply_filters(pool, q2)
+                rows = apply_filters(everything, q2)
             return self._send(200, facets(rows))
 
         if route == "/styles":
-            return self._send(200, {"styles": {"best riz style": 150}})
+            return self._send(200, {"styles": {"best riz style": 450}})
+
+        if route in ("/chars", "/v3chars"):
+            counts = {}
+            for r in everything:
+                for c in r["chars"]:
+                    counts[c] = counts.get(c, 0) + 1
+            return self._send(200, {"all": sorted(counts), "counts": counts})
+
+        if route == "/series":
+            return self._send(200, {"all": {"one piece": {"label": "One Piece", "aliases": ["op"], "count_chars": 1},
+                                            "genshin impact": {"label": "Genshin Impact", "aliases": ["genshin"], "count_chars": 1}},
+                                    "counts": {"one piece": 450, "genshin impact": 450}})
 
         if route == "/genmixes":
             if q.get("names"):
                 return self._send(200, {"all": [{"id": i, "count": c, "name": n, "group": g} for i, c, n, g in MIXES]})
             return self._send(200, {"all": [{"id": i, "count": c} for i, c, _, _ in MIXES]})
 
+        if route == "/mixes.json":
+            return self._send(200, mix_file("v45"))
+        if route == "/mixes_v3.json":
+            return self._send(200, mix_file("v3"))
+        if route == "/mixes_v5.json":
+            return self._send(200, mix_file("v5"))
+
         if route == "/idsearch":
             qs = q.get("q", [""])[0]
-            rows = V45["frontal pinup"][:20]
+            rows = [live(r) for r in V45["frontal pinup"][:20]]
             return self._send(200, {"q": qs, "kind": "mix", "id": qs.split(":")[-1], "total": len(rows), "rows": rows})
+
+        if route == "/promptsearch":
+            qs = q.get("q", [""])[0]
+            return self._send(200, {"q": qs, "count": 1,
+                                    "hits": [{"type": "chunk", "label": "milf,aged up", "text": "2.05::milf, aged up::, " + qs}]})
 
         if route in ("/prompt", "/v3prompt"):
             return self._send(200, {
@@ -249,10 +318,13 @@ class H(BaseHTTPRequestHandler):
                     "artist_mix": {"sequence": ["nyantcha", "afrobull", "riz"],
                                    "text": "0.7::artist:nyantcha::, 0.6::afrobull::, 0.6::riz::"},
                     "body": "steam rising\n\n1.25::motion lines::",
+                    "body_pose": "steam rising, cowboy shot",
+                    "cleaned": "nsfw, 1girl, cleaned",
                     "pose": "cowboy shot, arched back",
                     "face": "sexy and beautiful face",
                     "clothes": "2::sexy and skimpy bikini::",
                     "char_boxes": [{"text": "girl, nude matte lips, extreme smoky eye", "gender": "female"}],
+                    "actual": {"text": "actual prompt text", "char_boxes": []},
                     "negative": "lowres, bad anatomy",
                     "chunks_used": [{"label": "milf", "group": "faces", "id": "x"}],
                     "params": {"sampler": "k_euler_ancestral", "steps": 26},
@@ -260,8 +332,21 @@ class H(BaseHTTPRequestHandler):
             })
 
         if route == "/fav":
-            return self._send(200, {"images": FAVS["images"], "mixes": {}, "images_v3": FAVS["images_v3"],
-                                    "mixes_v3": {}, "stars": STARS})
+            return self._send(200, {"images": FAVS["images"], "mixes": FAVS["mixes"], "images_v3": FAVS["images_v3"],
+                                    "mixes_v3": FAVS["mixes_v3"], "stars": STARS})
+
+        if route == "/imglabels":
+            p = q.get("p", [""])[0]
+            row = next((r for r in everything if r["p"] == p), None)
+            return self._send(200, {"labels": labels_of(row) if row else [], "stars": STARS.get(p, 0)})
+        if route == "/quicktag_membership":
+            p = q.get("p", [""])[0]
+            return self._send(200, {"path": p, "lists": sorted(QUICK.get(p, set()))})
+        if route == "/poselist_names":
+            return self._send(200, [{"pose": "0 after sex", "count": 67}, {"pose": "0 best poses", "count": 12}])
+        if route == "/poselist_membership":
+            p = q.get("p", [""])[0]
+            return self._send(200, {"path": p, "poses": sorted(POSELISTS.get(p, set()))})
 
         if route == "/immich_albums_phone":
             return self._send(200, {"all": ["+ New album", "Immich Favorites", "test styles"]})
@@ -272,12 +357,46 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"all": ["Custom char (type name)", "doll (one piece)", "yae miko"]})
         if route == "/cref_thumb":
             return self._send(200, png(120, 180, 0.6), "image/png")
+        if route == "/regen_status":
+            return self._send(200, {"ok": True, "running": False, "queue": 0, "log": ["idle"], "error": ""})
+
+        # ---- wiki ----
+        if route == "/wikitags":
+            sec = q.get("section", [""])[0]
+            needle = (q.get("q", [""])[0] or "").lower()
+            tags = [{"tag": t, "count": c, "albums": 3} for t, c in WIKI_TAGS.get(sec, []) if needle in t.lower()]
+            return self._send(200, {"section": sec, "sections": WIKI_SECTIONS, "total": len(tags), "tags": tags})
+        if route == "/wikisnippets":
+            sn = [{"key": "huge ass|wide hips", "display": "5.55::huge ass::,\n2.15::wide hips::",
+                   "clustered": "huge ass\n\nwide hips", "count": 166, "uniq": 39}]
+            return self._send(200, {"type": q.get("type", [""])[0], "album": q.get("album", [""])[0],
+                                    "types": ["body", "face", "pose", "combo", "clothes"], "total": 1, "snippets": sn})
+        if route == "/wikialbum":
+            return self._send(200, {"album": q.get("album", [""])[0],
+                                    "tags": {s: [{"tag": t, "count": c} for t, c in v] for s, v in WIKI_TAGS.items()},
+                                    "randomizers": [{"text": "||confident expression|seductive smile||", "count": 3284}],
+                                    "pose_randomizers": [{"text": "||yoga pants|bikini||", "count": 701}]})
+        if route == "/wikirandom":
+            return self._send(200, {"type": q.get("type", [""])[0], "album": q.get("album", [""])[0], "label": [],
+                                    "text": "thick lips, silver lipstick", "p": "/mock/fro/fro000.png"})
+        if route == "/wikifamilies":
+            return self._send(200, {"album": q.get("album", [""])[0], "total_families": 1, "page": 0, "per": 20,
+                                    "families": [{"t3": "QKC9A8", "count": 5, "rep_p": "/mock/fro/fro000.png",
+                                                  "hashes": [], "preview": "narrow waist, view from her back"}]})
+        if route == "/wikifamily":
+            return self._send(200, {"album": q.get("album", [""])[0], "t3": q.get("t3", [""])[0], "count": 5,
+                                    "pose_corrected": False,
+                                    "sections": {"body": "narrow waist, huge ass", "pose": "standing"},
+                                    "rows": V45["frontal pinup"][:5]})
+        if route in ("/wikitag", "/wikitag_all"):
+            rows = V45["frontal pinup"][:6]
+            return self._send(200, {"section": q.get("section", [""])[0], "tag": q.get("tag", [""])[0],
+                                    "album": q.get("album", [""])[0], "total": len(rows), "rows": rows})
 
         if route in ("/thumb", "/img"):
-            p = q.get("p", [""])[0]
-            name = p.rsplit("/", 1)[-1]
+            name = q.get("p", [""])[0].rsplit("/", 1)[-1]
             try:
-                i = int(name[3:6] if not name.startswith("v3") else name[3:6])
+                i = int(name[3:6])
             except ValueError:
                 i = 0
             landscape = (i % 5 == 0)
@@ -297,21 +416,53 @@ class H(BaseHTTPRequestHandler):
             body = json.loads(raw.decode("utf-8")) if raw and raw[:1] in (b"{", b"[") else None
         except Exception:
             body = None
+        b = body if isinstance(body, dict) else {}
+        resp = {"ok": True}
         with LOCK:
-            LOG.append({"method": "POST", "path": u.path, "query": parse_qs(u.query),
-                        "json": body, "bytes": len(raw)})
-            if u.path == "/rate" and isinstance(body, dict):
-                if body.get("value"):
-                    STARS[body["path"]] = body["value"]
+            LOG.append({"method": "POST", "path": u.path, "query": parse_qs(u.query), "json": body, "bytes": len(raw)})
+            if u.path == "/rate":
+                if b.get("value"):
+                    STARS[b["path"]] = b["value"]
                 else:
-                    STARS.pop(body["path"], None)
-            if u.path == "/fav" and isinstance(body, dict):
-                kind = body.get("kind", "images")
-                if body.get("on"):
-                    FAVS.setdefault(kind, {})[body["key"]] = True
+                    STARS.pop(b.get("path"), None)
+            elif u.path == "/fav":
+                kind = b.get("kind", "images")
+                if b.get("on"):
+                    FAVS.setdefault(kind, {})[b["key"]] = True
                 else:
-                    FAVS.setdefault(kind, {}).pop(body["key"], None)
-        return self._send(200, {"ok": True})
+                    FAVS.setdefault(kind, {}).pop(b.get("key"), None)
+            elif u.path == "/label":
+                p = b.get("path", "")
+                row = next((r for rs in list(V45.values()) + list(V3.values()) for r in rs if r["p"] == p), None)
+                cur = list(LABEL_EDITS.get(p, row["labels"] if row else []))
+                if b.get("op") == "remove":
+                    cur = [x for x in cur if x != b.get("label")]
+                elif b.get("label") not in cur:
+                    cur.append(b.get("label"))
+                LABEL_EDITS[p] = cur
+                resp = {"ok": True, "queued": True, "labels": cur}
+            elif u.path in ("/quicktag_append", "/quicktag_remove"):
+                s = QUICK.setdefault(b.get("path", ""), set())
+                (s.add if u.path.endswith("append") else s.discard)(b.get("list", ""))
+            elif u.path in ("/poselist_add", "/poselist_remove"):
+                s = POSELISTS.setdefault(b.get("path", ""), set())
+                (s.add if u.path.endswith("add") else s.discard)(b.get("pose", ""))
+            elif u.path == "/regen":
+                resp = {"ok": True, "queued": len([x for x in LOG if x["path"] == "/regen"])}
+            elif u.path == "/chargen":
+                cmd = b.get("cmd", "")
+                if cmd == "status":
+                    resp = {"ok": True, "running": False, "chars": ["ceres fauna"], "queue": 0,
+                            "log": ["[control] listening on 127.0.0.1:8766"]}
+                elif cmd == "serieslist":
+                    resp = {"ok": True, "series": ["genshin impact", "one piece"]}
+                elif cmd == "charsuggest":
+                    resp = {"ok": True, "matches": ["yae miko", "yaegashi nan"]}
+                elif cmd == "charref":
+                    resp = {"ok": True, "char": "yae miko", "count": 1}
+                else:
+                    resp = {"ok": True, "cmd": cmd, "args": b.get("args") or {}}
+        return self._send(200, resp)
 
 
 if __name__ == "__main__":
