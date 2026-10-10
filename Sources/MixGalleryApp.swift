@@ -290,7 +290,12 @@ struct SidebarView: View {
         } catch { err = error.localizedDescription }
         do {
             let r = try await API.get(LabelsResponse.self, "/labels", ["counts": "1"])
-            labels = r.all.map { SideItem(name: $0, count: r.counts?[$0] ?? 0) }
+            // union of the DOpus name list and the names actually carried by images; hide empty tags
+            let counts = r.counts ?? [:]
+            var names = Set(r.all)
+            for k in counts.keys { names.insert(k) }
+            labels = names.map { SideItem(name: $0, count: counts[$0] ?? 0) }
+                .filter { counts.isEmpty || $0.count > 0 }
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         } catch { if err == nil { err = error.localizedDescription } }
         await MixStore.shared.load(force: true)
