@@ -220,6 +220,7 @@ struct GridScreen: View {
     @State private var showAlbumPicker = false
     @State private var showGen = false
     @State private var pendingRemoval: Set<String> = []
+    @State private var removedSinceBatch = 0
 
     init(source: Source, shape: ThumbShape, columns: Int, tileButtons: Bool, showCount: Bool,
          selecting: Binding<Bool>, autoplay: Binding<Bool>) {
@@ -421,6 +422,7 @@ struct GridScreen: View {
         if n > 0 {
             selected = []                 // indexes shift when rows are removed
             model.remove(paths: pendingRemoval)
+            removedSinceBatch += n
             show("\(n) labeled, removed from this view")
         }
         pendingRemoval = []
@@ -456,11 +458,17 @@ struct GridScreen: View {
         Task { @MainActor in
             var failed = 0
             var lastErr = ""
+            removedSinceBatch = 0
             for (i, r) in rs.enumerated() {
                 show("\(title) \(i + 1)/\(rs.count)")
                 do { try await op(r) } catch { failed += 1; lastErr = error.localizedDescription }
             }
-            show(failed == 0 ? "\(title): \(rs.count) done" : "\(title): \(rs.count - failed) done, \(failed) failed (\(lastErr))")
+            // let the "labeled" notifications land first, so the summary can say what left the view
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            flushRemovals()
+            var msg = failed == 0 ? "\(title): \(rs.count) done" : "\(title): \(rs.count - failed) done, \(failed) failed (\(lastErr))"
+            if removedSinceBatch > 0 { msg += ", \(removedSinceBatch) removed from this view" }
+            show(msg)
         }
     }
 
