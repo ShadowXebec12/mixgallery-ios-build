@@ -12,9 +12,10 @@ final class MixGalleryUITests: XCTestCase {
     // MARK: helpers
 
     /// Fresh settings every launch unless `keep` is true; extra settings are "key=value".
-    private func launch(_ sets: [String] = [], keep: Bool = false) {
+    private func launch(_ sets: [String] = [], keep: Bool = false, sync: Bool = false) {
         app = XCUIApplication()
         var args: [String] = keep ? [] : ["-uiTestReset"]
+        if !sync { args.append("-uiTestNoSync") }
         for s in ["server=" + server, "slideshowSecs=1", "sendToPC=false"] + sets {
             args += ["-uiTestSet", s]
         }
@@ -102,7 +103,7 @@ final class MixGalleryUITests: XCTestCase {
     /// An empty saved address (left by an old build) must reset to the real URL.
     func test01_ServerURLDefault() {
         app = XCUIApplication()
-        app.launchArguments = ["-uiTestReset", "-uiTestSet", "server="]
+        app.launchArguments = ["-uiTestReset", "-uiTestNoSync", "-uiTestSet", "server="]
         app.launch()
         openSidebar()
         el("side-settings").tap()
@@ -377,6 +378,32 @@ final class MixGalleryUITests: XCTestCase {
         el("wiki-mode-body").tap()
         need(el("wiki-tag-huge ass"), "body tags")
         shot("11 wiki")
+    }
+
+    /// Bookmarks and settings are backed up on the laptop and come back after the app's data is wiped.
+    func test13_LaptopBackupRestores() {
+        launch(sync: true)
+        openAlbum()
+        el("toolbar-view").tap()
+        let bm = app.buttons["Bookmark this view"]
+        need(bm, "bookmark menu item")
+        bm.tap()
+        el("toolbar-view").tap()
+        let sq = app.buttons["Square (crop)"]
+        need(sq, "shape menu item")
+        sq.tap()
+        sleep(6)                                   // 2 s debounce, then the push
+        app.terminate()
+
+        launch(sync: true)                         // -uiTestReset wiped everything on the phone
+        openSidebar()
+        el("side-bookmarks").tap()
+        need(el("bookmark-frontal pinup"), "bookmark restored from the laptop")
+        shot("13 bookmark restored")
+        el("bookmark-frontal pinup").tap()
+        need(grid.cells.firstMatch, "bookmarked album opens")
+        let tile = grid.cells.firstMatch.frame
+        XCTAssertEqual(Double(tile.height / tile.width), 1.0, accuracy: 0.08, "thumbnail shape restored too")
     }
 
     /// Gestures are assignable: double tap set to Favorite.

@@ -21,6 +21,7 @@ struct SettingsView: View {
     @AppStorage("queueJobChar") private var queueJobChar = ""
     @State private var status = ""
     @State private var cacheNote = ""
+    @ObservedObject private var sync = LaptopSync.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -120,6 +121,18 @@ struct SettingsView: View {
                     Text("Queue for job")
                 } footer: {
                     Text("What the Jobs tab does with images you queued (gesture, viewer menu or selection bar).")
+                }
+
+                Section {
+                    Text(sync.status.isEmpty ? "Not synced yet" : sync.status)
+                        .font(.footnote).foregroundColor(.secondary)
+                        .accessibilityIdentifier("settings-sync-status")
+                    Button("Back up to the laptop now") { Task { await sync.push() } }
+                    Button("Restore from the laptop") { Task { await sync.pull(force: true) } }
+                } header: {
+                    Text("Backup on the laptop")
+                } footer: {
+                    Text("Bookmarks, recent searches, saved jobs, queued images, gestures, order and the other settings are saved on the PC through the gallery server, so they come back after deleting or downgrading the app.")
                 }
 
                 Section("Other") {

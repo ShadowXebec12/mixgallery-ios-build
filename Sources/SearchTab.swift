@@ -60,9 +60,13 @@ final class RecentSearches: ObservableObject {
     private static let key = "recent_searches"
     @Published private(set) var items: [Source] = []
 
-    init() {
+    init() { reload() }
+
+    func reload() {
         if let d = UserDefaults.standard.data(forKey: Self.key), let a = try? JSONDecoder().decode([Source].self, from: d) {
             items = a
+        } else {
+            items = []
         }
     }
 

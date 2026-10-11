@@ -154,7 +154,9 @@ final class JobQueue: ObservableObject {
     private static let key = "job_queue_paths"
     @Published private(set) var paths: [String] = []
 
-    init() { paths = UserDefaults.standard.stringArray(forKey: Self.key) ?? [] }
+    init() { reload() }
+
+    func reload() { paths = UserDefaults.standard.stringArray(forKey: Self.key) ?? [] }
 
     private func save() { UserDefaults.standard.set(paths, forKey: Self.key) }
 

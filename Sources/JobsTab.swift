@@ -44,9 +44,13 @@ final class JobStore: ObservableObject {
     @Published var lastResult = ""
     @Published var busy = false
 
-    init() {
+    init() { reload() }
+
+    func reload() {
         if let d = UserDefaults.standard.data(forKey: Self.key), let a = try? JSONDecoder().decode([SavedJob].self, from: d) {
             items = a
+        } else {
+            items = []
         }
     }
 

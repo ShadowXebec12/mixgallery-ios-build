@@ -41,7 +41,10 @@ struct RootView: View {
                 .tag(3)
         }
         .onOpenURL { router.handle($0) }
-        .task { await RatingsStore.shared.refresh() }
+        .task {
+            await RatingsStore.shared.refresh()
+            if !ProcessInfo.processInfo.arguments.contains("-uiTestNoSync") { await LaptopSync.shared.start() }
+        }
     }
 }
 
@@ -232,6 +235,7 @@ struct BookmarksSheet: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("bookmark-" + s.title)
                 }
                 .onDelete { store.remove(at: $0) }
             }

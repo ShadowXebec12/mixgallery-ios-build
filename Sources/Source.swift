@@ -288,10 +288,14 @@ final class BookmarkStore: ObservableObject {
     private static let cap = 30
     @Published private(set) var items: [Source] = []
 
-    init() {
+    init() { reload() }
+
+    func reload() {
         if let d = UserDefaults.standard.data(forKey: Self.key),
            let a = try? JSONDecoder().decode([Source].self, from: d) {
             items = a
+        } else {
+            items = []
         }
     }
 

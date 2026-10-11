@@ -48,6 +48,7 @@ FAVS = {"images": {}, "images_v3": {}, "mixes": {}, "mixes_v3": {}}
 LABEL_EDITS = {}      # path -> current labels (after /label edits)
 QUICK = {}            # path -> set of quick-tag lists
 POSELISTS = {}        # path -> set of pose list names
+APPDATA = {}          # (app, kind) -> {updatedAt, data}
 
 
 def rows_for(slug, n):
@@ -213,6 +214,12 @@ class H(BaseHTTPRequestHandler):
                 for k in FAVS:
                     FAVS[k].clear()
             return self._send(200, {"ok": True})
+
+        if route == "/appdata":
+            doc = APPDATA.get((q.get("app", [""])[0], q.get("kind", [""])[0]))
+            if doc is None:
+                return self._send(200, {"ok": True, "exists": False, "updatedAt": 0, "data": None})
+            return self._send(200, {"ok": True, "exists": True, "updatedAt": doc["updatedAt"], "data": doc["data"]})
 
         if route in ("/poses", "/v3poses"):
             return self._send(200, [{"pose": n, "slug": s, "count": c, "sample": "/mock/%s/%s000.png" % (s, s)}
@@ -447,6 +454,9 @@ class H(BaseHTTPRequestHandler):
             elif u.path in ("/poselist_add", "/poselist_remove"):
                 s = POSELISTS.setdefault(b.get("path", ""), set())
                 (s.add if u.path.endswith("add") else s.discard)(b.get("pose", ""))
+            elif u.path == "/appdata":
+                APPDATA[(b.get("app", ""), b.get("kind", ""))] = {"updatedAt": b.get("updatedAt", 0), "data": b.get("data")}
+                resp = {"ok": True, "updatedAt": b.get("updatedAt", 0)}
             elif u.path == "/regen":
                 resp = {"ok": True, "queued": len([x for x in LOG if x["path"] == "/regen"])}
             elif u.path == "/chargen":
