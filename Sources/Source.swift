@@ -3,7 +3,8 @@ import Foundation
 // MARK: - Filters (same parameters the web gallery sends)
 
 struct FilterState: Hashable, Codable {
-    var include: [String] = []   // label include (all must match)
+    var include: [String] = []   // label include (all must match, unless labelOr is on)
+    var labelOr = false          // match ANY of the included labels instead of all of them
     var exclude: [String] = []   // label exclude
     var chars: [String] = []
     var series: [String] = []
@@ -33,6 +34,7 @@ struct FilterState: Hashable, Codable {
     func items() -> [(String, String)] {
         var o: [(String, String)] = []
         include.forEach { o.append(("label", $0)) }
+        if labelOr && include.count > 1 { o.append(("label_mode", "or")) }
         exclude.forEach { o.append(("exclude", $0)) }
         chars.forEach { o.append(("char", $0)) }
         series.forEach { o.append(("series", $0)) }

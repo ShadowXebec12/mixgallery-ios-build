@@ -39,6 +39,9 @@ struct GridRepresentable: UIViewControllerRepresentable {
     let onFavToggle: (Int) -> Void
     var onSwipeUp: (() -> Void)? = nil
     var onCopied: ((String) -> Void)? = nil
+    var onTopChanged: ((String) -> Void)? = nil
+    /// Set once after the first page lands to jump back to where the user was.
+    var restoreTo: String? = nil
 
     func makeUIViewController(context: Context) -> GridVC {
         let vc = GridVC()
@@ -58,6 +61,9 @@ struct GridRepresentable: UIViewControllerRepresentable {
         vc.onSelectionChanged = { s in self.selected = s }
         vc.onSwipeUp = onSwipeUp
         vc.onCopied = onCopied
+        vc.onTopChanged = onTopChanged
+        vc.onNeedMoreForRestore = onNearEnd
+        if let r = restoreTo, vc.pendingRestore == nil, vc.restoreDone == false { vc.pendingRestore = r }
         vc.isV3 = isV3
         vc.setMode(shape: shape, columns: columns, tileButtons: tileButtons, ratingsVersion: ratingsVersion,
                    selecting: selecting, selected: selected)
@@ -259,6 +265,11 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     var onSelectionChanged: ((Set<Int>) -> Void)?
     var onSwipeUp: (() -> Void)?
     var onCopied: ((String) -> Void)?
+    /// Path of the image at the top of the grid, reported when scrolling stops.
+    var onTopChanged: ((String) -> Void)?
+    /// Image to scroll back to once it shows up in a loaded page (set on restore).
+    var pendingRestore: String?
+    private(set) var restoreDone = false
 
     private var cv: UICollectionView!
     private let layout = UICollectionViewFlowLayout()
@@ -348,6 +359,28 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         } else if new.count != old || old == 0 {
             cv.reloadData()
         }
+        tryRestore()
+    }
+
+    /// After every page, see whether the image the user was last looking at has arrived. If the
+    /// grid runs out of pages first, `onNeedMoreForRestore` asks for one more, up to a cap.
+    var onNeedMoreForRestore: (() -> Void)?
+    private var restoreTries = 0
+
+    private func tryRestore() {
+        guard let want = pendingRestore, !restoreDone else { return }
+        if scrollTo(path: want) {
+            pendingRestore = nil
+            restoreDone = true
+            return
+        }
+        restoreTries += 1
+        if restoreTries > 8 {          // about 8 pages deep; past that, just stay at the top
+            pendingRestore = nil
+            restoreDone = true
+            return
+        }
+        onNeedMoreForRestore?()
     }
 
     private func decorate(_ cell: ThumbCell, _ i: Int) {
@@ -423,6 +456,30 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         if selected.contains(i) { selected.remove(i) } else { selected.insert(i) }
         if let cell = cv.cellForItem(at: IndexPath(item: i, section: 0)) as? ThumbCell { decorate(cell, i) }
         onSelectionChanged?(selected)
+    }
+
+    // MARK: restoring the scroll position
+
+    /// Scroll so that this image sits at the top. Returns false when it is not loaded yet, so the
+    /// caller can fetch another page and try again.
+    @discardableResult
+    func scrollTo(path: String) -> Bool {
+        guard isViewLoaded, let i = rows.firstIndex(where: { $0.p == path }) else { return false }
+        cv.layoutIfNeeded()
+        guard i < cv.numberOfItems(inSection: 0) else { return false }
+        cv.scrollToItem(at: IndexPath(item: i, section: 0), at: .top, animated: false)
+        return true
+    }
+
+    private func reportTop() {
+        guard let ip = cv.indexPathsForVisibleItems.min(), ip.item < rows.count else { return }
+        onTopChanged?(rows[ip.item].p)
+    }
+
+    func scrollViewDidEndDecelerating(_ sv: UIScrollView) { reportTop() }
+
+    func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { reportTop() }
     }
 
     @objc private func pinched(_ g: UIPinchGestureRecognizer) {

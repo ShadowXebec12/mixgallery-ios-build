@@ -35,6 +35,21 @@ struct FilterSheet: View {
                     .padding(.horizontal, 16).padding(.bottom, 8)
                     .accessibilityIdentifier("filter-untagged")
 
+                // How several picked labels combine. Only meaningful past the first one.
+                HStack {
+                    Text("Match").foregroundColor(.secondary)
+                    Picker("Match", selection: $draft.labelOr) {
+                        Text("All (AND)").tag(false)
+                        Text("Any (OR)").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("filter-label-mode")
+                }
+                .font(.footnote)
+                .padding(.horizontal, 16).padding(.bottom, 8)
+                .disabled(draft.include.count < 2)
+                .opacity(draft.include.count < 2 ? 0.45 : 1)
+
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(0..<segs.count, id: \.self) { i in

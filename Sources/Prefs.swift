@@ -120,7 +120,12 @@ enum Prefs {
             guard let eq = pair.firstIndex(of: "=") else { continue }
             let key = String(pair[..<eq])
             let value = String(pair[pair.index(after: eq)...])
-            if let n = Int(value) { d.set(n, forKey: key) }
+            // the ordered / hidden lists are string arrays, written as a comma-separated value
+            if key.hasPrefix("order_") || key.hasPrefix("hidden_") {
+                let parts = value.split(separator: ",").map(String.init).filter { !$0.isEmpty }
+                d.set(parts, forKey: key)
+            }
+            else if let n = Int(value) { d.set(n, forKey: key) }
             else if value == "true" || value == "false" { d.set(value == "true", forKey: key) }
             else { d.set(value, forKey: key) }
         }
@@ -296,5 +301,47 @@ final class Router: ObservableObject {
         default:
             break
         }
+    }
+}
+
+// MARK: - Where the user was last time (survives a crash, a force quit or a relaunch)
+
+/// Remembers the album that was open and which image was at the top of the grid, so the app
+/// comes back to the same place instead of an empty screen. Written when the grid stops moving
+/// and when the app goes to the background, never on every frame.
+enum SessionState {
+    private static let sourceKey = "last_source"
+    private static let anchorKey = "last_anchor"
+
+    static func saveSource(_ s: Source?) {
+        guard let s = s, let data = try? JSONEncoder().encode(s) else {
+            UserDefaults.standard.removeObject(forKey: sourceKey)
+            return
+        }
+        UserDefaults.standard.set(data, forKey: sourceKey)
+    }
+
+    static func loadSource() -> Source? {
+        guard let d = UserDefaults.standard.data(forKey: sourceKey) else { return nil }
+        return try? JSONDecoder().decode(Source.self, from: d)
+    }
+
+    /// The anchor is the image path at the top of the grid, kept per source so switching albums
+    /// and coming back lands in the right spot. One entry per source, capped so it cannot grow.
+    static func saveAnchor(_ path: String, for source: Source) {
+        guard !path.isEmpty else { return }
+        var map = UserDefaults.standard.dictionary(forKey: anchorKey) as? [String: String] ?? [:]
+        map[key(source)] = path
+        if map.count > 40 { map = [key(source): path] }
+        UserDefaults.standard.set(map, forKey: anchorKey)
+    }
+
+    static func anchor(for source: Source) -> String? {
+        (UserDefaults.standard.dictionary(forKey: anchorKey) as? [String: String])?[key(source)]
+    }
+
+    private static func key(_ s: Source) -> String {
+        guard let d = try? JSONEncoder().encode(s.identityIgnoringSort) else { return s.title }
+        return String(decoding: d, as: UTF8.self)
     }
 }

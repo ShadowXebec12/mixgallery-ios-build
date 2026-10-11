@@ -65,7 +65,8 @@ struct PushedSource: View {
 }
 
 struct AlbumsTab: View {
-    @State private var source: Source?
+    // Restored on launch, so a crash or a force quit comes back to the album that was open.
+    @State private var source: Source? = SessionState.loadSource()
     @State private var path: [AlbumsRoute] = []
     @State private var open = false
     @State private var dragX: CGFloat = 0
@@ -165,6 +166,8 @@ struct AlbumsTab: View {
                 router.albumsSource = nil
             }
         }
+        // Remember the open album for the next launch.
+        .onChange(of: source) { s in SessionState.saveSource(s) }
     }
 
     private func pick(_ s: Source) {

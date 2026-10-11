@@ -359,7 +359,9 @@ struct GridScreen: View {
                               onBeginSelect: { i in selected.insert(i); selecting = true },
                               onFavToggle: { i in toggleFav(i) },
                               onSwipeUp: onSwipeUp,
-                              onCopied: { m in toast = m })
+                              onCopied: { m in toast = m },
+                              onTopChanged: { p in SessionState.saveAnchor(p, for: source) },
+                              restoreTo: SessionState.anchor(for: source))
             if model.rows.isEmpty {
                 if let e = model.error {
                     Text(e).foregroundColor(.secondary).multilineTextAlignment(.center).padding()

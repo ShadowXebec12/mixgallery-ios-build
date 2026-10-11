@@ -611,4 +611,62 @@ final class MixGalleryUITests: XCTestCase {
         waitValue(el("viewer-star-4"), "on", "rating kept on the first image")
         shot("20 advance after tagging")
     }
+    /// v0.6: the sort button moved to the left of the title and still applies a sort.
+    func test21_SortButtonIsOnTheLeft() {
+        launch()
+        openAlbum("ass pinup")
+        let sort = el("toolbar-sort")
+        need(sort, "sort button")
+        // left half of the bar: it sits beside the back button, not with the trailing group
+        let filters = el("toolbar-filters")
+        need(filters, "filter button")
+        XCTAssertLessThan(sort.frame.minX, filters.frame.minX,
+                          "sort must sit to the left of the filter button")
+        sort.tap()
+        need(el("sort-name"), "sort menu")
+        el("sort-name").tap()
+        need(grid, "grid still there after sorting")
+        shot("21 sort on the left")
+    }
+
+    /// v0.6: the version is visible in Settings, so the installed build can be identified.
+    func test22_SettingsShowsVersion() {
+        launch()
+        el("toolbar-sidebar").tap()
+        need(el("side-settings"), "settings button")
+        el("side-settings").tap()
+        let v = el("settings-version")
+        need(v, "version row")
+        XCTAssertTrue((v.label + v.value.debugDescription).contains("0."), "version looks like a number")
+        shot("22 settings version")
+    }
+
+    /// v0.6: switching a button off in an order list hides it from the selection bar.
+    func test23_OrderListHidesAnItem() {
+        launch(["hidden_batchActions=fav"])
+        openAlbum("ass pinup")
+        el("toolbar-select").tap()
+        need(el("batch-count"), "selection bar")
+        XCTAssertFalse(el("batch-Fav").exists, "a hidden selection-bar button must not be drawn")
+        XCTAssertTrue(el("batch-Copy").exists, "the others are still there")
+        shot("23 hidden batch button")
+    }
+
+    /// v0.6: the copy chips over a tile appear once they are switched on.
+    func test24_TileCopyChips() {
+        launch(["tileButtons=true", "hidden_tileButtons="])
+        openAlbum("ass pinup")
+        need(grid, "grid")
+        need(el("tile-copy-prompt"), "the P copy chip over the first tile")
+        shot("24 tile copy chips")
+    }
+
+    /// v0.6: the filter sheet offers AND / OR once two labels are picked.
+    func test25_LabelMatchModeToggle() {
+        launch()
+        openAlbum("ass pinup")
+        el("toolbar-filters").tap()
+        need(el("filter-label-mode"), "the match mode control")
+        shot("25 and or toggle")
+    }
 }
