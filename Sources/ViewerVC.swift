@@ -1,6 +1,13 @@
 import SwiftUI
 import UIKit
 
+/// A chip tapped in the viewer: the grid behind it is filtered to this value.
+enum ViewerFilter {
+    case mix(String)
+    case char(String)
+    case label(String)
+}
+
 // MARK: - SwiftUI wrapper
 
 struct ViewerRepresentable: UIViewControllerRepresentable {
@@ -11,6 +18,7 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
     var pose: String = ""
     var selected: Set<Int> = []
     var onSelectionChanged: (Set<Int>) -> Void = { _ in }
+    var onFilter: (ViewerFilter) -> Void = { _ in }
     let onClose: () -> Void
 
     func makeUIViewController(context: Context) -> ViewerVC {
@@ -22,12 +30,14 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
         vc.pose = pose
         vc.selected = selected
         vc.onSelectionChanged = onSelectionChanged
+        vc.onFilter = onFilter
         vc.onClose = onClose
         return vc
     }
 
     func updateUIViewController(_ vc: ViewerVC, context: Context) {
         vc.onSelectionChanged = onSelectionChanged
+        vc.onFilter = onFilter
         vc.onClose = onClose
     }
 }
@@ -155,6 +165,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     var selected: Set<Int> = []
     var onSelectionChanged: ((Set<Int>) -> Void)?
     var onClose: (() -> Void)?
+    var onFilter: ((ViewerFilter) -> Void)?
 
     private let pager = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal,
                                              options: [.interPageSpacing: 12])
@@ -172,6 +183,32 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     private var playing = false
     private var closing = false
     private var statusObserver: NSObjectProtocol?
+
+    // info chips (top), quick tag and label buttons (bottom)
+    private struct Meta {
+        var mix: String
+        var char: String
+        var labels: [String]
+        var quick: Set<String>
+        var loaded: Bool
+    }
+    private let chipScroll = UIScrollView()
+    private let chipStack = UIStackView()
+    private let tagScroll = UIScrollView()
+    private let tagStack = UIStackView()
+    private var metaCache: [String: Meta] = [:]
+    private var metaTask: Task<Void, Never>?
+    private var metaPath = ""
+    private var metaStarted = false
+    private var catalogReady = false
+    private let quickKeys = Prefs.viewerQuickTags ? Prefs.quickTagKeys : []
+    private let labelButtons = Prefs.viewerQuickTags ? Prefs.labelButtons : []
+
+    // controls that fade out after a while; a tap in the middle brings them back
+    private var chrome: [UIView] = []
+    private var chromeHidden = false
+    private var hideTimer: Timer?
+    private var edgeTap: UITapGestureRecognizer?
 
     override var prefersStatusBarHidden: Bool { true }
 
@@ -232,6 +269,16 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             nameLabel.centerYAnchor.constraint(equalTo: close.centerYAnchor),
         ])
 
+        // info chips: pose labels, mix id, character, style labels (tap = filter the grid)
+        setupRow(chipScroll, chipStack)
+        chipScroll.accessibilityIdentifier = "viewer-chips"
+        chipScroll.isHidden = true
+        NSLayoutConstraint.activate([
+            chipScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            chipScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            chipScroll.topAnchor.constraint(equalTo: close.bottomAnchor, constant: 4),
+        ])
+
         // "N selected" pill
         selLabel.textColor = .white
         selLabel.backgroundColor = UIColor(red: 0, green: 0.4, blue: 0.8, alpha: 1)
@@ -245,7 +292,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         view.addSubview(selLabel)
         NSLayoutConstraint.activate([
             selLabel.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 12),
-            selLabel.topAnchor.constraint(equalTo: close.bottomAnchor, constant: 8),
+            selLabel.topAnchor.constraint(equalTo: chipScroll.bottomAnchor, constant: 6),
             selLabel.heightAnchor.constraint(equalToConstant: 24),
             selLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 96),
         ])
@@ -290,10 +337,23 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             starStack.addArrangedSubview(b)
         }
         view.addSubview(starStack)
-        let starBottom = Prefs.showFilmstrip
-            ? starStack.bottomAnchor.constraint(equalTo: film.topAnchor, constant: -4)
-            : starStack.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -8)
-        NSLayoutConstraint.activate([starStack.centerXAnchor.constraint(equalTo: view.centerXAnchor), starBottom])
+
+        // quick tag and label buttons, between the stars and the filmstrip
+        setupRow(tagScroll, tagStack)
+        tagScroll.accessibilityIdentifier = "viewer-tags"
+        let showTags = !(quickKeys.isEmpty && labelButtons.isEmpty)
+        tagScroll.isHidden = !showTags
+        // with no buttons the hidden row is pushed down so the stars sit where they always did
+        let tagBottom = Prefs.showFilmstrip
+            ? tagScroll.bottomAnchor.constraint(equalTo: film.topAnchor, constant: showTags ? -6 : 32)
+            : tagScroll.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: showTags ? -8 : 28)
+        NSLayoutConstraint.activate([
+            tagScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tagScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tagBottom,
+            starStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            starStack.bottomAnchor.constraint(equalTo: tagScroll.topAnchor, constant: -4),
+        ])
 
         // toast
         toastLabel.textColor = .white
@@ -309,12 +369,14 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         view.addSubview(toastLabel)
         NSLayoutConstraint.activate([
             toastLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            toastLabel.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -132),
+            toastLabel.bottomAnchor.constraint(equalTo: starStack.topAnchor, constant: -8),
             toastLabel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48),
             toastLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
         ])
 
         installGestures()
+        chrome = [close, nameLabel, selectButton, playButton, favButton, moreButton, selLabel,
+                  film, starStack, chipScroll, tagScroll]
 
         statusObserver = NotificationCenter.default.addObserver(forName: .genStatus, object: nil, queue: .main) { [weak self] n in
             if let t = n.userInfo?["text"] as? String { self?.toast(t) }
@@ -326,20 +388,26 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             self.updateChrome()
         }
         if autoplay { setPlaying(true) }
+        bumpChrome()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         scrollFilm(animated: false)
+        bumpChrome()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         setPlaying(false)
+        hideTimer?.invalidate()
+        hideTimer = nil
+        metaTask?.cancel()
     }
 
     deinit {
         timer?.invalidate()
+        hideTimer?.invalidate()
         if let o = statusObserver { NotificationCenter.default.removeObserver(o) }
     }
 
@@ -393,6 +461,219 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         selLabel.text = "  \(selected.count) selected  "
         film?.reloadData()
         scrollFilm(animated: true)
+        if metaPath != r.p {
+            metaPath = r.p
+            loadMeta()
+        }
+    }
+
+    // MARK: auto-hide (controls fade out after a while, like a photo viewer)
+
+    private func setChrome(hidden: Bool) {
+        chromeHidden = hidden
+        UIView.animate(withDuration: 0.2) {
+            for v in self.chrome { v.alpha = hidden ? 0 : 1 }
+        }
+        if hidden {
+            hideTimer?.invalidate()
+            hideTimer = nil
+        } else {
+            bumpChrome()
+        }
+    }
+
+    /// Restart the countdown. Called on every touch, so the controls stay while they are being used.
+    private func bumpChrome() {
+        hideTimer?.invalidate()
+        hideTimer = nil
+        let secs = Prefs.viewerAutoHideSecs
+        guard !chromeHidden, secs > 0 else { return }
+        hideTimer = Timer.scheduledTimer(withTimeInterval: secs, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            if self.presentedViewController != nil { self.bumpChrome(); return }   // a sheet is open
+            self.setChrome(hidden: true)
+        }
+    }
+
+    // MARK: info chips, quick tag and label buttons
+
+    private func setupRow(_ scroll: UIScrollView, _ stack: UIStackView) {
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .horizontal
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+        view.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -10),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
+            scroll.heightAnchor.constraint(equalToConstant: 32),
+        ])
+    }
+
+    private func pill(_ title: String, id: String, on: Bool = false, action: @escaping () -> Void) -> UIButton {
+        var c = UIButton.Configuration.filled()
+        c.attributedTitle = AttributedString(title, attributes: AttributeContainer(
+            [.font: UIFont.systemFont(ofSize: 13, weight: .medium)]))
+        c.cornerStyle = .capsule
+        c.baseBackgroundColor = on ? .systemBlue : UIColor(white: 0.17, alpha: 0.92)
+        c.baseForegroundColor = .white
+        c.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 11, bottom: 5, trailing: 11)
+        let b = UIButton(configuration: c)
+        b.accessibilityIdentifier = id
+        b.accessibilityLabel = title
+        b.accessibilityValue = on ? "on" : "off"
+        b.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        return b
+    }
+
+    static func isStyleLabel(_ name: String) -> Bool {
+        let l = name.trimmingCharacters(in: .whitespaces).lowercased()
+        return l.hasSuffix("style") || l.hasSuffix("styles")
+            || ["vibe transfer", "char ref", "cute", "anime screenshot"].contains(l)
+    }
+
+    private func meta(for r: Row) -> Meta {
+        metaCache[r.p] ?? Meta(mix: r.mid ?? "", char: "", labels: r.labels, quick: [], loaded: false)
+    }
+
+    private func store(_ p: String, _ m: Meta) {
+        if metaCache.count > 300 { metaCache.removeAll() }
+        metaCache[p] = m
+    }
+
+    private func renderMeta() {
+        guard let r = currentRow else { return }
+        let m = meta(for: r)
+        chipStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        func chip(_ title: String, _ id: String, _ f: ViewerFilter) {
+            chipStack.addArrangedSubview(pill(title, id: id) { [weak self] in
+                self?.setPlaying(false)
+                self?.onFilter?(f)
+            })
+        }
+        let catalog = LabelCatalog.shared
+        if Prefs.chipPose && catalogReady {
+            for l in m.labels where !Self.isStyleLabel(l) && !catalog.isMeta(l) { chip(l, "viewer-chip-label-" + l, .label(l)) }
+        }
+        if Prefs.chipMix && !m.mix.isEmpty { chip("Mix " + m.mix, "viewer-chip-mix", .mix(m.mix)) }
+        if Prefs.chipChar && !m.char.isEmpty { chip(m.char, "viewer-chip-char", .char(m.char)) }
+        if Prefs.chipStyle {
+            for l in m.labels where Self.isStyleLabel(l) { chip(l, "viewer-chip-label-" + l, .label(l)) }
+        }
+        chipScroll.isHidden = chipStack.arrangedSubviews.isEmpty
+
+        tagStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for k in quickKeys {
+            let title = QuickTags.all.first(where: { $0.key == k })?.title ?? k
+            let on = m.quick.contains(k)
+            tagStack.addArrangedSubview(pill(on ? title + " x" : title, id: "viewer-qt-" + k, on: on) { [weak self] in
+                self?.toggleQuick(k)
+            })
+        }
+        for l in labelButtons {
+            let on = m.labels.contains(l)
+            tagStack.addArrangedSubview(pill(on ? l + " x" : l, id: "viewer-lb-" + l, on: on) { [weak self] in
+                self?.toggleLabel(l)
+            })
+        }
+    }
+
+    /// Show what the row already carries at once, then ask the server for the rest. While stepping
+    /// through images the lookups wait a moment and are dropped if the user has already moved on.
+    private func loadMeta() {
+        renderMeta()
+        metaTask?.cancel()
+        guard let r = currentRow else { return }
+        let wantPrompt = Prefs.chipMix || Prefs.chipChar
+        let wantLabels = Prefs.chipPose || Prefs.chipStyle || !labelButtons.isEmpty
+        let wantQuick = !quickKeys.isEmpty
+        if metaCache[r.p]?.loaded == true && (catalogReady || !wantLabels) { return }
+        guard wantPrompt || wantLabels || wantQuick else { return }
+        let p = r.p
+        let v3 = isV3
+        let first = !metaStarted
+        metaStarted = true
+        metaTask = Task { @MainActor [weak self] in
+            if !first { try? await Task.sleep(nanoseconds: 180_000_000) }
+            guard let self = self, !Task.isCancelled else { return }
+            var m = self.meta(for: r)
+            if wantLabels {
+                await LabelCatalog.shared.load(v3: v3)
+                self.catalogReady = true
+                if let d = (try? await API.getAny("/imglabels", ["p": p])) as? [String: Any],
+                   let l = d["labels"] as? [String] { m.labels = l }
+                if Task.isCancelled { return }
+            }
+            if wantQuick {
+                if let d = (try? await API.getAny("/quicktag_membership", ["p": p, "v3": v3 ? "1" : ""])) as? [String: Any] {
+                    m.quick = Set((d["lists"] as? [String]) ?? [])
+                }
+                if Task.isCancelled { return }
+            }
+            self.store(p, m)
+            if self.currentRow?.p == p { self.renderMeta() }
+            if wantPrompt {
+                if let d = try? await API.promptJSON(p, v3: v3) {
+                    if let s = d["mix_id"] as? String, !s.isEmpty { m.mix = s }
+                    m.char = (d["character"] as? String) ?? ""
+                }
+                if Task.isCancelled { return }
+            }
+            // a button tapped while this was loading already changed the stored copy: keep that part
+            if let now = self.metaCache[p] {
+                m.quick = now.quick
+                m.labels = now.labels
+            }
+            m.loaded = true
+            self.store(p, m)
+            if self.currentRow?.p == p { self.renderMeta() }
+        }
+    }
+
+    private func toggleQuick(_ key: String) {
+        guard let r = currentRow else { return }
+        let on = !meta(for: r).quick.contains(key)
+        let title = QuickTags.all.first(where: { $0.key == key })?.title ?? key
+        let v3 = isV3
+        Task { @MainActor in
+            do {
+                try await API.postJSON(on ? "/quicktag_append" : "/quicktag_remove", ["path": r.p, "list": key, "v3": v3])
+                var m = self.meta(for: r)
+                if on { m.quick.insert(key) } else { m.quick.remove(key) }
+                self.store(r.p, m)
+                if self.currentRow?.p == r.p { self.renderMeta() }
+                self.toast(title + (on ? " added" : " removed"))
+            } catch {
+                self.toast(title + " failed: " + error.localizedDescription)
+            }
+        }
+    }
+
+    private func toggleLabel(_ label: String) {
+        guard let r = currentRow else { return }
+        let on = !meta(for: r).labels.contains(label)
+        Task { @MainActor in
+            do {
+                let d = try await API.postJSON("/label", ["path": r.p, "label": label, "op": on ? "add" : "remove"])
+                var m = self.meta(for: r)
+                if let now = d["labels"] as? [String] { m.labels = now }
+                else if on { m.labels.append(label) }
+                else { m.labels.removeAll { $0 == label } }
+                self.store(r.p, m)
+                if self.currentRow?.p == r.p { self.renderMeta() }
+                self.toast((on ? "Added " : "Removed ") + label)
+                if on && !LabelCatalog.shared.isMeta(label) {
+                    NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": [r.p]])
+                }
+            } catch {
+                self.toast("Label failed: " + error.localizedDescription)
+            }
+        }
     }
 
     private func scrollFilm(animated: Bool) {
@@ -679,12 +960,27 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         double.delegate = self
         view.addGestureRecognizer(double)
 
+        // one tap in the middle shows or hides the controls
+        let single = UITapGestureRecognizer(target: self, action: #selector(centerTapped))
+        single.delegate = self
+        view.addGestureRecognizer(single)
+        if ViewerGesture.doubleTap.action != .none { single.require(toFail: double) }
+
         if ViewerGesture.tripleTap.action != .none {
             let triple = UITapGestureRecognizer(target: self, action: #selector(tripleTapped))
             triple.numberOfTapsRequired = 3
             triple.delegate = self
             view.addGestureRecognizer(triple)
             double.require(toFail: triple)
+            single.require(toFail: triple)
+        }
+
+        // one tap on the left or right edge steps to the previous or next image, with no wait
+        if Prefs.viewerEdgeTap {
+            let edge = UITapGestureRecognizer(target: self, action: #selector(edgeTapped(_:)))
+            edge.delegate = self
+            view.addGestureRecognizer(edge)
+            edgeTap = edge
         }
 
         let two = UITapGestureRecognizer(target: self, action: #selector(twoFingerTapped))
@@ -698,6 +994,26 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         view.addGestureRecognizer(long)
     }
 
+    @objc private func centerTapped() { setChrome(hidden: !chromeHidden) }
+
+    @objc private func edgeTapped(_ g: UITapGestureRecognizer) {
+        let next = g.location(in: view).x > view.bounds.midX ? index + 1 : index - 1
+        guard next >= 0, next < rows.count else {
+            toast(next < 0 ? "First image" : "Last image")
+            return
+        }
+        if playing { setPlaying(false) }
+        goTo(next, animated: false)
+    }
+
+    /// The outer strips of the screen that step between images (off while zoomed in, or when turned off in Settings).
+    private func inEdgeZone(_ touch: UITouch) -> Bool {
+        guard edgeTap != nil, currentPage?.isZoomed != true else { return false }
+        let x = touch.location(in: view).x
+        let w = view.bounds.width
+        return x < w * 0.22 || x > w * 0.78
+    }
+
     @objc private func doubleTapped() { perform(ViewerGesture.doubleTap.action) }
     @objc private func tripleTapped() { perform(ViewerGesture.tripleTap.action) }
     @objc private func twoFingerTapped() { perform(ViewerGesture.twoFingerTap.action) }
@@ -706,12 +1022,16 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        // never steal touches meant for the bar buttons, the stars or the filmstrip
+        bumpChrome()
+        // never steal touches meant for the bar buttons, the stars, the chips or the filmstrip
         var v: UIView? = touch.view
         while let cur = v {
-            if cur is UIControl || cur === film || cur === starStack { return false }
+            if cur is UIControl || cur === film || cur === starStack || cur === chipScroll || cur === tagScroll { return false }
             v = cur.superview
         }
+        // the edge strips belong to the edge tap; the one-finger tap gestures only work in the middle
+        if g === edgeTap { return inEdgeZone(touch) }
+        if let tap = g as? UITapGestureRecognizer, tap.numberOfTouchesRequired == 1, inEdgeZone(touch) { return false }
         return true
     }
 

@@ -10,6 +10,15 @@ struct SettingsView: View {
     @AppStorage("showFilmstrip") private var showFilmstrip = true
     @AppStorage("showViewerStars") private var showViewerStars = true
     @AppStorage("slideshowSecs") private var slideshowSecs = 3.0
+    @AppStorage("viewerEdgeTap") private var viewerEdgeTap = true
+    @AppStorage("viewerAutoHideSecs") private var viewerAutoHideSecs = 3.0
+    @AppStorage("viewerChipPose") private var chipPose = true
+    @AppStorage("viewerChipMix") private var chipMix = true
+    @AppStorage("viewerChipChar") private var chipChar = true
+    @AppStorage("viewerChipStyle") private var chipStyle = true
+    @AppStorage("viewerQuickTags") private var viewerQuickTags = true
+    @AppStorage("viewerQuickTagKeys") private var quickTagKeys = Prefs.defaultQuickTagKeys
+    @AppStorage("viewerLabelButtons") private var labelButtons = ""
     @AppStorage("i2iStrength") private var i2iStrength = 0.78
     @AppStorage("crefMode") private var crefMode = "character"
     @AppStorage("crefStrength") private var crefStrength = 1.0
@@ -65,6 +74,39 @@ struct SettingsView: View {
                     Toggle("Filmstrip", isOn: $showFilmstrip)
                     Toggle("Rating stars", isOn: $showViewerStars)
                     Stepper("Slideshow: \(Int(slideshowSecs)) s", value: $slideshowSecs, in: 1...60, step: 1)
+                    Toggle("Tap the left or right edge to change image", isOn: $viewerEdgeTap)
+                        .accessibilityIdentifier("settings-edgetap")
+                    Stepper(viewerAutoHideSecs > 0 ? "Hide controls after \(Int(viewerAutoHideSecs)) s" : "Hide controls: never",
+                            value: $viewerAutoHideSecs, in: 0...30, step: 1)
+                        .accessibilityIdentifier("settings-autohide")
+                }
+
+                Section {
+                    Toggle("Pose labels", isOn: $chipPose)
+                    Toggle("Mix id", isOn: $chipMix)
+                    Toggle("Character", isOn: $chipChar)
+                    Toggle("Style labels", isOn: $chipStyle)
+                } header: {
+                    Text("Viewer chips")
+                } footer: {
+                    Text("Shown at the top of the viewer. Tap a chip to filter the grid to it.")
+                }
+
+                Section {
+                    Toggle("Show buttons near the bottom", isOn: $viewerQuickTags)
+                        .accessibilityIdentifier("settings-viewerquicktags")
+                    NavigationLink("Quick tags (\(Prefs.splitList(quickTagKeys, ",").count) of \(Prefs.maxQuickTagButtons))") {
+                        QuickTagChooser(saved: $quickTagKeys)
+                    }
+                    .accessibilityIdentifier("settings-quicktagkeys")
+                    NavigationLink("Labels (\(Prefs.splitList(labelButtons, "\n").count))") {
+                        LabelButtonChooser(saved: $labelButtons)
+                    }
+                    .accessibilityIdentifier("settings-labelbuttons")
+                } header: {
+                    Text("Viewer buttons")
+                } footer: {
+                    Text("Up to five quick tags, plus any labels you pick. Tap a button to add it to the image, tap again to remove it.")
                 }
 
                 Section {
@@ -158,6 +200,97 @@ struct SettingsView: View {
         } catch {
             status = "Failed: " + error.localizedDescription
         }
+    }
+}
+
+/// Which quick tags show as buttons in the viewer (at most five).
+struct QuickTagChooser: View {
+    @Binding var saved: String
+
+    private var picked: Set<String> { Set(Prefs.splitList(saved, ",")) }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(QuickTags.all, id: \.key) { q in
+                    let on = picked.contains(q.key)
+                    Button { toggle(q.key) } label: {
+                        HStack {
+                            Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                                .foregroundColor(on ? .green : .secondary)
+                            Text(q.title).foregroundColor(.primary)
+                            Spacer()
+                        }
+                    }
+                    .disabled(!on && picked.count >= Prefs.maxQuickTagButtons)
+                    .accessibilityIdentifier("pick-quicktag-" + q.key)
+                }
+            } footer: {
+                Text("\(picked.count) of \(Prefs.maxQuickTagButtons) picked. Remove one to pick another.")
+            }
+        }
+        .navigationTitle("Quick tag buttons")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func toggle(_ key: String) {
+        var p = picked
+        if p.contains(key) { p.remove(key) } else if p.count < Prefs.maxQuickTagButtons { p.insert(key) }
+        saved = QuickTags.all.map { $0.key }.filter { p.contains($0) }.joined(separator: ",")
+    }
+}
+
+/// Which labels show as add / remove buttons in the viewer.
+struct LabelButtonChooser: View {
+    @Binding var saved: String
+    @StateObject private var catalog = LabelCatalog.shared
+    @State private var query = ""
+
+    private var picked: [String] { Prefs.splitList(saved, "\n") }
+
+    private var others: [String] {
+        let p = Set(picked)
+        return catalog.names.filter { !p.contains($0) && (query.isEmpty || $0.localizedCaseInsensitiveContains(query)) }
+    }
+
+    var body: some View {
+        List {
+            if !picked.isEmpty {
+                Section("Shown in the viewer") {
+                    ForEach(picked, id: \.self) { n in
+                        Button { toggle(n) } label: {
+                            HStack {
+                                Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                                Text(n).foregroundColor(.primary)
+                                Spacer()
+                            }
+                        }
+                    }
+                }
+            }
+            Section("All labels") {
+                ForEach(others, id: \.self) { n in
+                    Button { toggle(n) } label: {
+                        HStack {
+                            Image(systemName: "circle").foregroundColor(.secondary)
+                            Text(n).foregroundColor(.primary)
+                            Spacer()
+                        }
+                    }
+                    .accessibilityIdentifier("pick-labelbutton-" + n)
+                }
+            }
+        }
+        .searchable(text: $query, prompt: "Find a label")
+        .navigationTitle("Label buttons")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await catalog.load(v3: false) }
+    }
+
+    private func toggle(_ name: String) {
+        var p = picked
+        if let i = p.firstIndex(of: name) { p.remove(at: i) } else { p.append(name) }
+        saved = p.joined(separator: "\n")
     }
 }
 

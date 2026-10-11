@@ -75,6 +75,32 @@ enum Prefs {
     static var tileButtons: Bool { bool("tileButtons", false) }
     static var showFilmstrip: Bool { bool("showFilmstrip", true) }
     static var showViewerStars: Bool { bool("showViewerStars", true) }
+
+    // viewer: edge taps, auto-hide, info chips, quick tag and label buttons
+    static let maxQuickTagButtons = 5
+    static let defaultQuickTagKeys = "bad,no_name,average,cref,i2i_only"
+    static var viewerEdgeTap: Bool { bool("viewerEdgeTap", true) }
+    /// Seconds before the viewer controls fade out. 0 = never.
+    static var viewerAutoHideSecs: Double {
+        (UserDefaults.standard.object(forKey: "viewerAutoHideSecs") as? NSNumber)?.doubleValue ?? 3
+    }
+    static var chipPose: Bool { bool("viewerChipPose", true) }
+    static var chipMix: Bool { bool("viewerChipMix", true) }
+    static var chipChar: Bool { bool("viewerChipChar", true) }
+    static var chipStyle: Bool { bool("viewerChipStyle", true) }
+    static var viewerQuickTags: Bool { bool("viewerQuickTags", true) }
+    /// The quick tags shown as buttons in the viewer, in the fixed list's order (at most five).
+    static var quickTagKeys: [String] {
+        let saved = Set(splitList(UserDefaults.standard.string(forKey: "viewerQuickTagKeys") ?? defaultQuickTagKeys, ","))
+        return Array(QuickTags.all.map { $0.key }.filter { saved.contains($0) }.prefix(maxQuickTagButtons))
+    }
+    /// Labels shown as add / remove buttons in the viewer (one per line in the saved text).
+    static var labelButtons: [String] {
+        splitList(UserDefaults.standard.string(forKey: "viewerLabelButtons") ?? "", "\n")
+    }
+    static func splitList(_ text: String, _ sep: Character) -> [String] {
+        text.split(separator: sep).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
     static var account: String { UserDefaults.standard.string(forKey: "chargenAccount") ?? "default" }
 
     /// Launch-argument hooks for the simulator UI tests:

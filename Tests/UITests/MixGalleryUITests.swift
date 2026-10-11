@@ -16,7 +16,8 @@ final class MixGalleryUITests: XCTestCase {
         app = XCUIApplication()
         var args: [String] = keep ? [] : ["-uiTestReset"]
         if !sync { args.append("-uiTestNoSync") }
-        for s in ["server=" + server, "slideshowSecs=1", "sendToPC=false"] + sets {
+        // the viewer controls never fade out during tests unless a test asks for it
+        for s in ["server=" + server, "slideshowSecs=1", "sendToPC=false", "viewerAutoHideSecs=0"] + sets {
             args += ["-uiTestSet", s]
         }
         app.launchArguments = args
@@ -516,5 +517,74 @@ final class MixGalleryUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).doubleTap()
         waitValue(el("viewer-fav"), "on", "double tap = favorite")
         shot("12 gesture favorite")
+    }
+
+    private func waitHittable(_ id: String, _ want: Bool, _ what: String, timeout: TimeInterval = 12,
+                              file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let e = el(id)
+            if (e.exists && e.isHittable) == want { return }
+            usleep(100_000)
+        }
+        shot("HITTABLE " + what)
+        XCTFail(what, file: file, line: line)
+    }
+
+    /// Viewer: edge taps step between images, quick tag and label buttons toggle, and a chip filters the grid.
+    func test18_ViewerEdgeTapButtonsChips() {
+        launch(["viewerLabelButtons=average", "viewerQuickTagKeys=bad,cref"])
+        openAlbum("ass pinup")
+        grid.cells.element(boundBy: 0).tap()
+        need(el("viewer-close"), "viewer")
+        XCTAssertTrue(app.staticTexts["ass000.png"].waitForExistence(timeout: 10), "first image")
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.45)).tap()
+        XCTAssertTrue(app.staticTexts["ass001.png"].waitForExistence(timeout: 10), "right edge = next image")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.45)).tap()
+        XCTAssertTrue(app.staticTexts["ass000.png"].waitForExistence(timeout: 10), "left edge = previous image")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.45)).tap()
+        waitLabel(el("viewer-toast"), contains: "First image", "edge tap on the first image")
+
+        need(el("viewer-qt-bad"), "quick tag buttons")
+        need(el("viewer-qt-cref"), "second picked quick tag")
+        XCTAssertFalse(el("viewer-qt-no_name").exists, "only the picked quick tags show")
+        el("viewer-qt-bad").tap()
+        waitValue(el("viewer-qt-bad"), "on", "quick tag bad on")
+        el("viewer-qt-bad").tap()
+        waitValue(el("viewer-qt-bad"), "off", "quick tag bad off again")
+        need(el("viewer-lb-average"), "label button")
+        el("viewer-lb-average").tap()
+        waitValue(el("viewer-lb-average"), "on", "label button average")
+        need(el("viewer-chip-label-average"), "the new label shows as a chip")
+        shot("18 viewer buttons")
+
+        need(el("viewer-chip-char"), "character chip")
+        XCTAssertEqual(el("viewer-chip-char").label, "doll (one piece)")
+        need(el("viewer-chip-mix"), "mix chip")
+        el("viewer-chip-mix").tap()
+        need(el("filter-chips"), "grid filtered after a chip tap")
+        let chip = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "mix U0UGJK")).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "mix filter chip on the grid")
+        XCTAssertFalse(el("viewer-close").exists, "viewer closed after the chip tap")
+        shot("18 chip filter")
+    }
+
+    /// Viewer: the controls fade out after the set time and one tap in the middle brings them back.
+    func test19_ViewerAutoHide() {
+        launch(["viewerAutoHideSecs=2"])
+        openAlbum("ass pinup")
+        grid.cells.element(boundBy: 0).tap()
+        need(el("viewer-close"), "viewer")
+        waitHittable("viewer-close", false, "controls fade out by themselves")
+        waitHittable("viewer-star-3", false, "stars fade out too")
+        let film = app.collectionViews["viewer-filmstrip"]
+        XCTAssertFalse(film.exists && film.isHittable, "filmstrip fades out too")
+        shot("19 controls hidden")
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        waitHittable("viewer-close", true, "a tap in the middle brings the controls back", timeout: 6)
+        el("viewer-close").tap()
+        need(grid, "back on the grid")
     }
 }

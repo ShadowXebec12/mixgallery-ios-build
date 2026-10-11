@@ -1,8 +1,8 @@
 name: build-ios
 on:
   workflow_dispatch:
+  # every branch builds, so a feature branch shows a pass or fail on its pull request before it is merged
   push:
-    branches: [main, webparity]
 jobs:
   build:
     runs-on: macos-15

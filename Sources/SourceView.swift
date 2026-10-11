@@ -80,7 +80,7 @@ struct SourceView: View {
         VStack(spacing: 0) {
             if source.filter.isActive { FilterChips(filter: $source.filter) }
             GridScreen(source: source, shape: shape, columns: columns, tileButtons: tileButtons, showCount: showCount,
-                       selecting: $selecting, autoplay: $autoplay)
+                       selecting: $selecting, autoplay: $autoplay, onViewerFilter: applyViewerFilter)
                 .id(source)
         }
         .navigationTitle(source.title)
@@ -114,6 +114,37 @@ struct SourceView: View {
             }
         }
         .onChange(of: source) { _ in selecting = false }
+    }
+
+    /// A chip tapped in the viewer (pose label, mix id, character): filter this grid to it. A view that
+    /// cannot be filtered (a mix's samples, a fixed list of images) opens a search of every album instead.
+    private func applyViewerFilter(_ f: ViewerFilter) {
+        var s = source
+        if case .label(let l) = f, s.kind == .label, s.pose == nil {
+            s = Source(kind: .label, name: l, v3: source.v3)     // a label view not tied to an album shows one label
+        } else {
+            if !s.supportsFilters { s = Source(kind: .global, name: "", v3: source.v3) }
+            switch f {
+            case .mix(let id):
+                s.filter.mixes = [id]
+                s.filter.pids = []
+            case .char(let c):
+                s.filter.chars = [c]
+            case .label(let l):
+                s.filter.exclude.removeAll { $0 == l }
+                if !s.filter.include.contains(l) { s.filter.include.append(l) }
+            }
+        }
+        if source.supportsFilters {
+            source = s
+            if pinFilters { PinnedFilters.save(s.filter) }
+        } else {
+            let target = s
+            Task { @MainActor in
+                Router.shared.tab = 0
+                Router.shared.albumsSource = target
+            }
+        }
     }
 
     /// Sort has its own top-right button (it is not part of the filter sheet).
@@ -229,6 +260,7 @@ struct GridScreen: View {
     let showCount: Bool
     @Binding var selecting: Bool
     @Binding var autoplay: Bool
+    var onViewerFilter: (ViewerFilter) -> Void
 
     @StateObject private var model: GridModel
     @ObservedObject private var ratings = RatingsStore.shared
@@ -243,7 +275,8 @@ struct GridScreen: View {
     @State private var removedSinceBatch = 0
 
     init(source: Source, shape: ThumbShape, columns: Int, tileButtons: Bool, showCount: Bool,
-         selecting: Binding<Bool>, autoplay: Binding<Bool>) {
+         selecting: Binding<Bool>, autoplay: Binding<Bool>, onViewerFilter: @escaping (ViewerFilter) -> Void = { _ in }) {
+        self.onViewerFilter = onViewerFilter
         self.source = source
         self.shape = shape
         self.columns = columns
@@ -327,6 +360,11 @@ struct GridScreen: View {
                                 onSelectionChanged: { s in
                                     selected = s
                                     if !s.isEmpty { selecting = true }
+                                },
+                                onFilter: { f in
+                                    opened = nil
+                                    // let the viewer finish closing before the grid behind it is replaced
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onViewerFilter(f) }
                                 },
                                 onClose: { opened = nil })
                 .ignoresSafeArea()
