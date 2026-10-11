@@ -89,6 +89,10 @@ enum Prefs {
     static var chipChar: Bool { bool("viewerChipChar", true) }
     static var chipStyle: Bool { bool("viewerChipStyle", true) }
     static var viewerQuickTags: Bool { bool("viewerQuickTags", true) }
+    // step to the next image by itself after one of these is added in the viewer
+    static var advanceRate: Bool { bool("viewerAdvanceRate", false) }
+    static var advanceFav: Bool { bool("viewerAdvanceFav", false) }
+    static var advanceLabel: Bool { bool("viewerAdvanceLabel", false) }
     /// The quick tags shown as buttons in the viewer, in the fixed list's order (at most five).
     static var quickTagKeys: [String] {
         let saved = Set(splitList(UserDefaults.standard.string(forKey: "viewerQuickTagKeys") ?? defaultQuickTagKeys, ","))

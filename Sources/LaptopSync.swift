@@ -17,6 +17,7 @@ final class LaptopSync: ObservableObject {
         "queueJobCmd", "queueJobMode", "queueJobChar", "mixCardsVersion",
         "viewerEdgeTap", "viewerAutoHideSecs", "viewerChipPose", "viewerChipMix", "viewerChipChar", "viewerChipStyle",
         "viewerQuickTags", "viewerQuickTagKeys", "viewerLabelButtons",
+        "viewerAdvanceRate", "viewerAdvanceFav", "viewerAdvanceLabel",
         "gesture_doubleTap", "gesture_swipeUp", "gesture_longPress", "gesture_twoFingerTap", "gesture_tripleTap",
         "order_promptSections", "order_viewerMenu", "order_batchActions", "order_tagGroups",
         "view_bookmarks", "pinned_filters", "recent_searches", "saved_jobs", "job_queue_paths",

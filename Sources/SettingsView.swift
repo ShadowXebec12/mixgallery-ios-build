@@ -19,6 +19,9 @@ struct SettingsView: View {
     @AppStorage("viewerQuickTags") private var viewerQuickTags = true
     @AppStorage("viewerQuickTagKeys") private var quickTagKeys = Prefs.defaultQuickTagKeys
     @AppStorage("viewerLabelButtons") private var labelButtons = ""
+    @AppStorage("viewerAdvanceRate") private var advanceRate = false
+    @AppStorage("viewerAdvanceFav") private var advanceFav = false
+    @AppStorage("viewerAdvanceLabel") private var advanceLabel = false
     @AppStorage("i2iStrength") private var i2iStrength = 0.78
     @AppStorage("crefMode") private var crefMode = "character"
     @AppStorage("crefStrength") private var crefStrength = 1.0
@@ -107,6 +110,19 @@ struct SettingsView: View {
                     Text("Viewer buttons")
                 } footer: {
                     Text("Up to five quick tags, plus any labels you pick. Tap a button to add it to the image, tap again to remove it.")
+                }
+
+                Section {
+                    Toggle("After a rating", isOn: $advanceRate)
+                        .accessibilityIdentifier("settings-advance-rate")
+                    Toggle("After a favorite", isOn: $advanceFav)
+                        .accessibilityIdentifier("settings-advance-fav")
+                    Toggle("After a quick tag or label", isOn: $advanceLabel)
+                        .accessibilityIdentifier("settings-advance-label")
+                } header: {
+                    Text("Go to the next image by itself")
+                } footer: {
+                    Text("Only when something is added in the viewer (stars, heart, the buttons near the bottom). Clearing a rating, unfavoriting or removing a tag stays on the image.")
                 }
 
                 Section {

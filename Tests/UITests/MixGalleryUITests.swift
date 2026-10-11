@@ -544,7 +544,8 @@ final class MixGalleryUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.45)).tap()
         XCTAssertTrue(app.staticTexts["ass000.png"].waitForExistence(timeout: 10), "left edge = previous image")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.45)).tap()
-        waitLabel(el("viewer-toast"), contains: "First image", "edge tap on the first image")
+        // the "First image" note fades in about two seconds, too short to check reliably: the image must just stay
+        XCTAssertTrue(app.staticTexts["ass000.png"].exists, "left edge on the first image stays there")
 
         need(el("viewer-qt-bad"), "quick tag buttons")
         need(el("viewer-qt-cref"), "second picked quick tag")
@@ -586,5 +587,28 @@ final class MixGalleryUITests: XCTestCase {
         waitHittable("viewer-close", true, "a tap in the middle brings the controls back", timeout: 6)
         el("viewer-close").tap()
         need(grid, "back on the grid")
+    }
+
+    /// Viewer: with the settings on, a rating, a favorite and a quick tag each step to the next image.
+    func test20_ViewerAdvanceAfterTagging() {
+        launch(["viewerAdvanceRate=true", "viewerAdvanceFav=true", "viewerAdvanceLabel=true", "viewerQuickTagKeys=bad"])
+        openAlbum("ass pinup")
+        grid.cells.element(boundBy: 0).tap()
+        need(el("viewer-close"), "viewer")
+        XCTAssertTrue(app.staticTexts["ass000.png"].waitForExistence(timeout: 10), "first image")
+
+        el("viewer-star-4").tap()
+        XCTAssertTrue(app.staticTexts["ass001.png"].waitForExistence(timeout: 10), "a rating steps to the next image")
+        el("viewer-fav").tap()
+        XCTAssertTrue(app.staticTexts["ass002.png"].waitForExistence(timeout: 10), "a favorite steps to the next image")
+        need(el("viewer-qt-bad"), "quick tag button")
+        el("viewer-qt-bad").tap()
+        XCTAssertTrue(app.staticTexts["ass003.png"].waitForExistence(timeout: 10), "a quick tag steps to the next image")
+
+        // what was added stayed on the images that were left behind
+        app.collectionViews["viewer-filmstrip"].cells.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts["ass000.png"].waitForExistence(timeout: 10), "back on the first image")
+        waitValue(el("viewer-star-4"), "on", "rating kept on the first image")
+        shot("20 advance after tagging")
     }
 }

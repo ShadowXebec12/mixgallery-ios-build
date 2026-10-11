@@ -648,6 +648,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                 self.store(r.p, m)
                 if self.currentRow?.p == r.p { self.renderMeta() }
                 self.toast(title + (on ? " added" : " removed"))
+                if on && Prefs.advanceLabel { self.advance(from: r.p) }
             } catch {
                 self.toast(title + " failed: " + error.localizedDescription)
             }
@@ -667,6 +668,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                 self.store(r.p, m)
                 if self.currentRow?.p == r.p { self.renderMeta() }
                 self.toast((on ? "Added " : "Removed ") + label)
+                if on && Prefs.advanceLabel { self.advance(from: r.p) }
                 if on && !LabelCatalog.shared.isMeta(label) {
                     NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": [r.p]])
                 }
@@ -711,6 +713,15 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         toast(playing ? "Slideshow \(Int(slideSecs)) s" : "Slideshow stopped")
     }
 
+    /// Settings > "Go to the next image by itself": step forward a moment after something was added,
+    /// unless the user has already moved to another image.
+    private func advance(from p: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self = self, self.currentRow?.p == p, self.index + 1 < self.rows.count else { return }
+            self.goTo(self.index + 1, animated: true)
+        }
+    }
+
     // MARK: selection, rating and favorite
 
     @objc private func selectTapped() { toggleSelect() }
@@ -727,6 +738,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         let value = (b.tag == cur) ? 0 : b.tag
         RatingsStore.shared.setStar(r.p, value)
         updateChrome()
+        if value > 0 && Prefs.advanceRate { advance(from: r.p) }
         Task { @MainActor in
             do {
                 try await API.postJSON("/rate", ["path": r.p, "value": value])
@@ -742,6 +754,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         let now = !RatingsStore.shared.isFav(r.p, v3: isV3)
         RatingsStore.shared.setFav(r.p, v3: isV3, on: now)
         updateChrome()
+        if now && Prefs.advanceFav { advance(from: r.p) }
         Task { @MainActor in
             do {
                 try await API.postJSON("/fav", ["kind": self.isV3 ? "images_v3" : "images", "key": r.p, "on": now])
