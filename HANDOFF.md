@@ -2,7 +2,24 @@
 
 Last updated: 2026-10-11
 
-## Latest round (2026-10-11, version 0.4, commit 1110a56, CI run 38112449395: 17 tests, 0 failures)
+## Branch rule (owner, 2026-10-11)
+
+Every round of feature work goes on its own new branch cut from `main`, with a pull request. The owner reviews and merges it. Never commit feature work straight to `main`, and never merge the pull request yourself. `webparity` was merged into `main` on 2026-10-11 and is no longer the working branch. CI builds every branch; the simulator tests still run only when the commit message contains `[uitest]`.
+
+## Latest round (2026-10-11, version 0.5, branch `viewer-chips-autohide`, pull request #1, CI run 38141542322: 20 tests, 0 failures)
+
+All in `ViewerVC.swift`, with settings in `Prefs.swift` / `SettingsView.swift`. Not merged, not tested on the phone.
+
+- Edge taps: one tap in the outer 22% of the screen goes to the previous or next image at once (`edgeTapped`, off while zoomed in). The one-finger tap gestures (double tap, triple tap) only fire in the middle now. Key `viewerEdgeTap`.
+- Auto-hide: every control in the `chrome` list fades out after `viewerAutoHideSecs` (default 3, 0 = never). Any touch restarts the countdown (`bumpChrome`, called from the gesture delegate). One tap in the middle shows or hides them (`centerTapped`).
+- Chips at the top (`chipScroll`): pose labels, mix id, character, style labels. Data: the row's own `mid` and `labels` first, then `/imglabels`, `/quicktag_membership` and `/prompt` (`mix_id`, `character`), 180 ms after the image settles, cached per path (`metaCache`, cleared past 300). A tap calls `onFilter`, and `SourceView.applyViewerFilter` filters the grid; a view that cannot be filtered opens a search of every album. Keys `viewerChipPose`, `viewerChipMix`, `viewerChipChar`, `viewerChipStyle`.
+- Buttons near the bottom (`tagScroll`): up to five quick tags (`viewerQuickTagKeys`, comma list) plus picked labels (`viewerLabelButtons`, one per line). Tap adds, tap again removes. Key `viewerQuickTags` turns the row off.
+- Auto-advance: `viewerAdvanceRate`, `viewerAdvanceFav`, `viewerAdvanceLabel` (all off by default). Only when something is added with the viewer's own controls.
+- Tests 18, 19, 20 cover these. The test launcher sets `viewerAutoHideSecs=0` so the controls never fade during the other tests.
+- IPA: `ios apps\MixGallery\MixGallery.ipa` is 0.5 (built from this branch); the previous build is `MixGallery_old_v0.4.ipa`.
+- Still open on the kanban: V3 character filter, the v4.5 / v4 split (needs the owner's answer), siblings / stack.
+
+## Earlier round (2026-10-11, version 0.4, commit 1110a56, CI run 38112449395: 17 tests, 0 failures)
 
 - Search is answered by a search index on the PC: `gallery_fable_build\search_index.py` builds `search_index.sqlite` (only when a source file changed). The app's global search calls `GET /search` (page of 200; `ver=v3`; `flat=1` when a sort is set; `group=char` for a series search) and the filter counts call `GET /searchfacets`. The reply's `ms` field is the server's own time for that search.
 - Character names from the server have no album folder prefix any more (`makise kurisu`, not `00 makise kurisu`).
