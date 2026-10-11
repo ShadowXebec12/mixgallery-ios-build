@@ -15,7 +15,11 @@ from urllib.parse import parse_qs, urlparse
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8899
 
-ALBUMS = [("frontal pinup", "fro", 450), ("ass pinup", "ass", 450), ("prone bone sex", "pro", 450)]
+ALBUMS = [("frontal pinup", "fro", 450), ("ass pinup", "ass", 450), ("prone bone sex", "pro", 450),
+          ("zz untagged test", "unt", 12)]      # 5 rows with no label, 7 with a real one
+# classifier-grouped images that are in no album and have no label yet
+UNLABELED = {"paizuri": ["/mock/unl/unl%03d.png" % i for i in range(8)],
+             "boobs": ["/mock/unl/unl%03d.png" % i for i in range(8, 12)]}
 V3_ALBUMS = [("v3 solo", "v3s", 120), ("v3 pair", "v3p", 120)]
 POSE_LABELS = ["oral", "average", "best riz style"]
 META_LABELS = ["added to collection", "0 immich favorites"]
@@ -57,6 +61,8 @@ def rows_for(slug, n):
         labs = [POSE_LABELS[i % 3]]
         if i % 2 == 0:
             labs.append("added to collection")
+        if slug == "unt":
+            labs = [] if i < 5 else ["average"]
         out.append({
             "p": "/mock/%s/%s%03d.png" % (slug, slug, i),
             "n": "%s%03d.png" % (slug, i),
@@ -67,7 +73,7 @@ def rows_for(slug, n):
             "mid": MIXES[i % 4][0],
             "stars": 0,
             "labels": labs,
-            "chars": [CHARS[i % 3]],
+            "chars": [] if slug == "unt" else [CHARS[i % 3]],
         })
     return out
 
@@ -95,9 +101,12 @@ def apply_filters(rows, q):
     hashq = (q.get("hashq", [""])[0] or "").lower()
     pids = [x.upper() for x in q.get("pid", []) if x]
     fav = (q.get("fav", [""])[0] or "") in ("1", "true")
+    nolabel = (q.get("nolabel", [""])[0] or "") in ("1", "true")
     out = []
     for r in rows:
         labs = set(labels_of(r))
+        if nolabel and any(l not in META_LABELS for l in labs):
+            continue
         if inc and not all(x in labs for x in inc):
             continue
         if exc and any(x in labs for x in exc):
@@ -220,6 +229,19 @@ class H(BaseHTTPRequestHandler):
             if doc is None:
                 return self._send(200, {"ok": True, "exists": False, "updatedAt": 0, "data": None})
             return self._send(200, {"ok": True, "exists": True, "updatedAt": doc["updatedAt"], "data": doc["data"]})
+
+        if route == "/unlabeled":
+            def left(paths):
+                return [p for p in paths if not any(l not in META_LABELS for l in LABEL_EDITS.get(p, []))]
+            pose = q.get("pose", [""])[0]
+            if not pose:
+                groups = [{"pose": k, "count": len(left(v)), "sample": left(v)[0]} for k, v in UNLABELED.items() if left(v)]
+                return self._send(200, {"groups": groups, "total": sum(g["count"] for g in groups),
+                                        "sources": ["ditto_v45_pose_results.json"]})
+            paths = left(UNLABELED.get(pose, []))
+            rows = [{"p": p, "n": p.rsplit("/", 1)[-1], "s": "1", "d": 1760000000, "stars": STARS.get(p, 0),
+                     "labels": LABEL_EDITS.get(p, []), "classified": pose} for p in paths]
+            return self._send(200, {"pose": pose, "total": len(rows), "page": 0, "per": 200, "rows": rows})
 
         if route in ("/poses", "/v3poses"):
             return self._send(200, [{"pose": n, "slug": s, "count": c, "sample": "/mock/%s/%s000.png" % (s, s)}

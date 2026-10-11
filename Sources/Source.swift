@@ -16,6 +16,7 @@ struct FilterState: Hashable, Codable {
     var nameq = ""               // filename contains (global search)
     var hashq = ""               // signed_hash contains (global search)
     var fav = false
+    var untagged = false         // only images with no real (non-meta) label
     var dateFrom = ""
     var dateTo = ""
     var sort = ""
@@ -24,7 +25,7 @@ struct FilterState: Hashable, Codable {
         include.count + exclude.count + chars.count + series.count + styles.count + mixes.count
             + chunks.count + qt.count + qtExclude.count + pids.count
             + (nameq.isEmpty ? 0 : 1) + (hashq.isEmpty ? 0 : 1)
-            + (fav ? 1 : 0) + (dateFrom.isEmpty ? 0 : 1) + (dateTo.isEmpty ? 0 : 1)
+            + (fav ? 1 : 0) + (untagged ? 1 : 0) + (dateFrom.isEmpty ? 0 : 1) + (dateTo.isEmpty ? 0 : 1)
     }
 
     var isActive: Bool { activeCount > 0 || !sort.isEmpty }
@@ -44,6 +45,7 @@ struct FilterState: Hashable, Codable {
         if !nameq.isEmpty { o.append(("nameq", nameq)) }
         if !hashq.isEmpty { o.append(("hashq", hashq)) }
         if fav { o.append(("fav", "1")) }
+        if untagged { o.append(("nolabel", "1")) }
         if !dateFrom.isEmpty { o.append(("date_from", dateFrom)) }
         if !dateTo.isEmpty { o.append(("date_to", dateTo)) }
         if !sort.isEmpty { o.append(("sort", sort)) }
@@ -66,6 +68,7 @@ struct FilterState: Hashable, Codable {
         if !qt.isEmpty { parts.append("qt " + qt.joined(separator: ",")) }
         if !qtExclude.isEmpty { parts.append("not " + qtExclude.joined(separator: ",")) }
         if fav { parts.append("favs") }
+        if untagged { parts.append("untagged") }
         if !dateFrom.isEmpty || !dateTo.isEmpty { parts.append(dateFrom + ".." + dateTo) }
         if !sort.isEmpty { parts.append("sort " + sort) }
         return parts.joined(separator: " · ")
@@ -83,7 +86,7 @@ enum QuickTags {
 // MARK: - What the grid is showing
 
 struct Source: Hashable, Codable {
-    enum Kind: String, Hashable, Codable { case album, label, mix, query, global, paths }
+    enum Kind: String, Hashable, Codable { case album, label, mix, query, global, paths, unlabeled }
 
     var kind: Kind
     var name: String
@@ -102,6 +105,7 @@ struct Source: Hashable, Codable {
             let s = filter.summary
             return s.isEmpty ? (v3 ? "All V3 albums" : "All albums") : s
         case .paths: return name
+        case .unlabeled: return "Unlabeled: " + name
         }
     }
 
@@ -114,6 +118,9 @@ struct Source: Hashable, Codable {
     }
 
     var supportsFilters: Bool { kind == .album || kind == .label || kind == .global }
+
+    /// Views where an image should leave the grid as soon as it gets a real label.
+    var hidesLabeled: Bool { kind == .unlabeled || (supportsFilters && filter.untagged) }
 }
 
 private func oneShot(_ q: String, _ page: Int) async throws -> ([Row], Int) {
@@ -152,6 +159,10 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
     case .paths:
         if page > 0 { return ([], 0) }
         return (s.paths.map { Row(path: $0) }, s.paths.count)
+    case .unlabeled:
+        // classifier-grouped images that have no label yet (the server drops them once labeled)
+        let r = try await API.get(RowsResponse.self, "/unlabeled", ["pose": s.name, "page": String(page), "per": "200"])
+        return (r.rows, r.total ?? r.rows.count)
     }
 }
 

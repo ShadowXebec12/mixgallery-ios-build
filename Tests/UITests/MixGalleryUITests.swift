@@ -116,7 +116,7 @@ final class MixGalleryUITests: XCTestCase {
     /// Bottom tabs exist; edge swipe opens the sidebar; tags are grouped; tap filters, X excludes.
     func test02_SidebarTagsIncludeAndExclude() {
         launch()
-        for t in ["Albums", "Search", "Jobs", "Wiki"] { XCTAssertTrue(app.tabBars.buttons[t].waitForExistence(timeout: 15), "tab " + t) }
+        for t in ["Albums", "Search", "Jobs", "Wiki", "Unlabeled"] { XCTAssertTrue(app.tabBars.buttons[t].waitForExistence(timeout: 15), "tab " + t) }
         need(el("sidebar-handle"), "sidebar handle")
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
@@ -404,6 +404,53 @@ final class MixGalleryUITests: XCTestCase {
         need(grid.cells.firstMatch, "bookmarked album opens")
         let tile = grid.cells.firstMatch.frame
         XCTAssertEqual(Double(tile.height / tile.width), 1.0, accuracy: 0.08, "thumbnail shape restored too")
+    }
+
+    /// Unlabeled tab: classifier groups; labeling an image removes it from the group.
+    func test14_UnlabeledTabLabelRemoves() {
+        launch()
+        tab("Unlabeled")
+        need(el("unlabeled-group-paizuri"), "classifier group")
+        waitLabel(el("unlabeled-total"), contains: "12 unlabeled", "unlabeled total")
+        shot("14 unlabeled groups")
+        el("unlabeled-group-paizuri").tap()
+        need(grid.cells.firstMatch, "unlabeled grid")
+        XCTAssertTrue(waitCount("8 / 8"), "paizuri group, got \(countNow())")
+        el("toolbar-select").tap()
+        need(el("batch-count"), "batch bar")
+        grid.cells.element(boundBy: 0).tap()
+        el("batch-Label...").tap()
+        need(el("pick-label-oral"), "label picker")
+        el("pick-label-oral").tap()
+        waitLabel(el("grid-toast"), contains: "removed from this view", "removal toast")
+        el("batch-Done").tap()
+        XCTAssertTrue(waitCount("7 / 7"), "labeled image left the group, got \(countNow())")
+        shot("14 after labeling")
+        app.navigationBars.buttons.firstMatch.tap()
+        waitLabel(el("unlabeled-total"), contains: "11 unlabeled", "total after labeling")
+    }
+
+    /// Untagged-only filter in a normal album; labeling drops the image from the grid.
+    func test15_UntaggedFilter() {
+        launch()
+        openAlbum("zz untagged test")
+        XCTAssertTrue(waitCount("12 / 12"), "album total, got \(countNow())")
+        el("toolbar-filters").tap()
+        let toggle = el("filter-untagged")
+        need(toggle, "untagged toggle")
+        if toggle.switches.firstMatch.exists { toggle.switches.firstMatch.tap() } else { toggle.tap() }
+        el("filter-apply").tap()
+        XCTAssertTrue(waitCount("5 / 5"), "untagged only, got \(countNow())")
+        need(el("chip-untagged only"), "untagged chip")
+        el("toolbar-select").tap()
+        grid.cells.element(boundBy: 0).tap()
+        el("batch-Label...").tap()
+        need(el("pick-label-oral"), "label picker")
+        el("pick-label-oral").tap()
+        waitLabel(el("grid-toast"), contains: "removed from this view", "removal toast")
+        el("batch-Done").tap()
+        XCTAssertTrue(waitCount("4 / 4"), "labeled image left the untagged view, got \(countNow())")
+        shot("15 untagged filter")
     }
 
     /// Gestures are assignable: double tap set to Favorite.

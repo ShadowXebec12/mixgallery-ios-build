@@ -36,6 +36,9 @@ struct FilterSheet: View {
                 Toggle("Favorites only", isOn: $draft.fav)
                     .padding(.horizontal, 16).padding(.vertical, 8)
                     .accessibilityIdentifier("filter-fav")
+                Toggle("Untagged only (images leave the grid once labeled)", isOn: $draft.untagged)
+                    .padding(.horizontal, 16).padding(.bottom, 8)
+                    .accessibilityIdentifier("filter-untagged")
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {

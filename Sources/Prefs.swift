@@ -1,5 +1,10 @@
 import Foundation
 
+extension Notification.Name {
+    /// userInfo["paths"]: [String] of images that just received a real (non-meta) label.
+    static let imagesLabeled = Notification.Name("imagesLabeled")
+}
+
 // MARK: - What a viewer gesture can do
 
 enum GestureAction: String, CaseIterable, Identifiable {
@@ -189,7 +194,7 @@ final class JobQueue: ObservableObject {
 @MainActor
 final class Router: ObservableObject {
     static let shared = Router()
-    @Published var tab = 0                 // 0 Albums, 1 Search, 2 Jobs, 3 Wiki
+    @Published var tab = 0                 // 0 Albums, 1 Search, 2 Jobs, 3 Wiki, 4 Unlabeled
     @Published var albumsSource: Source?   // set to open a view in the Albums tab
     @Published var wikiAlbum: String?      // set to open an album in the Wiki tab
     @Published var runJobName: String?     // set to run a saved job by title in the Jobs tab
@@ -224,6 +229,8 @@ final class Router: ObservableObject {
         case "wiki":
             tab = 3
             wikiAlbum = q("album")
+        case "unlabeled":
+            tab = 4
         default:
             break
         }

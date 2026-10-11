@@ -24,6 +24,13 @@ final class GridModel: ObservableObject {
         Task { await run() }
     }
 
+    /// Drop rows that no longer belong in this view (for example images that just got labeled).
+    func remove(paths: Set<String>) {
+        let before = rows.count
+        rows.removeAll { paths.contains($0.p) }
+        total = max(0, total - (before - rows.count))
+    }
+
     private func run() async {
         loading = true
         defer { loading = false }
@@ -161,6 +168,7 @@ struct FilterChips: View {
                 if !filter.nameq.isEmpty { chip("name: " + filter.nameq, .gray) { filter.nameq = "" } }
                 if !filter.hashq.isEmpty { chip("hash: " + filter.hashq, .gray) { filter.hashq = "" } }
                 if filter.fav { chip("favorites", .gray) { filter.fav = false } }
+                if filter.untagged { chip("untagged only", .gray) { filter.untagged = false } }
                 if !filter.dateFrom.isEmpty || !filter.dateTo.isEmpty {
                     chip(filter.dateFrom + " .. " + filter.dateTo, .gray) { filter.dateFrom = ""; filter.dateTo = "" }
                 }
@@ -211,6 +219,7 @@ struct GridScreen: View {
     @State private var showRemoveLabelPicker = false
     @State private var showAlbumPicker = false
     @State private var showGen = false
+    @State private var pendingRemoval: Set<String> = []
 
     init(source: Source, shape: ThumbShape, columns: Int, tileButtons: Bool, showCount: Bool,
          selecting: Binding<Bool>, autoplay: Binding<Bool>) {
@@ -285,6 +294,12 @@ struct GridScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: .genStatus)) { n in
             if opened == nil, let t = n.userInfo?["text"] as? String { show(t) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .imagesLabeled)) { n in
+            guard source.hidesLabeled, let ps = n.userInfo?["paths"] as? [String] else { return }
+            pendingRemoval.formUnion(ps)
+            if opened == nil { flushRemovals() }      // while the viewer is open, wait until it closes
+        }
+        .onChange(of: opened == nil) { closed in if closed { flushRemovals() } }
         .fullScreenCover(item: $opened) { o in
             ViewerRepresentable(rows: model.rows, start: o.index, isV3: source.v3, autoplay: o.autoplay,
                                 pose: source.albumName ?? "", selected: selected,
@@ -399,6 +414,18 @@ struct GridScreen: View {
         selected.sorted().compactMap { $0 < model.rows.count ? model.rows[$0] : nil }
     }
 
+    /// Remove the just-labeled images from this untagged / unlabeled view.
+    private func flushRemovals() {
+        guard !pendingRemoval.isEmpty else { return }
+        let n = model.rows.filter { pendingRemoval.contains($0.p) }.count
+        if n > 0 {
+            selected = []                 // indexes shift when rows are removed
+            model.remove(paths: pendingRemoval)
+            show("\(n) labeled, removed from this view")
+        }
+        pendingRemoval = []
+    }
+
     private func show(_ t: String) {
         toast = t
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) { if toast == t { toast = nil } }
@@ -460,8 +487,14 @@ struct GridScreen: View {
     }
 
     private func batchLabel(_ label: String, _ op: String) {
+        let real = op == "add" && !LabelCatalog.shared.isMeta(label)
         batch((op == "add" ? "Label " : "Unlabel ") + label) { r in
             try await API.postJSON("/label", ["path": r.p, "label": label, "op": op])
+            if real {
+                await MainActor.run {
+                    NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": [r.p]])
+                }
+            }
         }
     }
 
@@ -531,6 +564,7 @@ struct LabelPickerSheet: View {
                         }.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("pick-label-" + n)
                 }
             }
             .listStyle(.plain)

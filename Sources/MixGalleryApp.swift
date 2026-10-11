@@ -39,6 +39,9 @@ struct RootView: View {
             WikiTab()
                 .tabItem { Label("Wiki", systemImage: "book") }
                 .tag(3)
+            UnlabeledTab()
+                .tabItem { Label("Unlabeled", systemImage: "tag.slash") }
+                .tag(4)
         }
         .onOpenURL { router.handle($0) }
         .task {
