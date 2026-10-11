@@ -10,9 +10,57 @@ final class GridModel: ObservableObject {
     @Published var error: String?
     private var page = 0
     private var done = false
-    private let fetch: (Int) async throws -> ([Row], Int)
+    private var fetch: (Int) async throws -> ([Row], Int)
 
     init(fetch: @escaping (Int) async throws -> ([Row], Int)) { self.fetch = fetch }
+
+    /// Re-sort what is already on screen, so a sort change looks instant while the server answer
+    /// is still in flight. Only the keys that can be worked out from the rows themselves; anything
+    /// else (mix, prompt id, template, similar prompt) is left to the server.
+    func resort(_ spec: String) {
+        let parts = spec.split(separator: ":", maxSplits: 1).map(String.init)
+        let key = parts.first ?? ""
+        let asc = parts.count > 1 ? parts[1] == "asc" : true
+        let stars = RatingsStore.shared.stars
+        func rank(_ r: Row) -> Int { stars[r.p] ?? r.stars ?? 0 }
+        switch key {
+        case "date":
+            rows.sort { asc ? ($0.d ?? 0) < ($1.d ?? 0) : ($0.d ?? 0) > ($1.d ?? 0) }
+        case "name":
+            rows.sort { let c = $0.n.localizedStandardCompare($1.n)
+                        return asc ? c == .orderedAscending : c == .orderedDescending }
+        case "seed":
+            rows.sort { asc ? ($0.s ?? "") < ($1.s ?? "") : ($0.s ?? "") > ($1.s ?? "") }
+        case "rating":
+            rows.sort { asc ? rank($0) < rank($1) : rank($0) > rank($1) }
+        default:
+            break   // mix / pid / t3 / template / character / labels: only the server knows the order
+        }
+    }
+
+    /// Point the model at a new query (a sort change) without blanking the grid: the rows that are
+    /// already there stay visible until the first page of the new order arrives.
+    func reload(fetch newFetch: @escaping (Int) async throws -> ([Row], Int)) {
+        fetch = newFetch
+        page = 0
+        done = false
+        error = nil
+        Task { await replaceFirstPage() }
+    }
+
+    private func replaceFirstPage() async {
+        loading = true
+        defer { loading = false }
+        do {
+            let (r, t) = try await fetch(0)
+            total = t
+            rows = r
+            page = r.isEmpty ? 0 : 1
+            done = r.isEmpty || rows.count >= t
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
 
     func loadFirst() async {
         guard rows.isEmpty, !loading else { return }
@@ -81,14 +129,19 @@ struct SourceView: View {
             if source.filter.isActive { FilterChips(filter: $source.filter) }
             GridScreen(source: source, shape: shape, columns: columns, tileButtons: tileButtons, showCount: showCount,
                        selecting: $selecting, autoplay: $autoplay, onViewerFilter: applyViewerFilter)
-                .id(source)
+                // Identity deliberately ignores the sort: a sort change must not tear the grid
+                // down and refetch from an empty screen, it re-orders what is already loaded.
+                .id(source.identityIgnoringSort)
         }
         .navigationTitle(source.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // Sort sits on the left of the title, next to the sidebar / back button.
+            ToolbarItem(placement: .navigationBarLeading) {
+                if source.supportsFilters { sortMenu }
+            }
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if source.supportsFilters {
-                    sortMenu
                     Button { showFilters = true } label: {
                         Image(systemName: source.filter.isActive ? "line.3.horizontal.decrease.circle.fill"
                                                                  : "line.3.horizontal.decrease.circle")
@@ -147,7 +200,7 @@ struct SourceView: View {
         }
     }
 
-    /// Sort has its own top-right button (it is not part of the filter sheet).
+    /// Sort has its own button on the left of the title (it is not part of the filter sheet).
     private var sortMenu: some View {
         Menu {
             ForEach(SortOption.all, id: \.key) { o in
@@ -300,7 +353,8 @@ struct GridScreen: View {
                               onOpen: { i in opened = Opened(index: i) },
                               onNearEnd: { model.loadMore() },
                               onBeginSelect: { i in selected.insert(i); selecting = true },
-                              onFavToggle: { i in toggleFav(i) })
+                              onFavToggle: { i in toggleFav(i) },
+                              onSwipeUp: { if source.supportsFilters { showFilters = true } })
             if model.rows.isEmpty {
                 if let e = model.error {
                     Text(e).foregroundColor(.secondary).multilineTextAlignment(.center).padding()
@@ -334,6 +388,13 @@ struct GridScreen: View {
                     .accessibilityIdentifier("grid-toast")
                     .allowsHitTesting(false)
             }
+        }
+        // Instant sort: re-order the rows already on screen straight away, then ask the server for
+        // the authoritative order without blanking the grid.
+        .onChange(of: source.filter.sort) { newSort in
+            model.resort(newSort)
+            let src = source
+            model.reload(fetch: { page in try await fetchPage(src, page) })
         }
         .task {
             await model.loadFirst()

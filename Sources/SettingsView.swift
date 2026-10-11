@@ -36,6 +36,14 @@ struct SettingsView: View {
     @ObservedObject private var sync = LaptopSync.shared
     @Environment(\.dismiss) private var dismiss
 
+    /// "0.6 (build 1)" - read from the bundle, so it always matches the installed binary.
+    static var versionText: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let short = info["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info["CFBundleVersion"] as? String ?? "?"
+        return "\(short) (build \(build))"
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -200,6 +208,17 @@ struct SettingsView: View {
                         cacheNote = "Cache cleared"
                     }
                     if !cacheNote.isEmpty { Text(cacheNote).font(.footnote).foregroundColor(.secondary) }
+                }
+
+                // So "which build is actually on the phone?" is answerable without unzipping an IPA.
+                Section("About") {
+                    HStack {
+                        Text("Version").foregroundColor(.secondary)
+                        Spacer()
+                        Text(Self.versionText).textSelection(.enabled)
+                            .accessibilityIdentifier("settings-version")
+                    }
+                    .font(.footnote)
                 }
             }
             .navigationTitle("Settings")

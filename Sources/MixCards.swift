@@ -160,7 +160,8 @@ struct MixCardsScreen: View {
                 Text("\(shown.count.formatted()) mixes").font(.caption).foregroundColor(.secondary)
                     .accessibilityIdentifier("mixcards-count")
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10)], spacing: 10) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10, alignment: .top)],
+                          alignment: .leading, spacing: 10) {
                     ForEach(shown) { m in card(m) }
                 }
             }
@@ -203,28 +204,34 @@ struct MixCardsScreen: View {
                 HStack(spacing: 6) {
                     Button { detail = m } label: {
                         Image(systemName: "info").font(.system(size: 13, weight: .semibold))
-                            .frame(width: 34, height: 34).background(Color.black.opacity(0.6), in: Circle())
+                            .frame(width: 28, height: 28).background(Color.black.opacity(0.6), in: Circle())
                     }
                     .accessibilityLabel("Mix details")
                     .accessibilityIdentifier("mixinfo-" + m.id)
                     Button { Clip.copy(m.block); note = "Copied mix text of #\(m.rank)" } label: {
                         Image(systemName: "doc.on.doc").font(.system(size: 13, weight: .semibold))
-                            .frame(width: 34, height: 34).background(Color.black.opacity(0.6), in: Circle())
+                            .frame(width: 28, height: 28).background(Color.black.opacity(0.6), in: Circle())
                     }
                     .accessibilityLabel("Copy mix text")
                     Button { toggleFav(m) } label: {
                         Image(systemName: fav ? "heart.fill" : "heart").font(.system(size: 14, weight: .semibold))
                             .foregroundColor(fav ? .pink : .white)
-                            .frame(width: 34, height: 34).background(Color.black.opacity(0.6), in: Circle())
+                            .frame(width: 28, height: 28).background(Color.black.opacity(0.6), in: Circle())
                     }
                     .accessibilityLabel(fav ? "Remove favorite" : "Favorite")
                 }
                 .buttonStyle(.plain)
                 .padding(6)
             }
-            Text("#\(m.rank) " + m.name).font(.caption).lineLimit(3)
+            // Fixed caption height: a free-growing caption gives every cell a different height and
+            // LazyVGrid then staggers the rows, which is what made the cards look broken.
+            Text("#\(m.rank) " + m.name)
+                .font(.caption).lineLimit(2).truncationMode(.tail)
+                .frame(height: 30, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text("\(m.count.formatted()) imgs · \(m.images.count) samples").font(.caption2).foregroundColor(.secondary)
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
         .onTapGesture { openImages(m) }
         .accessibilityElement(children: .contain)

@@ -181,6 +181,8 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     private var film: UICollectionView!
     private var timer: Timer?
     private var playing = false
+    /// Remaining indexes for a shuffled slideshow; refilled when empty.
+    private var shuffleBag: [Int] = []
     private var closing = false
     private var statusObserver: NSObjectProtocol?
 
@@ -700,12 +702,29 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         UIApplication.shared.isIdleTimerDisabled = on
         playButton?.setImage(UIImage(systemName: on ? "pause.circle.fill" : "play.circle.fill", withConfiguration: symCfg),
                              for: .normal)
+        if on {
+            if shuffleSlideshow { resetShuffleBag() } else { shuffleBag = [] }
+        }
         if on && rows.count > 1 {
             timer = Timer.scheduledTimer(withTimeInterval: slideSecs, repeats: true) { [weak self] _ in
                 guard let self = self, self.rows.count > 1 else { return }
-                self.goTo((self.index + 1) % self.rows.count, animated: true)
+                self.goTo(self.nextSlideIndex(), animated: true)
             }
         }
+    }
+
+    /// Slideshow order: straight ahead, or shuffled with no repeat until every image has shown.
+    private var shuffleSlideshow: Bool { UserDefaults.standard.bool(forKey: "slideshowShuffle") }
+
+    private func resetShuffleBag() {
+        shuffleBag = Array(rows.indices).filter { $0 != index }.shuffled()
+    }
+
+    private func nextSlideIndex() -> Int {
+        guard shuffleSlideshow else { return (index + 1) % rows.count }
+        if shuffleBag.isEmpty { resetShuffleBag() }
+        guard !shuffleBag.isEmpty else { return index }
+        return shuffleBag.removeLast()
     }
 
     @objc private func playTapped() {
@@ -848,14 +867,25 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             case "slideshowSpeed":
                 let speeds: [Double] = [1, 2, 3, 5, 10, 20, 30]
                 let now = slideSecs
-                elements.append(UIMenu(title: "Slideshow speed", image: UIImage(systemName: "timer"), children: speeds.map { s in
+                var slideItems: [UIMenuElement] = speeds.map { s in
                     UIAction(title: "\(Int(s)) s", state: abs(s - now) < 0.01 ? .on : .off) { [weak self] _ in
                         UserDefaults.standard.set(s, forKey: "slideshowSecs")
                         if self?.playing == true { self?.setPlaying(true) }
                         self?.moreButton.menu = self?.buildMenu()
                         self?.toast("Slideshow \(Int(s)) s")
                     }
-                }))
+                }
+                slideItems.append(UIAction(title: "Shuffle", image: UIImage(systemName: "shuffle"),
+                                           state: shuffleSlideshow ? .on : .off) { [weak self] _ in
+                    guard let self = self else { return }
+                    let on = !self.shuffleSlideshow
+                    UserDefaults.standard.set(on, forKey: "slideshowShuffle")
+                    if self.playing { self.setPlaying(true) }
+                    self.moreButton.menu = self.buildMenu()
+                    self.toast(on ? "Shuffle on" : "Shuffle off")
+                })
+                elements.append(UIMenu(title: "Slideshow speed", image: UIImage(systemName: "timer"),
+                                       children: slideItems))
             default:
                 break
             }

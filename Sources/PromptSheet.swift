@@ -5,7 +5,7 @@ import UIKit
 private struct PromptBlock: Identifiable {
     let id = UUID()
     let title: String
-    let text: String
+    var text: String
     var sub: String? = nil
 }
 
@@ -141,9 +141,34 @@ struct PromptSheet: View {
 
         let neg = str(secs["negative"]).isEmpty ? str(info["negative"]) : str(secs["negative"])
         if !neg.isEmpty { out.append(PromptBlock(title: "Negative", text: neg)) }
+
+        // V3 prompts are written as one comma-separated line, so their sections must read that way
+        // too - the v4.5 one-tag-per-line layout is wrong for them. Full prompt stays verbatim.
+        if v3 {
+            out = out.map { b in
+                var b = b
+                b.text = Self.commaJoined(b.text)
+                return b
+            }
+        }
+
         let full = str(info["prompt"])
         if !full.isEmpty { out.append(PromptBlock(title: "Full prompt", text: full)) }
         return out
+    }
+
+    /// Collapse any line breaks into a single comma-separated line, without touching the tags
+    /// themselves - V3 weight braces ({{{...}}}, [...]) must survive exactly as stored.
+    static func commaJoined(_ s: String) -> String {
+        let parts = s
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            // a line that already ends in a comma must not gain a second one
+            .map { $0.hasSuffix(",") ? String($0.dropLast()).trimmingCharacters(in: .whitespaces) : $0 }
+            .filter { !$0.isEmpty }
+        return parts.joined(separator: ", ")
     }
 
     /// Turn any section value into readable text (never raw JSON). Returns (text, optional sub line).

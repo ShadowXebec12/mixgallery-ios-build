@@ -95,6 +95,14 @@ struct Source: Hashable, Codable {
     var filter = FilterState()
     var paths: [String] = []     // kind == .paths: an explicit list of images (mix samples, wiki tag samples)
 
+    /// Same source with the sort cleared - used as the grid's SwiftUI identity so that changing
+    /// the sort re-orders the loaded rows instead of rebuilding the screen from nothing.
+    var identityIgnoringSort: Source {
+        var c = self
+        c.filter.sort = ""
+        return c
+    }
+
     var title: String {
         switch kind {
         case .album: return (v3 ? "V3 " : "") + name

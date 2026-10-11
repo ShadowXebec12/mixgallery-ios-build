@@ -37,6 +37,7 @@ struct GridRepresentable: UIViewControllerRepresentable {
     let onNearEnd: () -> Void
     let onBeginSelect: (Int) -> Void
     let onFavToggle: (Int) -> Void
+    var onSwipeUp: (() -> Void)? = nil
 
     func makeUIViewController(context: Context) -> GridVC {
         let vc = GridVC()
@@ -54,6 +55,7 @@ struct GridRepresentable: UIViewControllerRepresentable {
         vc.onBeginSelect = onBeginSelect
         vc.onFavToggle = onFavToggle
         vc.onSelectionChanged = { s in self.selected = s }
+        vc.onSwipeUp = onSwipeUp
         vc.isV3 = isV3
         vc.setMode(shape: shape, columns: columns, tileButtons: tileButtons, ratingsVersion: ratingsVersion,
                    selecting: selecting, selected: selected)
@@ -198,6 +200,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     var onBeginSelect: ((Int) -> Void)?
     var onFavToggle: ((Int) -> Void)?
     var onSelectionChanged: ((Set<Int>) -> Void)?
+    var onSwipeUp: (() -> Void)?
 
     private var cv: UICollectionView!
     private let layout = UICollectionViewFlowLayout()
@@ -221,6 +224,24 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         cv.accessibilityIdentifier = "grid"
         view.addSubview(cv)
         cv.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
+
+        // Swipe up opens the filter sheet. A plain swipe-up anywhere would fight the grid's own
+        // vertical scrolling, so this one only counts when it starts in the bottom strip of the
+        // screen, the way a sheet is pulled up from the edge.
+        let up = UISwipeGestureRecognizer(target: self, action: #selector(swipedUp(_:)))
+        up.direction = .up
+        up.delegate = self
+        view.addGestureRecognizer(up)
+        swipeUpRecognizer = up
+    }
+
+    private weak var swipeUpRecognizer: UISwipeGestureRecognizer?
+    /// Height of the bottom strip a filter swipe must start in.
+    private let swipeUpZone: CGFloat = 80
+
+    @objc private func swipedUp(_ g: UISwipeGestureRecognizer) {
+        guard g.state == .ended, !selecting else { return }
+        onSwipeUp?()
     }
 
     override func viewDidLayoutSubviews() {
@@ -364,5 +385,19 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             }
             return UIMenu(children: items)
         }
+    }
+}
+
+extension GridVC: UIGestureRecognizerDelegate {
+    /// The filter swipe only arms itself in the bottom strip, so ordinary scrolling is untouched.
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard g === swipeUpRecognizer else { return true }
+        let y = g.location(in: view).y
+        return y >= view.bounds.height - swipeUpZone
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        g === swipeUpRecognizer
     }
 }
