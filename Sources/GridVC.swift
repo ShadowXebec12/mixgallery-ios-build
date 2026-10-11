@@ -38,6 +38,7 @@ struct GridRepresentable: UIViewControllerRepresentable {
     let onBeginSelect: (Int) -> Void
     let onFavToggle: (Int) -> Void
     var onSwipeUp: (() -> Void)? = nil
+    var onCopied: ((String) -> Void)? = nil
 
     func makeUIViewController(context: Context) -> GridVC {
         let vc = GridVC()
@@ -56,6 +57,7 @@ struct GridRepresentable: UIViewControllerRepresentable {
         vc.onFavToggle = onFavToggle
         vc.onSelectionChanged = { s in self.selected = s }
         vc.onSwipeUp = onSwipeUp
+        vc.onCopied = onCopied
         vc.isV3 = isV3
         vc.setMode(shape: shape, columns: columns, tileButtons: tileButtons, ratingsVersion: ratingsVersion,
                    selecting: selecting, selected: selected)
@@ -76,6 +78,11 @@ final class ThumbCell: UICollectionViewCell {
     private var key = ""
     var onHeart: (() -> Void)?
     var onPick: (() -> Void)?
+    /// Tapping one of the copy chips, with the chip's id ("prompt", "mix", "body", ...).
+    var onCopy: ((String) -> Void)?
+
+    private let chips = UIStackView()
+    private var chipIds: [String] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -130,6 +137,46 @@ final class ThumbCell: UICollectionViewCell {
         stars.frame = CGRect(x: 4, y: contentView.bounds.height - 24, width: 36, height: 18)
         stars.autoresizingMask = [.flexibleTopMargin]
         contentView.addSubview(stars)
+
+        // The web gallery's P / Mix / B / B+ / Act / F / M copy row. Off by default; which chips
+        // appear and in what order comes from Settings > Order > Buttons over each image.
+        chips.axis = .horizontal
+        chips.spacing = 3
+        chips.alignment = .center
+        chips.frame = CGRect(x: 4, y: contentView.bounds.height - 44, width: contentView.bounds.width - 8, height: 18)
+        chips.autoresizingMask = [.flexibleWidth, .flexibleTopMargin]
+        chips.isHidden = true
+        contentView.addSubview(chips)
+    }
+
+    /// Short face of each copy chip, matching the web gallery's labels.
+    static let chipTitles: [String: String] = [
+        "prompt": "P", "mix": "Mix", "body": "B", "bodyPose": "B+", "actual": "Act",
+        "female": "F", "male": "M", "name": "N", "path": "Pa",
+    ]
+
+    private func rebuildChips(_ ids: [String]) {
+        guard ids != chipIds else { return }
+        chipIds = ids
+        chips.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for id in ids {
+            let b = UIButton(type: .system)
+            b.setTitle(Self.chipTitles[id] ?? id, for: .normal)
+            b.titleLabel?.font = .systemFont(ofSize: 10, weight: .bold)
+            b.tintColor = .white
+            b.backgroundColor = UIColor(white: 0, alpha: 0.55)
+            b.layer.cornerRadius = 5
+            b.contentEdgeInsets = UIEdgeInsets(top: 1, left: 5, bottom: 1, right: 5)
+            b.accessibilityIdentifier = "tile-copy-" + id
+            b.addTarget(self, action: #selector(chipTapped(_:)), for: .touchUpInside)
+            chips.addArrangedSubview(b)
+        }
+        chips.addArrangedSubview(UIView())   // soak up the slack so the chips stay left-aligned
+    }
+
+    @objc private func chipTapped(_ sender: UIButton) {
+        guard let i = chips.arrangedSubviews.firstIndex(of: sender), i < chipIds.count else { return }
+        onCopy?(chipIds[i])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -142,6 +189,7 @@ final class ThumbCell: UICollectionViewCell {
         iv.image = nil
         onHeart = nil
         onPick = nil
+        onCopy = nil
     }
 
     @objc private func heartTapped() { onHeart?() }
@@ -163,13 +211,19 @@ final class ThumbCell: UICollectionViewCell {
         }
     }
 
-    /// Selection state plus the optional per-image buttons (heart, select circle, star badge).
-    func decorate(selected: Bool, buttons: Bool, fav: Bool, starCount: Int) {
+    /// Selection state plus the optional per-image buttons. `shown` is the user's visible-button
+    /// list, so each one can be switched off on its own.
+    func decorate(selected: Bool, buttons: Bool, fav: Bool, starCount: Int, shown: Set<String> = []) {
+        let on = { (id: String) in buttons && shown.contains(id) }
         dim.isHidden = !selected
-        check.isHidden = !selected || buttons
-        heart.isHidden = !buttons
-        pick.isHidden = !buttons
-        stars.isHidden = !buttons || starCount <= 0
+        check.isHidden = !selected || on("select")
+        heart.isHidden = !on("fav")
+        pick.isHidden = !on("select")
+        stars.isHidden = !on("stars") || starCount <= 0
+        let copyIds = ThumbCell.chipTitles.keys
+        let wanted = buttons ? chipOrder.filter { shown.contains($0) && copyIds.contains($0) } : []
+        rebuildChips(wanted)
+        chips.isHidden = wanted.isEmpty
         if buttons {
             let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
             heart.setImage(UIImage(systemName: fav ? "heart.fill" : "heart", withConfiguration: cfg), for: .normal)
@@ -182,6 +236,9 @@ final class ThumbCell: UICollectionViewCell {
             stars.text = "★ \(starCount)"
         }
     }
+
+    /// Set by the controller from the saved order before each decorate().
+    var chipOrder: [String] = []
 }
 
 // MARK: - Grid controller
@@ -201,6 +258,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     var onFavToggle: ((Int) -> Void)?
     var onSelectionChanged: ((Set<Int>) -> Void)?
     var onSwipeUp: (() -> Void)?
+    var onCopied: ((String) -> Void)?
 
     private var cv: UICollectionView!
     private let layout = UICollectionViewFlowLayout()
@@ -221,6 +279,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         cv.delegate = self
         cv.prefetchDataSource = self
         cv.register(ThumbCell.self, forCellWithReuseIdentifier: "c")
+        refreshTileButtonPrefs()
         cv.accessibilityIdentifier = "grid"
         view.addSubview(cv)
         cv.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
@@ -265,11 +324,14 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         selecting = newSelecting
         selected = newSelected
         lastRatings = ratingsVersion
+        let before = tileShown
+        refreshTileButtonPrefs()
+        let prefsChanged = before != tileShown
         guard isViewLoaded else { return }
         if relayout {
             layout.invalidateLayout()
             cv.reloadData()
-        } else if redecorate {
+        } else if redecorate || prefsChanged {
             for case let cell as ThumbCell in cv.visibleCells {
                 if let ip = cv.indexPath(for: cell) { decorate(cell, ip.item) }
             }
@@ -291,10 +353,70 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     private func decorate(_ cell: ThumbCell, _ i: Int) {
         guard i < rows.count else { return }
         let r = rows[i]
+        cell.chipOrder = tileOrder
         cell.decorate(selected: selected.contains(i),
                       buttons: tileButtons,
                       fav: RatingsStore.shared.isFav(r.p, v3: isV3),
-                      starCount: RatingsStore.shared.star(r.p, fallback: r.stars))
+                      starCount: RatingsStore.shared.star(r.p, fallback: r.stars),
+                      shown: tileShown)
+    }
+
+    /// Cached once per apply(), not read from UserDefaults for every cell.
+    private var tileOrder: [String] = []
+    private var tileShown: Set<String> = []
+
+    /// Copy chip over a tile: the fields on the row are instant, the prompt sections need one
+    /// fetch for that image (the same /prompt call the prompt sheet makes).
+    private func copyField(_ id: String, at i: Int) {
+        guard i < rows.count else { return }
+        let r = rows[i]
+        switch id {
+        case "name": Clip.copy(r.n); onCopied?("Copied filename"); return
+        case "path": Clip.copy(r.p); onCopied?("Copied path"); return
+        case "mix":
+            if let m = r.mid, !m.isEmpty { Clip.copy(m); onCopied?("Copied mix id") }
+            else { onCopied?("No mix id") }
+            return
+        default: break
+        }
+        let v3 = isV3
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            guard let info = try? await API.promptJSON(r.p, v3: v3) else {
+                self.onCopied?("Could not read the prompt"); return
+            }
+            let secs = (info["sections"] as? [String: Any]) ?? [:]
+            func text(_ v: Any?) -> String {
+                if let s = v as? String { return s }
+                if let d = v as? [String: Any] { return (d["text"] as? String) ?? "" }
+                if let a = v as? [Any] { return a.map { text($0) }.filter { !$0.isEmpty }.joined(separator: ", ") }
+                return ""
+            }
+            func box(_ n: Int) -> String {
+                guard let boxes = secs["char_boxes"] as? [[String: Any]], n < boxes.count else { return "" }
+                return (boxes[n]["text"] as? String) ?? ""
+            }
+            let value: String
+            let what: String
+            switch id {
+            case "prompt":   value = text(info["prompt"]);        what = "prompt"
+            case "body":     value = text(secs["body"]);          what = "body"
+            case "bodyPose": value = [text(secs["body"]), text(secs["pose"])]
+                                       .filter { !$0.isEmpty }.joined(separator: ", ")
+                             what = "body and pose"
+            case "actual":   value = text(secs["actual"]);        what = "actual prompt"
+            case "female":   value = box(0);                      what = "female box"
+            case "male":     value = box(1);                      what = "male box"
+            default:         value = "";                          what = id
+            }
+            if value.isEmpty { self.onCopied?("No " + what) }
+            else { Clip.copy(value); self.onCopied?("Copied " + what) }
+        }
+    }
+
+    func refreshTileButtonPrefs() {
+        tileOrder = OrderList.tileButtons.current
+        tileShown = Set(OrderList.tileButtons.visible)
     }
 
     private func toggleSelection(_ i: Int) {
@@ -335,6 +457,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
                 guard let self = self else { return }
                 if !self.selecting { self.onBeginSelect?(i) } else { self.toggleSelection(i) }
             }
+            cell.onCopy = { [weak self] id in self?.copyField(id, at: i) }
         }
         return cell
     }

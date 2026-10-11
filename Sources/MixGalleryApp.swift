@@ -306,7 +306,7 @@ struct SidebarView: View {
                 }
             }
         }
-        return OrderList.tagGroups.current.map { (id: $0, title: OrderList.tagGroups.name($0), items: group($0)) }
+        return OrderList.tagGroups.visible.map { (id: $0, title: OrderList.tagGroups.name($0), items: group($0)) }
             .filter { !$0.items.isEmpty }
     }
 

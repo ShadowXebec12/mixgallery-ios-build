@@ -829,7 +829,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
 
     private func buildMenu() -> UIMenu {
         var elements: [UIMenuElement] = []
-        for id in OrderList.viewerMenu.current {
+        for id in OrderList.viewerMenu.visible {
             switch id {
             case "promptInfo":
                 elements.append(UIAction(title: "Prompt info", image: UIImage(systemName: "text.alignleft")) { [weak self] _ in self?.showPrompt() })

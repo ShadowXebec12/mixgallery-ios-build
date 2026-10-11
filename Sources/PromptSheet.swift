@@ -115,7 +115,7 @@ struct PromptSheet: View {
 
         for (key, _) in Self.order { used.insert(key) }
         // the user's own order from Settings > Order > Prompt sections
-        for key in OrderList.promptSections.current {
+        for key in OrderList.promptSections.visible {
             let title = OrderList.promptSections.name(key)
             guard let v = secs[key] else { continue }
             let (text, sub) = render(v)

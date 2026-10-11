@@ -348,33 +348,49 @@ struct GesturePicker: View {
     }
 }
 
-/// Drag-to-reorder editor for one ordered list.
+/// Drag-to-reorder editor for one ordered list, with a switch per entry so single items can be
+/// turned off without losing their place in the order.
 struct OrderEditor: View {
     let list: OrderList
     @State private var ids: [String]
+    @State private var hidden: Set<String>
 
     init(list: OrderList) {
         self.list = list
         _ids = State(initialValue: list.current)
+        _hidden = State(initialValue: list.hidden)
     }
 
     var body: some View {
         List {
             Section {
                 ForEach(ids, id: \.self) { id in
-                    Text(list.name(id))
+                    HStack {
+                        Text(list.name(id))
+                        Spacer()
+                        Toggle("", isOn: Binding(
+                            get: { !hidden.contains(id) },
+                            set: { on in
+                                if on { hidden.remove(id) } else { hidden.insert(id) }
+                                list.setHidden(hidden)
+                            }))
+                            .labelsHidden()
+                            .accessibilityIdentifier("order-show-" + id)
+                    }
                 }
                 .onMove { from, to in
                     ids.move(fromOffsets: from, toOffset: to)
                     list.save(ids)
                 }
             } footer: {
-                Text("Drag the handles. The top item shows first.")
+                Text("Drag the handles to reorder. The top item shows first. Switch one off to hide it.")
             }
             Section {
                 Button("Reset to the default order") {
                     list.reset()
+                    list.resetHidden()
                     ids = list.current
+                    hidden = list.hidden
                 }
             }
         }

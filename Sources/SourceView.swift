@@ -128,7 +128,8 @@ struct SourceView: View {
         VStack(spacing: 0) {
             if source.filter.isActive { FilterChips(filter: $source.filter) }
             GridScreen(source: source, shape: shape, columns: columns, tileButtons: tileButtons, showCount: showCount,
-                       selecting: $selecting, autoplay: $autoplay, onViewerFilter: applyViewerFilter)
+                       selecting: $selecting, autoplay: $autoplay, onViewerFilter: applyViewerFilter,
+                       onSwipeUp: { if source.supportsFilters { showFilters = true } })
                 // Identity deliberately ignores the sort: a sort change must not tear the grid
                 // down and refetch from an empty screen, it re-orders what is already loaded.
                 .id(source.identityIgnoringSort)
@@ -314,6 +315,7 @@ struct GridScreen: View {
     @Binding var selecting: Bool
     @Binding var autoplay: Bool
     var onViewerFilter: (ViewerFilter) -> Void
+    var onSwipeUp: (() -> Void)? = nil
 
     @StateObject private var model: GridModel
     @ObservedObject private var ratings = RatingsStore.shared
@@ -328,8 +330,10 @@ struct GridScreen: View {
     @State private var removedSinceBatch = 0
 
     init(source: Source, shape: ThumbShape, columns: Int, tileButtons: Bool, showCount: Bool,
-         selecting: Binding<Bool>, autoplay: Binding<Bool>, onViewerFilter: @escaping (ViewerFilter) -> Void = { _ in }) {
+         selecting: Binding<Bool>, autoplay: Binding<Bool>, onViewerFilter: @escaping (ViewerFilter) -> Void = { _ in },
+         onSwipeUp: (() -> Void)? = nil) {
         self.onViewerFilter = onViewerFilter
+        self.onSwipeUp = onSwipeUp
         self.source = source
         self.shape = shape
         self.columns = columns
@@ -354,7 +358,8 @@ struct GridScreen: View {
                               onNearEnd: { model.loadMore() },
                               onBeginSelect: { i in selected.insert(i); selecting = true },
                               onFavToggle: { i in toggleFav(i) },
-                              onSwipeUp: { if source.supportsFilters { showFilters = true } })
+                              onSwipeUp: onSwipeUp,
+                              onCopied: { m in toast = m })
             if model.rows.isEmpty {
                 if let e = model.error {
                     Text(e).foregroundColor(.secondary).multilineTextAlignment(.center).padding()
@@ -452,7 +457,7 @@ struct GridScreen: View {
                 .accessibilityIdentifier("batch-count")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(OrderList.batchActions.current, id: \.self) { id in batchItem(id) }
+                    ForEach(OrderList.batchActions.visible, id: \.self) { id in batchItem(id) }
                 }
                 .padding(.horizontal, 12)
             }

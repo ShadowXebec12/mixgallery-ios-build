@@ -130,7 +130,7 @@ enum Prefs {
 // MARK: - User-ordered lists (Settings > Order): what shows first
 
 enum OrderList: String, CaseIterable, Identifiable {
-    case promptSections, viewerMenu, batchActions, tagGroups
+    case promptSections, viewerMenu, batchActions, tagGroups, tileButtons
 
     var id: String { rawValue }
     private var key: String { "order_" + rawValue }
@@ -141,6 +141,7 @@ enum OrderList: String, CaseIterable, Identifiable {
         case .viewerMenu: return "Viewer menu"
         case .batchActions: return "Selection bar buttons"
         case .tagGroups: return "Tag groups in the sidebar"
+        case .tileButtons: return "Buttons over each image"
         }
     }
 
@@ -164,7 +165,38 @@ enum OrderList: String, CaseIterable, Identifiable {
                     ("pcClip", "PC clip"), ("save", "Save to Photos"), ("done", "Done")]
         case .tagGroups:
             return [("pose", "Pose labels"), ("meta", "Meta labels"), ("style", "Styles")]
+        case .tileButtons:
+            // Same set the web gallery puts over a thumbnail, plus the app's own fav / select / stars.
+            return [("fav", "Favorite heart"), ("select", "Select circle"), ("stars", "Star rating"),
+                    ("prompt", "P (prompt)"), ("mix", "Mix"), ("body", "B (body)"),
+                    ("bodyPose", "B+ (body and pose)"), ("actual", "Act (actual prompt)"),
+                    ("female", "F (female box)"), ("male", "M (male box)"),
+                    ("name", "Filename"), ("path", "Path")]
         }
+    }
+
+    /// Ids the user switched off. Order and visibility are stored separately so that hiding an
+    /// item and showing it again keeps its place in the list.
+    private var hiddenKey: String { "hidden_" + rawValue }
+
+    var hidden: Set<String> { Set(UserDefaults.standard.stringArray(forKey: hiddenKey) ?? defaultHidden) }
+
+    func setHidden(_ ids: Set<String>) { UserDefaults.standard.set(Array(ids), forKey: hiddenKey) }
+
+    func resetHidden() { UserDefaults.standard.removeObject(forKey: hiddenKey) }
+
+    /// Lists that start with most entries off, so the tiles are not covered in buttons by default.
+    private var defaultHidden: [String] {
+        switch self {
+        case .tileButtons: return ["prompt", "mix", "body", "bodyPose", "actual", "female", "male", "name", "path"]
+        default: return []
+        }
+    }
+
+    /// The order with hidden ids removed - what the UI should actually draw.
+    var visible: [String] {
+        let off = hidden
+        return current.filter { !off.contains($0) }
     }
 
     func name(_ id: String) -> String { items.first(where: { $0.id == id })?.name ?? id }
