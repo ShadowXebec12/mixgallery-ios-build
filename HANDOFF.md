@@ -1,6 +1,17 @@
 # Mix Gallery iOS App: Handoff
 
-Last updated: 2026-10-10
+Last updated: 2026-10-11
+
+## Latest round (2026-10-11, version 0.4, commit 1110a56, CI run 38112449395: 17 tests, 0 failures)
+
+- Search is answered by a search index on the PC: `gallery_fable_build\search_index.py` builds `search_index.sqlite` (only when a source file changed). The app's global search calls `GET /search` (page of 200; `ver=v3`; `flat=1` when a sort is set; `group=char` for a series search) and the filter counts call `GET /searchfacets`. The reply's `ms` field is the server's own time for that search.
+- Character names from the server have no album folder prefix any more (`makise kurisu`, not `00 makise kurisu`).
+- Sort: top-right button on every grid that supports filters (`SortOption` in `Source.swift`). The filter sheet has no Sort tab.
+- Jobs > Queue characters: `MultiCharPicker` in `CharPicker.swift` (multi-select with check marks; lists: character refs, favorites, character clips from `/genchars?all=1`, gallery characters, V3, Danbooru matches). `CharField` adds a Pick button to the single character fields.
+- Mix cards: tapping a card opens `MixPager` (that mix's images; swipe sideways or the arrows for the next mix). The small info button on the card opens the old detail sheet.
+- Wiki: Snippets is the first chip; each snippet row shows up to 3 thumbnails that open its sample images (`/wikisnippet`).
+- IPA: `ios apps\MixGallery\MixGallery.ipa` is 0.4; the previous build is `MixGallery_old_v0.3.ipa`.
+- Open: the "v4.5 and v4 search shouldn't be together" card (the gallery has no V5 images and no model marker, so nothing was split; ask the owner what the split should be), V3 character parsing, siblings/stack, phone test of 0.4.
 
 ## Simple version
 
