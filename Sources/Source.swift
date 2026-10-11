@@ -146,11 +146,16 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
         let r = try await API.get(RowsResponse.self, "/labelfilter", items: items)
         return (r.rows, r.total ?? r.rows.count)
     case .global:
-        var items: [(String, String)] = [("page", String(page)), ("per", "400")]
+        // /search answers from the server's search index (one page at a time, no scan of every album)
+        var items: [(String, String)] = [("page", String(page)), ("per", "200")]
         items += s.filter.items()
-        // v4.5 routes a series search through its own grouped endpoint, exactly like the web gallery
-        let path = s.v3 ? "/v3globalfilter" : (s.filter.series.isEmpty ? "/globalfilter" : "/seriesfilter")
-        let r = try await API.get(RowsResponse.self, path, items: items)
+        if s.v3 { items.append(("ver", "v3")) }
+        if !s.v3 && !s.filter.series.isEmpty {
+            items.append(("group", "char"))      // a series search is grouped by character, like the web gallery
+        } else if !s.filter.sort.isEmpty {
+            items.append(("flat", "1"))          // a sort across every album is one list, not one per album
+        }
+        let r = try await API.get(RowsResponse.self, "/search", items: items)
         return (r.rows, r.total ?? r.rows.count)
     case .mix:
         return try await oneShot("mix:" + s.name, page)
@@ -204,14 +209,32 @@ func fetchFacets(_ s: Source) async throws -> FacetsResponse {
     case .global:
         // counting every album at once is only sensible once something narrows it
         if !s.filter.isActive { return FacetsResponse() }
-        items = [("source", "global")]
+        items = s.v3 ? [("ver", "v3")] : []
     default:
         return FacetsResponse()
     }
     var f = s.filter
     if s.kind == .label && s.pose == nil { f.include = [] }
     items += f.items()
-    return try await API.get(FacetsResponse.self, s.v3 ? "/v3facets" : "/facets", items: items)
+    let path = s.kind == .global ? "/searchfacets" : (s.v3 ? "/v3facets" : "/facets")
+    return try await API.get(FacetsResponse.self, path, items: items)
+}
+
+// MARK: - Sort choices (the top-right sort button)
+
+enum SortOption {
+    static let all: [(key: String, title: String)] = [
+        ("", "Default order"),
+        ("date:desc", "Date, newest first"), ("date:asc", "Date, oldest first"),
+        ("name", "Name"), ("character", "Character"),
+        ("poselabel", "Tags (pose label)"), ("metalabel", "Tags (meta label)"),
+        ("mix", "Mix id"), ("pid", "Prompt id"), ("t3", "Similar prompts"), ("template", "Template id"),
+        ("rating:desc", "Rating"), ("seed", "Seed"),
+    ]
+
+    static func title(_ key: String) -> String {
+        all.first { $0.key == key }?.title ?? key
+    }
 }
 
 // MARK: - Label catalog (names, which are meta labels)

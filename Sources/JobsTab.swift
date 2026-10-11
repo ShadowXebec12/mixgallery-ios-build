@@ -173,38 +173,37 @@ struct JobRunBar: View {
 // MARK: - Job forms
 
 struct AddCharsForm: View {
-    @State private var names = ""
-    @State private var suggestions: [String] = []
+    @State private var picked: [String] = []
+    @State private var showPicker = false
 
-    private var lastToken: String {
-        (names.split(whereSeparator: { $0 == "," || $0 == "\n" }).last.map(String.init) ?? "")
-            .trimmingCharacters(in: .whitespaces)
-    }
+    private var names: String { picked.joined(separator: ", ") }
 
     var body: some View {
         Form {
             Section {
-                TextField("yae miko, makima, ...", text: $names, axis: .vertical)
-                    .lineLimit(2...6)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled(true)
-                    .accessibilityIdentifier("job-chars")
-            } header: { Text("Characters (comma separated)") } footer: {
-                Text("Adds them to the char gen's list. While a batch is running they are appended to it.")
-            }
-            if !suggestions.isEmpty {
-                Section("Suggestions") {
-                    ForEach(suggestions, id: \.self) { s in
-                        Button(s) {
-                            var parts = names.split(whereSeparator: { $0 == "," || $0 == "\n" }).map { $0.trimmingCharacters(in: .whitespaces) }
-                            if !parts.isEmpty { parts.removeLast() }
-                            parts.append(s)
-                            names = parts.joined(separator: ", ") + ", "
+                if picked.isEmpty {
+                    Text("No characters picked yet").foregroundColor(.secondary)
+                }
+                ForEach(picked, id: \.self) { n in
+                    HStack {
+                        Text(n)
+                        Spacer()
+                        Button { picked.removeAll { $0 == n } } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
                         }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("job-char-remove-" + n)
                     }
                 }
+                Button { showPicker = true } label: {
+                    Label(picked.isEmpty ? "Pick characters" : "Pick more characters", systemImage: "person.crop.circle.badge.plus")
+                }
+                .accessibilityIdentifier("job-chars")
+            } header: { Text("Characters") } footer: {
+                Text("Adds them to the char gen's list. While a batch is running they are appended to it.")
             }
             JobRunBar(cmd: "addchar", defaultTitle: "Queue " + String(names.prefix(30))) {
-                names.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : ["value": names]
+                picked.isEmpty ? nil : ["value": names]
             }
             Section {
                 Button("Show the current list") { Task { await JobStore.shared.run("chars", [:], title: "Characters") } }
@@ -213,19 +212,25 @@ struct AddCharsForm: View {
         }
         .navigationTitle("Queue characters")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: lastToken) {
-            let t = lastToken
-            guard t.count >= 2 else { suggestions = []; return }
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            if Task.isCancelled { return }
-            guard let d = try? await Chargen.send("charsuggest", ["q": t, "limit": 10]) else { return }
-            let m = (d["matches"] as? [Any]) ?? []
-            suggestions = m.compactMap { v in
-                if let s = v as? String { return s }
-                if let dd = v as? [String: Any] { return (dd["name"] as? String) ?? (dd["char"] as? String) }
-                if let a = v as? [Any], let s = a.first as? String { return s }
-                return nil
-            }
+        .sheet(isPresented: $showPicker) { MultiCharPicker(title: "Pick characters", picked: $picked) }
+    }
+}
+
+/// A character field that can be typed or picked from the character lists (one name).
+struct CharField: View {
+    let placeholder: String
+    @Binding var text: String
+    @State private var showPicker = false
+
+    var body: some View {
+        HStack {
+            TextField(placeholder, text: $text)
+                .textInputAutocapitalization(.never).autocorrectionDisabled(true)
+            Button("Pick") { showPicker = true }
+                .buttonStyle(.bordered)
+        }
+        .sheet(isPresented: $showPicker) {
+            CharPickerSheet(title: "Pick a character") { name in text = name }
         }
     }
 }
@@ -290,8 +295,7 @@ struct GenFilelistForm: View {
     var body: some View {
         Form {
             Section("Character") {
-                TextField("blank = keep each source's character", text: $char)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled(true)
+                CharField(placeholder: "blank = keep each source's character", text: $char)
             }
             Section("Mode") {
                 Picker("Mode", selection: $mode) {
@@ -404,7 +408,7 @@ struct TemplatesForm: View {
                 Button("Clear only the char ref", role: .destructive) { go("clearref", [:], "Clear char ref") }
             }
             Section("Saved templates") {
-                TextField("character name", text: $char).textInputAutocapitalization(.never).autocorrectionDisabled(true)
+                CharField(placeholder: "character name", text: $char)
                 Button("Save the current template under this name") { go("savetemplate_named", ["char": char], "Save template " + char) }
                 Button("List saved templates") { go("listtemplates", ["char": char], "Saved templates") }
                 Stepper("Load number \(index)", value: $index, in: 1...50)
@@ -536,6 +540,7 @@ struct JobsTab: View {
 
                 Section("New job") {
                     NavigationLink("Queue characters") { AddCharsForm() }
+                        .accessibilityIdentifier("jobs-addchars")
                     NavigationLink("Gen a series") { GenSeriesForm() }
                     NavigationLink("Gen from a filelist or queued images") { GenFilelistForm() }
                     NavigationLink("Toggles and settings") { TogglesForm() }

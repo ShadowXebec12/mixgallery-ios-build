@@ -20,6 +20,7 @@ struct WikiSnippet: Decodable, Identifiable, Hashable {
     let display: String
     let clustered: String?
     let count: Int?
+    let samples: [String]?      // a few images that use this snippet
     var id: String { key }
 }
 
@@ -45,6 +46,7 @@ struct WikiFamiliesResponse: Decodable {
 struct WikiAlbumRef: Hashable { let name: String }
 struct WikiSampleRef: Hashable { let album: String; let section: String; let tag: String }
 struct WikiFamilyRef: Hashable { let album: String; let t3: String }
+struct WikiSnippetRef: Hashable { let album: String; let type: String; let key: String; let title: String }
 
 private func sectionTitle(_ s: String) -> String {
     switch s {
@@ -133,9 +135,10 @@ struct AlbumWikiView: View {
     @Environment(\.dismiss) private var dismiss
 
     private var modes: [(id: String, title: String)] {
-        var m = sections.map { (id: $0, title: sectionTitle($0)) }
+        // Snippets go first: at the end of the row they were easy to miss
+        var m: [(id: String, title: String)] = album.isEmpty ? [] : [(id: "snippets", title: "Snippets")]
+        m += sections.map { (id: $0, title: sectionTitle($0)) }
         if !album.isEmpty {
-            m.append(("snippets", "Snippets"))
             m.append(("randomizers", "Randomizers"))
             m.append(("families", "Prompt families"))
         }
@@ -191,6 +194,7 @@ struct AlbumWikiView: View {
         .safeAreaInset(edge: .bottom) { if !picked.isEmpty { pickedBar } }
         .navigationDestination(for: WikiSampleRef.self) { r in WikiSampleView(ref: r) }
         .navigationDestination(for: WikiFamilyRef.self) { r in WikiFamilyView(ref: r) }
+        .navigationDestination(for: WikiSnippetRef.self) { r in WikiSnippetView(ref: r) }
         .task(id: mode + "|" + snippetType + "|" + query) { await load() }
     }
 
@@ -242,6 +246,21 @@ struct AlbumWikiView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    if let sm = s.samples, !sm.isEmpty {
+                        // the thumbnails open every sample image that uses this snippet
+                        NavigationLink(value: WikiSnippetRef(album: album, type: snippetType, key: s.key,
+                                                             title: String(s.display.prefix(40)))) {
+                            HStack(spacing: 3) {
+                                ForEach(Array(sm.prefix(3)), id: \.self) { p in
+                                    PathThumb(path: p)
+                                        .frame(width: 34, height: 50)
+                                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                }
+                            }
+                        }
+                        .frame(width: 132)
+                        .accessibilityIdentifier("wiki-snippet-samples-" + s.key)
+                    }
                 }
             }
         }
@@ -398,6 +417,34 @@ struct WikiSampleView: View {
                     r = try await API.get(RowsResponse.self, "/wikitag", ["section": ref.section, "tag": ref.tag, "album": ref.album])
                 }
                 source = Source(kind: .paths, name: ref.tag, paths: r.rows.map { $0.p })
+            } catch { err = error.localizedDescription }
+        }
+    }
+}
+
+// MARK: - Sample images for one snippet
+
+struct WikiSnippetView: View {
+    let ref: WikiSnippetRef
+    @State private var source: Source?
+    @State private var err = ""
+
+    var body: some View {
+        Group {
+            if let s = source {
+                PushedSource(source: s)
+            } else if !err.isEmpty {
+                Text(err).foregroundColor(.secondary).padding()
+            } else {
+                ProgressView()
+            }
+        }
+        .task {
+            guard source == nil else { return }
+            do {
+                let r = try await API.get(RowsResponse.self, "/wikisnippet",
+                                          ["type": ref.type, "album": ref.album, "key": ref.key])
+                source = Source(kind: .paths, name: ref.title, paths: r.rows.map { $0.p })
             } catch { err = error.localizedDescription }
         }
     }

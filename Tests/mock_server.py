@@ -269,6 +269,18 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"label": label, "pose": pose, "total": len(rows), "page": page, "per": per,
                                     "rows": out})
 
+        if route in ("/search", "/searchfacets"):
+            # the indexed search: same reply shapes as /globalfilter and /facets?source=global
+            pool = V3 if q.get("ver", [""])[0] == "v3" else V45
+            rows = apply_filters([r for rs in pool.values() for r in rs], q)
+            if route == "/searchfacets":
+                return self._send(200, facets(rows))
+            if q.get("series"):
+                rows = rows[: len(rows) // 3]
+            page, per, out = page_of(rows, q, 200)
+            return self._send(200, {"total": len(rows), "page": page, "per": per, "truncated": False,
+                                    "groups": [], "rows": out, "ms": [1, 1]})
+
         if route in ("/globalfilter", "/v3globalfilter", "/seriesfilter"):
             rows = apply_filters(everything, q)
             if q.get("series"):
@@ -383,6 +395,9 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"chars": [{"name": "yae miko", "mode": None, "count": 1},
                                               {"name": "tsukumo yuki", "mode": "character&style", "count": 1}]})
         if route == "/genchars":
+            if q.get("all"):      # the full character-clips roster
+                return self._send(200, {"all": ["Custom char (type name)", "doll (one piece)", "makise kurisu",
+                                                "mikasa ackerman", "yae miko"]})
             return self._send(200, {"all": ["Custom char (type name)", "doll (one piece)", "yae miko"]})
         if route == "/cref_thumb":
             return self._send(200, png(120, 180, 0.6), "image/png")
@@ -397,9 +412,14 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"section": sec, "sections": WIKI_SECTIONS, "total": len(tags), "tags": tags})
         if route == "/wikisnippets":
             sn = [{"key": "huge ass|wide hips", "display": "5.55::huge ass::,\n2.15::wide hips::",
-                   "clustered": "huge ass\n\nwide hips", "count": 166, "uniq": 39}]
+                   "clustered": "huge ass\n\nwide hips", "count": 166, "uniq": 39,
+                   "samples": ["/mock/fro/fro%03d.png" % i for i in range(4)]}]
             return self._send(200, {"type": q.get("type", [""])[0], "album": q.get("album", [""])[0],
                                     "types": ["body", "face", "pose", "combo", "clothes"], "total": 1, "snippets": sn})
+        if route == "/wikisnippet":
+            rows = V45["frontal pinup"][:6]
+            return self._send(200, {"type": q.get("type", [""])[0], "album": q.get("album", [""])[0],
+                                    "key": q.get("key", [""])[0], "display": "", "total": len(rows), "rows": rows})
         if route == "/wikialbum":
             return self._send(200, {"album": q.get("album", [""])[0],
                                     "tags": {s: [{"tag": t, "count": c} for t, c in v] for s, v in WIKI_TAGS.items()},
@@ -490,6 +510,9 @@ class H(BaseHTTPRequestHandler):
                     resp = {"ok": True, "series": ["genshin impact", "one piece"]}
                 elif cmd == "charsuggest":
                     resp = {"ok": True, "matches": ["yae miko", "yaegashi nan"]}
+                elif cmd == "addchar":
+                    value = (b.get("args") or {}).get("value", "")
+                    resp = {"ok": True, "chars": [c.strip() for c in value.split(",") if c.strip()]}
                 elif cmd == "charref":
                     resp = {"ok": True, "char": "yae miko", "count": 1}
                 else:

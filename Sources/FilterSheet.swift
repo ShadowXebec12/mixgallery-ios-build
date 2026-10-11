@@ -16,13 +16,8 @@ struct FilterSheet: View {
     @StateObject private var mixStore = MixStore.shared
     @Environment(\.dismiss) private var dismiss
 
-    private let segs = ["Tags", "Characters", "Series", "Mixes", "Chunks", "Styles", "Quick tags", "Text", "Dates", "Sort"]
-
-    private static let sorts: [(key: String, title: String)] = [
-        ("", "Default"), ("date:desc", "Newest first"), ("date:asc", "Oldest first"),
-        ("rating:desc", "Rating"), ("pid", "Prompt id"), ("t3", "Similar prompts"), ("mix", "Mix"),
-        ("poselabel", "Pose label"), ("metalabel", "Meta label"), ("name", "Name"), ("seed", "Seed"),
-    ]
+    // sorting is not in here: it has its own button at the top right of the grid
+    private let segs = ["Tags", "Characters", "Series", "Mixes", "Chunks", "Styles", "Quick tags", "Text", "Dates"]
 
     init(source: Source, onApply: @escaping (Source) -> Void) {
         self.source = source
@@ -70,7 +65,11 @@ struct FilterSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .bottomBar) {
-                    Button("Clear all") { draft = FilterState() }
+                    Button("Clear all") {
+                        let sort = draft.sort          // the sort belongs to the sort button, keep it
+                        draft = FilterState()
+                        draft.sort = sort
+                    }
                         .accessibilityIdentifier("filter-clear")
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -105,8 +104,7 @@ struct FilterSheet: View {
         case 5: multiList(facets.styles, \.styles)
         case 6: quickTagContent
         case 7: textContent
-        case 8: datesContent
-        default: sortContent
+        default: datesContent
         }
     }
 
@@ -121,8 +119,7 @@ struct FilterSheet: View {
         case 5: n = draft.styles.count
         case 6: n = draft.qt.count + draft.qtExclude.count
         case 7: n = draft.pids.count + (draft.nameq.isEmpty ? 0 : 1) + (draft.hashq.isEmpty ? 0 : 1)
-        case 8: n = (draft.dateFrom.isEmpty ? 0 : 1) + (draft.dateTo.isEmpty ? 0 : 1)
-        default: n = draft.sort.isEmpty ? 0 : 1
+        default: n = (draft.dateFrom.isEmpty ? 0 : 1) + (draft.dateTo.isEmpty ? 0 : 1)
         }
         return n > 0 ? " \(n)" : ""
     }
@@ -318,7 +315,7 @@ struct FilterSheet: View {
         }
     }
 
-    // MARK: dates and sort
+    // MARK: dates
 
     @ViewBuilder
     private var datesContent: some View {
@@ -336,21 +333,6 @@ struct FilterSheet: View {
         }
         if !draft.dateFrom.isEmpty || !draft.dateTo.isEmpty {
             Button("Clear dates") { draft.dateFrom = ""; draft.dateTo = "" }
-        }
-    }
-
-    @ViewBuilder
-    private var sortContent: some View {
-        ForEach(Self.sorts, id: \.key) { s in
-            Button { draft.sort = s.key } label: {
-                HStack {
-                    Text(s.title)
-                    Spacer()
-                    if draft.sort == s.key { Image(systemName: "checkmark").foregroundColor(.accentColor) }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
         }
     }
 }

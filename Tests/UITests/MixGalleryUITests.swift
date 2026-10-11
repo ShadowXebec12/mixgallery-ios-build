@@ -311,11 +311,21 @@ final class MixGalleryUITests: XCTestCase {
         need(el("mixcards-count"), "mix cards screen")
         waitLabel(el("mixcards-count"), contains: "4 mixes", "mix card count")
         shot("08 mix cards")
-        el("mixcard-U0UGJK").tap()
+        // the info button still opens the mix detail sheet
+        el("mixinfo-U0UGJK").tap()
         need(el("mix-samples"), "mix detail")
-        el("mix-samples").tap()
-        need(grid.cells.firstMatch, "mix sample images")
-        XCTAssertTrue(waitCount("6 / 6"), "six samples, got \(countNow())")
+        app.buttons["Close"].tap()
+        // tapping the card itself goes straight to that mix's images
+        el("mixcard-U0UGJK").tap()
+        need(grid.cells.firstMatch, "mix images")
+        XCTAssertTrue(waitCount("20 / 20"), "every image of the mix, got \(countNow())")
+        need(el("mixpager-title"), "mix pager bar")
+        let first = el("mixpager-title").label
+        XCTAssertTrue(first.contains("scia riz aroma nyan mix best"), "pager shows the tapped mix, got \(first)")
+        el("mixpager-next").tap()
+        need(grid.cells.firstMatch, "next mix images")
+        XCTAssertNotEqual(el("mixpager-title").label, first, "next arrow moved to another mix")
+        shot("08 mix pager")
     }
 
     /// Search tab: one box searches every album (characters, filenames).
@@ -330,7 +340,7 @@ final class MixGalleryUITests: XCTestCase {
         shot("09 search suggestions")
         el("search-char-yae miko").tap()
         need(grid.cells.firstMatch, "global results")
-        XCTAssertTrue(waitCount("400 / 450"), "yae miko across all albums = 450, got \(countNow())")
+        XCTAssertTrue(waitCount("200 / 450"), "yae miko across all albums = 450, got \(countNow())")
 
         app.navigationBars.buttons.firstMatch.tap()      // back to search
         need(field, "search field again")
@@ -378,6 +388,49 @@ final class MixGalleryUITests: XCTestCase {
         el("wiki-mode-body").tap()
         need(el("wiki-tag-huge ass"), "body tags")
         shot("11 wiki")
+        // snippets: thumbnails beside the text, tapping them opens the sample images
+        el("wiki-mode-snippets").tap()
+        need(el("wiki-snippet-samples-huge ass|wide hips"), "snippet thumbnails")
+        shot("11 wiki snippets")
+        el("wiki-snippet-samples-huge ass|wide hips").tap()
+        need(grid.cells.firstMatch, "snippet sample images")
+        XCTAssertTrue(waitCount("6 / 6"), "six snippet samples, got \(countNow())")
+    }
+
+    /// Sort has its own top-right button, not a tab inside the filter sheet.
+    func test14_SortButton() {
+        launch()
+        openAlbum()
+        need(el("toolbar-sort"), "sort button")
+        el("toolbar-sort").tap()
+        let newest = app.buttons["Date, newest first"]
+        need(newest, "sort menu")
+        XCTAssertTrue(app.buttons["Character"].exists, "character sort")
+        XCTAssertTrue(app.buttons["Template id"].exists, "template id sort")
+        shot("14 sort menu")
+        newest.tap()
+        need(el("chip-sort: Date, newest first"), "sort chip")
+        need(grid.cells.firstMatch, "sorted grid")
+    }
+
+    /// Queue characters: pick several from the lists (no typing), then run.
+    func test15_JobsCharPicker() {
+        launch()
+        tab("Jobs")
+        need(el("jobs-addchars"), "queue characters link")
+        el("jobs-addchars").tap()
+        need(el("job-chars"), "pick characters button")
+        el("job-chars").tap()
+        need(el("charpick-fav-yae miko"), "favorites list")
+        el("charpick-fav-yae miko").tap()
+        el("charpick-fav-doll (one piece)").tap()
+        need(el("charpick-picked-yae miko"), "picked section")
+        shot("15 char picker")
+        el("charpick-done").tap()
+        need(el("job-run"), "run button")
+        el("job-run").tap()
+        waitLabel(el("job-result"), contains: "doll (one piece)", "both picked characters sent")
+        waitLabel(el("job-result"), contains: "yae miko", "both picked characters sent")
     }
 
     /// Bookmarks and settings are backed up on the laptop and come back after the app's data is wiped.

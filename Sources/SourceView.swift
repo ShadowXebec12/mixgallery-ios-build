@@ -88,6 +88,7 @@ struct SourceView: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if source.supportsFilters {
+                    sortMenu
                     Button { showFilters = true } label: {
                         Image(systemName: source.filter.isActive ? "line.3.horizontal.decrease.circle.fill"
                                                                  : "line.3.horizontal.decrease.circle")
@@ -113,6 +114,25 @@ struct SourceView: View {
             }
         }
         .onChange(of: source) { _ in selecting = false }
+    }
+
+    /// Sort has its own top-right button (it is not part of the filter sheet).
+    private var sortMenu: some View {
+        Menu {
+            ForEach(SortOption.all, id: \.key) { o in
+                Button { source.filter.sort = o.key } label: {
+                    if source.filter.sort == o.key {
+                        Label(o.title, systemImage: "checkmark")
+                    } else {
+                        Text(o.title)
+                    }
+                }
+                .accessibilityIdentifier("sort-" + o.key)
+            }
+        } label: {
+            Image(systemName: source.filter.sort.isEmpty ? "arrow.up.arrow.down.circle" : "arrow.up.arrow.down.circle.fill")
+        }
+        .accessibilityIdentifier("toolbar-sort")
     }
 
     /// The top-right settings popup: card view and the other view options.
@@ -172,7 +192,7 @@ struct FilterChips: View {
                 if !filter.dateFrom.isEmpty || !filter.dateTo.isEmpty {
                     chip(filter.dateFrom + " .. " + filter.dateTo, .gray) { filter.dateFrom = ""; filter.dateTo = "" }
                 }
-                if !filter.sort.isEmpty { chip("sort " + filter.sort, .gray) { filter.sort = "" } }
+                if !filter.sort.isEmpty { chip("sort: " + SortOption.title(filter.sort), .gray) { filter.sort = "" } }
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
         }

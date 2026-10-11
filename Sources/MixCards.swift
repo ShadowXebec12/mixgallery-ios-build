@@ -109,6 +109,9 @@ struct MixCardsScreen: View {
     @State private var query = ""
     @State private var detail: MixCard?
     @State private var note = ""
+    @State private var pagerMixes: [MixCard] = []
+    @State private var pagerStart = 0
+    @State private var showPager = false
     @ObservedObject private var store = MixCardsStore.shared
     @ObservedObject private var ratings = RatingsStore.shared
 
@@ -177,6 +180,17 @@ struct MixCardsScreen: View {
                 onOpen(s)
             }
         }
+        .navigationDestination(isPresented: $showPager) {
+            MixPager(mixes: pagerMixes, start: pagerStart, isV3: isV3)
+        }
+    }
+
+    /// Tapping a card goes straight to that mix's images; from there you can swipe to the next mix.
+    private func openImages(_ m: MixCard) {
+        let list = shown
+        pagerMixes = list
+        pagerStart = list.firstIndex { $0.id == m.id && $0.rank == m.rank } ?? 0
+        showPager = true
     }
 
     private func card(_ m: MixCard) -> some View {
@@ -187,6 +201,12 @@ struct MixCardsScreen: View {
                     .aspectRatio(1, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 HStack(spacing: 6) {
+                    Button { detail = m } label: {
+                        Image(systemName: "info").font(.system(size: 13, weight: .semibold))
+                            .frame(width: 34, height: 34).background(Color.black.opacity(0.6), in: Circle())
+                    }
+                    .accessibilityLabel("Mix details")
+                    .accessibilityIdentifier("mixinfo-" + m.id)
                     Button { Clip.copy(m.block); note = "Copied mix text of #\(m.rank)" } label: {
                         Image(systemName: "doc.on.doc").font(.system(size: 13, weight: .semibold))
                             .frame(width: 34, height: 34).background(Color.black.opacity(0.6), in: Circle())
@@ -206,7 +226,7 @@ struct MixCardsScreen: View {
             Text("\(m.count.formatted()) imgs · \(m.images.count) samples").font(.caption2).foregroundColor(.secondary)
         }
         .contentShape(Rectangle())
-        .onTapGesture { detail = m }
+        .onTapGesture { openImages(m) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mixcard-" + m.id)
     }
@@ -219,6 +239,71 @@ struct MixCardsScreen: View {
             do { try await API.postJSON("/fav", ["kind": v3 ? "mixes_v3" : "mixes", "key": m.name, "on": now]) }
             catch { ratings.setFavMix(m.name, v3: v3, on: !now); note = "Fav failed: " + error.localizedDescription }
         }
+    }
+}
+
+/// One mix's images as a grid. Swipe left or right (or use the arrows) for the next or previous mix,
+/// in the same order as the cards you came from.
+struct MixPager: View {
+    let mixes: [MixCard]
+    let isV3: Bool
+    @State private var index: Int
+
+    init(mixes: [MixCard], start: Int, isV3: Bool) {
+        self.mixes = mixes
+        self.isV3 = isV3
+        _index = State(initialValue: min(max(0, start), max(0, mixes.count - 1)))
+    }
+
+    private func source(_ m: MixCard) -> Source {
+        m.id.isEmpty ? Source(kind: .paths, name: "#\(m.rank) samples", v3: isV3, paths: m.images)
+                     : Source(kind: .mix, name: m.id, v3: isV3)
+    }
+
+    private func step(_ by: Int) {
+        let next = index + by
+        if next >= 0 && next < mixes.count { index = next }
+    }
+
+    var body: some View {
+        Group {
+            if mixes.isEmpty {
+                Text("No mixes").foregroundColor(.secondary)
+            } else {
+                PushedSource(source: source(mixes[index]))
+                    .id("\(index)-" + mixes[index].id)
+            }
+        }
+        .safeAreaInset(edge: .bottom) { if !mixes.isEmpty { bar } }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 40).onEnded { v in
+                let dx = v.translation.width, dy = v.translation.height
+                // a clearly sideways swipe only, so scrolling the grid never changes the mix
+                guard abs(dx) > 90, abs(dx) > abs(dy) * 2.5 else { return }
+                step(dx < 0 ? 1 : -1)
+            }
+        )
+    }
+
+    private var bar: some View {
+        let m = mixes[index]
+        return HStack(spacing: 12) {
+            Button { step(-1) } label: { Image(systemName: "chevron.left").frame(width: 40, height: 36) }
+                .disabled(index == 0)
+                .accessibilityIdentifier("mixpager-prev")
+            VStack(spacing: 2) {
+                Text("#\(m.rank) " + m.name).font(.footnote.weight(.semibold)).lineLimit(1)
+                    .accessibilityIdentifier("mixpager-title")
+                Text("\(index + 1) of \(mixes.count) · swipe sideways for the next mix")
+                    .font(.caption2).foregroundColor(.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            Button { step(1) } label: { Image(systemName: "chevron.right").frame(width: 40, height: 36) }
+                .disabled(index >= mixes.count - 1)
+                .accessibilityIdentifier("mixpager-next")
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(.ultraThinMaterial)
     }
 }
 
