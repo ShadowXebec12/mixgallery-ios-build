@@ -149,10 +149,15 @@ final class ThumbCell: UICollectionViewCell {
         chips.axis = .horizontal
         chips.spacing = 3
         chips.alignment = .center
-        chips.frame = CGRect(x: 4, y: contentView.bounds.height - 44, width: contentView.bounds.width - 8, height: 18)
-        chips.autoresizingMask = [.flexibleWidth, .flexibleTopMargin]
         chips.isHidden = true
+        chips.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(chips)
+        NSLayoutConstraint.activate([
+            chips.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 4),
+            chips.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -4),
+            chips.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -26),
+            chips.heightAnchor.constraint(equalToConstant: 18),
+        ])
     }
 
     /// Short face of each copy chip, matching the web gallery's labels.

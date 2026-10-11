@@ -635,7 +635,10 @@ final class MixGalleryUITests: XCTestCase {
         el("toolbar-sidebar").tap()
         need(el("side-settings"), "settings button")
         el("side-settings").tap()
+        need(el("settings-order-tileButtons"), "settings sheet")
         let v = el("settings-version")
+        var tries = 0
+        while !v.exists && tries < 8 { app.swipeUp(); tries += 1 }
         need(v, "version row")
         XCTAssertTrue((v.label + v.value.debugDescription).contains("0."), "version looks like a number")
         shot("22 settings version")
