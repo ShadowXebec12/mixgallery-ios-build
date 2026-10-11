@@ -635,7 +635,7 @@ final class MixGalleryUITests: XCTestCase {
         el("toolbar-sidebar").tap()
         need(el("side-settings"), "settings button")
         el("side-settings").tap()
-        need(el("settings-order-tileButtons"), "settings sheet")
+        need(app.navigationBars["Settings"], "settings sheet")
         let v = el("settings-version")
         var tries = 0
         while !v.exists && tries < 8 { app.swipeUp(); tries += 1 }
