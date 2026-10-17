@@ -681,7 +681,9 @@ final class MixGalleryUITests: XCTestCase {
         let g = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.75))
         g.press(forDuration: 0.05, thenDragTo: grid.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.35)))
         sleep(1)
-        XCTAssertFalse(el("side-albums").isHittable, "diagonal swipe up in the grid opened the sidebar")
+        let side = el("side-albums")
+        XCTAssertFalse(side.exists && side.frame.maxX > 0 && !side.frame.isEmpty,
+                       "diagonal swipe up in the grid opened the sidebar")
         shot("26 grid after diagonal swipe")
 
         grid.cells.element(boundBy: 0).tap()
