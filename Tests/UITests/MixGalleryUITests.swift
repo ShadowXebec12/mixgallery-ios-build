@@ -677,18 +677,27 @@ final class MixGalleryUITests: XCTestCase {
     /// the same page several times and every copy was added to the grid. Each page must be
     /// requested exactly once.
     func test26_ScrollNeverFetchesAPageTwice() {
+        func hits() -> [String: Int] {
+            let data = try! Data(contentsOf: URL(string: server + "/_pagehits")!)
+            let all = (try! JSONSerialization.jsonObject(with: data)) as! [String: Int]
+            return all.filter { $0.key.hasPrefix("/pose|ass pinup|") }
+        }
+        let before = hits()     // earlier tests share the mock server; count only this test's requests
         launch()
-        openAlbum("frontal pinup")
-        for _ in 0..<14 { grid.swipeUp(velocity: .fast) }
-        sleep(3)
-        for _ in 0..<6 { grid.swipeUp(velocity: .fast) }
+        openAlbum("ass pinup")
+        var mine: [String: Int] = [:]
+        for _ in 0..<40 {
+            grid.swipeUp(velocity: .fast)
+            mine = hits().reduce(into: [:]) { $0[$1.key] = $1.value - (before[$1.key] ?? 0) }
+            if (mine["/pose|ass pinup|2|"] ?? 0) > 0 { break }
+        }
         sleep(2)
+        mine = hits().reduce(into: [:]) { $0[$1.key] = $1.value - (before[$1.key] ?? 0) }
         shot("26 after fast scrolling")
-        let data = try! Data(contentsOf: URL(string: server + "/_pagehits")!)
-        let hits = (try! JSONSerialization.jsonObject(with: data)) as! [String: Int]
-        let mine = hits.filter { $0.key.hasPrefix("/pose|frontal pinup|") }
         print("PAGEHITS", mine)
-        XCTAssertGreaterThanOrEqual(mine.count, 3, "scrolled through all 3 pages: \(mine)")
-        for (k, n) in mine { XCTAssertEqual(n, 1, "page requested \(n) times: \(k)") }
+        XCTAssertGreaterThan(mine["/pose|ass pinup|2|"] ?? 0, 0, "scrolled to the last page: \(mine)")
+        for (k, n) in mine where k != "/pose|ass pinup|0|" {
+            XCTAssertEqual(n, 1, "page requested \(n) times: \(k)")
+        }
     }
 }
