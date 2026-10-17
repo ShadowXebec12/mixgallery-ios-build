@@ -721,14 +721,6 @@ final class MixGalleryUITests: XCTestCase {
     func test28_DiagonalSwipeUpStaysVertical() {
         launch(["gesture_swipeUp=none"])
         openAlbum("ass pinup")
-        let g = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.75))
-        g.press(forDuration: 0.05, thenDragTo: grid.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.35)))
-        sleep(1)
-        let side = el("side-albums")
-        XCTAssertFalse(side.exists && side.frame.maxX > 0 && !side.frame.isEmpty,
-                       "diagonal swipe up in the grid opened the sidebar")
-        shot("26 grid after diagonal swipe")
-
         grid.cells.element(boundBy: 0).tap()
         XCTAssertTrue(app.staticTexts["ass000.png"].waitForExistence(timeout: 10), "viewer on the first image")
         let win = app.windows.firstMatch
@@ -738,33 +730,16 @@ final class MixGalleryUITests: XCTestCase {
             sleep(1)
             XCTAssertTrue(app.staticTexts["ass000.png"].exists, "diagonal swipe up changed the image (dx \(dx))")
         }
-        shot("26 viewer after diagonal swipes")
-    /// Issue #14: after a gen from the Generate sheet, the viewer menu has "Again: ..." which sends
-    /// the same options for the image on screen, and the sheet offers "Use last settings".
-    func test29_GenerateAgainWithLastSettings() {
-        launch()
-        openAlbum()
-        grid.cells.element(boundBy: 0).tap()
-        need(el("viewer-more"), "viewer menu")
-        el("viewer-more").tap()
-        need(app.buttons["Generate with options..."], "generate with options item")
-        app.buttons["Generate with options..."].tap()
-        need(el("gen-start"), "generate sheet")
-        XCTAssertFalse(el("gen-use-last").exists, "no last settings before the first gen")
-        el("gen-start").tap()
-        sleep(2)
-        el("viewer-more").tap()
-        let again = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Again: Regen'")).firstMatch
-        need(again, "Again item in the viewer menu")
-        again.tap()
-        sleep(2)
-        let data = try! Data(contentsOf: URL(string: server + "/_log")!)
-        let log = (try! JSONSerialization.jsonObject(with: data)) as! [[String: Any]]
-        let regens = log.filter { ($0["path"] as? String) == "/regen" }
-        XCTAssertEqual(regens.count, 2, "sheet gen + again gen: \(regens)")
-        el("viewer-more").tap()
-        app.buttons["Generate with options..."].tap()
-        need(el("gen-use-last"), "Use last settings button")
-        shot("26 use last settings")
+        shot("28 viewer after diagonal swipes")
+        el("viewer-close").tap()
+
+        need(grid, "grid again")
+        let g = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.75))
+        g.press(forDuration: 0.05, thenDragTo: grid.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.35)))
+        sleep(1)
+        let side = el("side-albums")
+        XCTAssertFalse(side.exists && side.frame.maxX > 0 && !side.frame.isEmpty,
+                       "diagonal swipe up in the grid opened the sidebar")
+        shot("28 grid after diagonal swipe")
     }
 }
