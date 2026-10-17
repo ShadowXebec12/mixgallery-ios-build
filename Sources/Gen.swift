@@ -7,8 +7,8 @@ extension Notification.Name {
 
 // MARK: - Options (the same body the web gallery POSTs to /regen)
 
-struct GenOptions: Equatable {
-    enum Preset: String, CaseIterable, Identifiable {
+struct GenOptions: Equatable, Codable {
+    enum Preset: String, CaseIterable, Identifiable, Codable {
         case regen, actual, i2i, charRef, i2iRef, perChar
         var id: String { rawValue }
         var title: String {
@@ -47,6 +47,24 @@ struct GenOptions: Equatable {
     var crefFidelity: Double = GenDefaults.crefFidelity
 
     private func f2(_ v: Double) -> String { String(format: "%.2f", v) }
+
+    /// The options of the last gen started from the Generate sheet (issue #14: "generate again").
+    static var last: GenOptions? {
+        guard let d = UserDefaults.standard.data(forKey: "lastGenOptions") else { return nil }
+        return try? JSONDecoder().decode(GenOptions.self, from: d)
+    }
+    static func saveLast(_ o: GenOptions) {
+        if let d = try? JSONEncoder().encode(o) { UserDefaults.standard.set(d, forKey: "lastGenOptions") }
+    }
+
+    /// Short line for the menu: mode, character, mix, strength.
+    var summary: String {
+        var parts = [preset.title]
+        if preset == .perChar { parts.append("\(chars.count) chars") } else if !char.isEmpty && preset != .i2i { parts.append(char) }
+        if !mixId.isEmpty && preset != .i2i { parts.append("mix " + mixId) }
+        if preset == .i2i || preset == .i2iRef { parts.append(f2(strength)) }
+        return parts.joined(separator: ", ")
+    }
 
     /// One request body per gen for this image.
     func bodies(path: String, pose: String) -> [[String: Any]] {
@@ -194,6 +212,12 @@ struct GenSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let last = GenOptions.last, GenOptions.Preset.available(v3: v3).contains(last.preset) {
+                    Section {
+                        Button("Use last settings: " + last.summary) { opts = last }
+                            .accessibilityIdentifier("gen-use-last")
+                    }
+                }
                 Section {
                     Picker("Mode", selection: $opts.preset) {
                         ForEach(GenOptions.Preset.available(v3: v3)) { p in Text(p.title).tag(p) }
@@ -319,6 +343,7 @@ struct GenSheet: View {
         sending = true
         let o = opts
         UserDefaults.standard.set(o.strength, forKey: "i2iStrength")
+        GenOptions.saveLast(o)
         Task { @MainActor in
             let msg = await GenService.send(rows: rows, pose: pose, opts: o)
             sending = false

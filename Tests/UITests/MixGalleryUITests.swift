@@ -672,4 +672,33 @@ final class MixGalleryUITests: XCTestCase {
         need(el("filter-label-mode"), "the match mode control")
         shot("25 and or toggle")
     }
+
+    /// Issue #14: after a gen from the Generate sheet, the viewer menu has "Again: ..." which sends
+    /// the same options for the image on screen, and the sheet offers "Use last settings".
+    func test26_GenerateAgainWithLastSettings() {
+        launch()
+        openAlbum()
+        grid.cells.element(boundBy: 0).tap()
+        need(el("viewer-more"), "viewer menu")
+        el("viewer-more").tap()
+        need(app.buttons["Generate with options..."], "generate with options item")
+        app.buttons["Generate with options..."].tap()
+        need(el("gen-start"), "generate sheet")
+        XCTAssertFalse(el("gen-use-last").exists, "no last settings before the first gen")
+        el("gen-start").tap()
+        sleep(2)
+        el("viewer-more").tap()
+        let again = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Again: Regen'")).firstMatch
+        need(again, "Again item in the viewer menu")
+        again.tap()
+        sleep(2)
+        let data = try! Data(contentsOf: URL(string: server + "/_log")!)
+        let log = (try! JSONSerialization.jsonObject(with: data)) as! [[String: Any]]
+        let regens = log.filter { ($0["path"] as? String) == "/regen" }
+        XCTAssertEqual(regens.count, 2, "sheet gen + again gen: \(regens)")
+        el("viewer-more").tap()
+        app.buttons["Generate with options..."].tap()
+        need(el("gen-use-last"), "Use last settings button")
+        shot("26 use last settings")
+    }
 }
