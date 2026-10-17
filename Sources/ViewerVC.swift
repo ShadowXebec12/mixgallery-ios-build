@@ -827,6 +827,16 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         }
     }
 
+    /// Same options as the last gen started from the Generate sheet, on this image.
+    private func genLast() {
+        guard let r = currentRow, let o = GenOptions.last else { return }
+        toast(o.preset.title + ": sending...")
+        let pose = self.pose
+        Task { @MainActor in
+            self.toast(await GenService.send(rows: [r], pose: pose, opts: o))
+        }
+    }
+
     private func buildMenu() -> UIMenu {
         var elements: [UIMenuElement] = []
         for id in OrderList.viewerMenu.visible {
@@ -897,6 +907,9 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             gens.append(UIAction(title: "Regen actual", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.quickGen(.actual) })
         }
         gens.append(UIAction(title: "i2i " + String(format: "%.2f", GenDefaults.i2iStrength), image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in self?.quickGen(.i2i) })
+        if let last = GenOptions.last, GenOptions.Preset.available(v3: isV3).contains(last.preset) {
+            gens.append(UIAction(title: "Again: " + last.summary, image: UIImage(systemName: "repeat")) { [weak self] _ in self?.genLast() })
+        }
         gens.append(UIAction(title: "Generate with options...", image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in self?.showGenSheet() })
         elements.append(UIMenu(title: "Generate", options: .displayInline, children: gens))
         return UIMenu(children: elements)
@@ -929,7 +942,10 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
 
     private func showGenSheet() {
         guard let r = currentRow else { return }
-        let sheet = GenSheet(rows: [r], pose: pose, v3: isV3) { [weak self] msg in self?.toast(msg) }
+        let sheet = GenSheet(rows: [r], pose: pose, v3: isV3) { [weak self] msg in
+            self?.toast(msg)
+            self?.moreButton.menu = self?.buildMenu()   // shows the "Again" item right away
+        }
         presentSheet(UIHostingController(rootView: sheet), large: true)
     }
 
