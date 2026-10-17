@@ -230,7 +230,7 @@ struct CharField: View {
                 .buttonStyle(.bordered)
         }
         .sheet(isPresented: $showPicker) {
-            CharPickerSheet(title: "Pick a character") { name in text = name }
+            MultiCharPicker(title: "Pick a character", picked: .constant([]), onSingle: { name in text = name })
         }
     }
 }

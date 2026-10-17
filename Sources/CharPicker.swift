@@ -147,6 +147,8 @@ struct CharPickerSheet: View {
 struct MultiCharPicker: View {
     let title: String
     @Binding var picked: [String]
+    /// Pick-one mode: tapping a name hands it here and closes the picker.
+    var onSingle: ((String) -> Void)? = nil
 
     @State private var crefs: [CrefChar] = []
     @State private var favs: [String] = []
@@ -163,6 +165,7 @@ struct MultiCharPicker: View {
     private func hit(_ name: String) -> Bool { q.isEmpty || name.localizedCaseInsensitiveContains(q) }
 
     private func toggle(_ name: String) {
+        if let one = onSingle { one(name); dismiss(); return }
         if let i = picked.firstIndex(of: name) { picked.remove(at: i) } else { picked.append(name) }
     }
 
@@ -221,7 +224,11 @@ struct MultiCharPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Clear") { picked = [] }.disabled(picked.isEmpty)
+                    if onSingle != nil {
+                        Button("Cancel") { dismiss() }
+                    } else {
+                        Button("Clear") { picked = [] }.disabled(picked.isEmpty)
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done" + (picked.isEmpty ? "" : " (\(picked.count))")) { dismiss() }

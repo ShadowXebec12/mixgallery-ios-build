@@ -297,7 +297,8 @@ struct GenSheet: View {
                 }
             }
             .sheet(isPresented: $showCharPicker) {
-                CharPickerSheet(onPick: { name in opts.char = name; opts.charVerbatim = false })
+                MultiCharPicker(title: "Regen as character", picked: .constant([]),
+                                onSingle: { name in opts.char = name; opts.charVerbatim = false })
             }
             .sheet(isPresented: $showMixPicker) {
                 MixPickerSheet(onPick: { id in opts.mixId = id })
