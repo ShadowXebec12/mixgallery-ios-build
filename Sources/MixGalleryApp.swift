@@ -210,6 +210,8 @@ struct AlbumsTab: View {
                 if abs(v.translation.width) > abs(v.translation.height) { dragX = v.translation.width }
             }
             .onEnded { v in
+                // a mostly vertical swipe (scrolling, swipe up for filters) never moves the sidebar
+                if abs(v.translation.width) <= abs(v.translation.height) { setOpen(open); return }
                 let proj = min(0, max(closedX, base + v.predictedEndTranslation.width))
                 setOpen(proj > closedX / 2)
             }
