@@ -1091,14 +1091,22 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         return g is UIPanGestureRecognizer || other is UIPanGestureRecognizer
     }
 
+    private var pagerScroll: UIScrollView? {
+        pager.view.subviews.compactMap { $0 as? UIScrollView }.first
+    }
+
     @objc private func panned(_ g: UIPanGestureRecognizer) {
         guard !closing else { return }
         let t = g.translation(in: view)
         switch g.state {
+        case .began:
+            // a vertical swipe owns the gesture: the pager must not also slide to the next image
+            pagerScroll?.isScrollEnabled = false
         case .changed:
             view.transform = CGAffineTransform(translationX: 0, y: t.y)
             view.alpha = max(0.35, 1 - abs(t.y) / 700)
-        case .ended, .cancelled:
+        case .ended, .cancelled, .failed:
+            pagerScroll?.isScrollEnabled = true
             let v = g.velocity(in: view)
             if t.y > 120 || v.y > 1000 {
                 closing = true

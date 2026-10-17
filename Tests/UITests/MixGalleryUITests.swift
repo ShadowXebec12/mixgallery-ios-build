@@ -672,4 +672,27 @@ final class MixGalleryUITests: XCTestCase {
         need(el("filter-label-mode"), "the match mode control")
         shot("25 and or toggle")
     }
+
+    /// Issue #4: a swipe up that drifts sideways must stay a swipe up. In the viewer it must not
+    /// change the image; in the grid it must not open the sidebar.
+    func test26_DiagonalSwipeUpStaysVertical() {
+        launch(["gesture_swipeUp=none"])
+        openAlbum("ass pinup")
+        let g = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.75))
+        g.press(forDuration: 0.05, thenDragTo: grid.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.35)))
+        sleep(1)
+        XCTAssertFalse(el("side-albums").isHittable, "diagonal swipe up in the grid opened the sidebar")
+        shot("26 grid after diagonal swipe")
+
+        grid.cells.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts["ass000.png"].waitForExistence(timeout: 10), "viewer on the first image")
+        let win = app.windows.firstMatch
+        for dx in [0.25, -0.25] {
+            win.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                .press(forDuration: 0.05, thenDragTo: win.coordinate(withNormalizedOffset: CGVector(dx: 0.5 + dx, dy: 0.3)))
+            sleep(1)
+            XCTAssertTrue(app.staticTexts["ass000.png"].exists, "diagonal swipe up changed the image (dx \(dx))")
+        }
+        shot("26 viewer after diagonal swipes")
+    }
 }
