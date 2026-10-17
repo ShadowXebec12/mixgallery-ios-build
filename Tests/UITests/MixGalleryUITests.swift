@@ -672,4 +672,23 @@ final class MixGalleryUITests: XCTestCase {
         need(el("filter-label-mode"), "the match mode control")
         shot("25 and or toggle")
     }
+
+    /// Issue #6: scrolling showed the same set of images over and over. A fast scroll asked for
+    /// the same page several times and every copy was added to the grid. Each page must be
+    /// requested exactly once.
+    func test26_ScrollNeverFetchesAPageTwice() {
+        launch()
+        openAlbum("frontal pinup")
+        for _ in 0..<14 { grid.swipeUp(velocity: .fast) }
+        sleep(3)
+        for _ in 0..<6 { grid.swipeUp(velocity: .fast) }
+        sleep(2)
+        shot("26 after fast scrolling")
+        let data = try! Data(contentsOf: URL(string: server + "/_pagehits")!)
+        let hits = (try! JSONSerialization.jsonObject(with: data)) as! [String: Int]
+        let mine = hits.filter { $0.key.hasPrefix("/pose|frontal pinup|") }
+        print("PAGEHITS", mine)
+        XCTAssertGreaterThanOrEqual(mine.count, 3, "scrolled through all 3 pages: \(mine)")
+        for (k, n) in mine { XCTAssertEqual(n, 1, "page requested \(n) times: \(k)") }
+    }
 }

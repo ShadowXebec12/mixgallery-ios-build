@@ -9,6 +9,7 @@ import json
 import struct
 import sys
 import threading
+import time
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -52,6 +53,7 @@ FAVS = {"images": {}, "images_v3": {}, "mixes": {}, "mixes_v3": {}}
 LABEL_EDITS = {}      # path -> current labels (after /label edits)
 QUICK = {}            # path -> set of quick-tag lists
 POSELISTS = {}        # path -> set of pose list names
+PAGEHITS = {}         # "route|name|page" -> times requested (catches a page fetched twice)
 APPDATA = {}          # (app, kind) -> {updatedAt, data}
 
 
@@ -213,6 +215,9 @@ class H(BaseHTTPRequestHandler):
         if route == "/_log":
             with LOCK:
                 return self._send(200, LOG)
+        if route == "/_pagehits":
+            with LOCK:
+                return self._send(200, PAGEHITS)
         if route == "/_reset":
             with LOCK:
                 LOG.clear()
@@ -253,6 +258,11 @@ class H(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "unknown pose"})
             rows = apply_filters(data, q)
             page, per, out = page_of(rows, q, 200)
+            with LOCK:
+                k = "%s|%s|%s|%s" % (route, q["name"][0], page, q.get("sort", [""])[0])
+                PAGEHITS[k] = PAGEHITS.get(k, 0) + 1
+            if page > 0:
+                time.sleep(0.4)     # a real later page takes a moment; that's when repeat requests pile up
             return self._send(200, {"pose": q["name"][0], "total": len(rows), "page": page, "per": per,
                                     "labels": [], "exclude": [], "sort": "", "rows": out})
 
