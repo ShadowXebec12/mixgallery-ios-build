@@ -54,6 +54,7 @@ LABEL_EDITS = {}      # path -> current labels (after /label edits)
 QUICK = {}            # path -> set of quick-tag lists
 POSELISTS = {}        # path -> set of pose list names
 PAGEHITS = {}         # "route|name|page" -> times requested (catches a page fetched twice)
+LASTPOSE = {}         # query of the latest /pose request (checks what the grid asked for)
 APPDATA = {}          # (app, kind) -> {updatedAt, data}
 
 
@@ -218,6 +219,9 @@ class H(BaseHTTPRequestHandler):
         if route == "/_pagehits":
             with LOCK:
                 return self._send(200, PAGEHITS)
+        if route == "/_lastpose":
+            with LOCK:
+                return self._send(200, LASTPOSE)
         if route == "/_reset":
             with LOCK:
                 LOG.clear()
@@ -263,6 +267,8 @@ class H(BaseHTTPRequestHandler):
                 PAGEHITS[k] = PAGEHITS.get(k, 0) + 1
             if page > 0:
                 time.sleep(0.4)     # a real later page takes a moment; that's when repeat requests pile up
+                LASTPOSE.clear()
+                LASTPOSE.update(q)
             return self._send(200, {"pose": q["name"][0], "total": len(rows), "page": page, "per": per,
                                     "labels": [], "exclude": [], "sort": "", "rows": out})
 

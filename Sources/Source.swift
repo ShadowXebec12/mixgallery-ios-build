@@ -139,11 +139,20 @@ private func oneShot(_ q: String, _ page: Int) async throws -> ([Row], Int) {
     return (r.rows, r.rows.count)
 }
 
+/// The filter plus the always-excluded labels from Settings. A label you are looking at on purpose
+/// (the opened label, or one you included) is never excluded.
+private func withPermaExclude(_ f: FilterState, keep: [String]) -> FilterState {
+    var f = f
+    let skip = Set(keep + f.include + f.exclude)
+    f.exclude += Prefs.permaExclude.filter { !skip.contains($0) }
+    return f
+}
+
 func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
     switch s.kind {
     case .album:
         var items: [(String, String)] = [("name", s.name), ("page", String(page)), ("per", "200")]
-        items += s.filter.items()
+        items += withPermaExclude(s.filter, keep: []).items()
         let r = try await API.get(RowsResponse.self, s.v3 ? "/v3pose" : "/pose", items: items)
         return (r.rows, r.total ?? r.rows.count)
     case .label:
@@ -152,13 +161,13 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
         // the primary label is `label`; extra include labels are only meaningful when scoped to an album
         var f = s.filter
         if s.pose == nil { f.include = [] }
-        items += f.items()
+        items += withPermaExclude(f, keep: [s.name]).items()
         let r = try await API.get(RowsResponse.self, "/labelfilter", items: items)
         return (r.rows, r.total ?? r.rows.count)
     case .global:
         // /search answers from the server's search index (one page at a time, no scan of every album)
         var items: [(String, String)] = [("page", String(page)), ("per", "200")]
-        items += s.filter.items()
+        items += withPermaExclude(s.filter, keep: []).items()
         if s.v3 { items.append(("ver", "v3")) }
         if !s.v3 && !s.filter.series.isEmpty {
             items.append(("group", "char"))      // a series search is grouped by character, like the web gallery
