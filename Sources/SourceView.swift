@@ -10,6 +10,8 @@ final class GridModel: ObservableObject {
     @Published var error: String?
     private var page = 0
     private var done = false
+    /// Bumped on every reload so a page from the old query can't land in the new list.
+    private var gen = 0
     private var fetch: (Int) async throws -> ([Row], Int)
 
     init(fetch: @escaping (Int) async throws -> ([Row], Int)) { self.fetch = fetch }
@@ -42,6 +44,7 @@ final class GridModel: ObservableObject {
     /// already there stay visible until the first page of the new order arrives.
     func reload(fetch newFetch: @escaping (Int) async throws -> ([Row], Int)) {
         fetch = newFetch
+        gen += 1
         page = 0
         done = false
         error = nil
@@ -50,9 +53,11 @@ final class GridModel: ObservableObject {
 
     private func replaceFirstPage() async {
         loading = true
-        defer { loading = false }
+        let g = gen
+        defer { if g == gen { loading = false } }
         do {
             let (r, t) = try await fetch(0)
+            guard g == gen else { return }
             total = t
             rows = r
             page = r.isEmpty ? 0 : 1
@@ -69,6 +74,7 @@ final class GridModel: ObservableObject {
 
     func loadMore() {
         guard !loading, !done else { return }
+        loading = true      // set now, not inside the Task, or a second near-end call fetches the same page
         Task { await run() }
     }
 
@@ -81,9 +87,11 @@ final class GridModel: ObservableObject {
 
     private func run() async {
         loading = true
-        defer { loading = false }
+        let g = gen
+        defer { if g == gen { loading = false } }
         do {
             let (r, t) = try await fetch(page)
+            guard g == gen else { return }
             total = t
             if r.isEmpty {
                 done = true
