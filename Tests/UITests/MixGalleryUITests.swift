@@ -701,7 +701,7 @@ final class MixGalleryUITests: XCTestCase {
         }
     /// Issue #16: labels picked under Settings > Always excluded labels are left out of every grid,
     /// on top of whatever the filter sheet excludes.
-    func test26_AlwaysExcludedLabels() {
+    func test27_AlwaysExcludedLabels() {
         launch(["permaExcludeLabels=oral"])
         openAlbum("frontal pinup")
         sleep(2)
@@ -718,7 +718,7 @@ final class MixGalleryUITests: XCTestCase {
         XCTAssertTrue(row.label.contains("(1)"), "row shows 1 label: \(row.label)")
     /// Issue #4: a swipe up that drifts sideways must stay a swipe up. In the viewer it must not
     /// change the image; in the grid it must not open the sidebar.
-    func test26_DiagonalSwipeUpStaysVertical() {
+    func test28_DiagonalSwipeUpStaysVertical() {
         launch(["gesture_swipeUp=none"])
         openAlbum("ass pinup")
         let g = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.75))
@@ -741,7 +741,7 @@ final class MixGalleryUITests: XCTestCase {
         shot("26 viewer after diagonal swipes")
     /// Issue #14: after a gen from the Generate sheet, the viewer menu has "Again: ..." which sends
     /// the same options for the image on screen, and the sheet offers "Use last settings".
-    func test26_GenerateAgainWithLastSettings() {
+    func test29_GenerateAgainWithLastSettings() {
         launch()
         openAlbum()
         grid.cells.element(boundBy: 0).tap()
