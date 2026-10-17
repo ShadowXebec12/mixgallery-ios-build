@@ -672,4 +672,23 @@ final class MixGalleryUITests: XCTestCase {
         need(el("filter-label-mode"), "the match mode control")
         shot("25 and or toggle")
     }
+
+    /// Issue #16: labels picked under Settings > Always excluded labels are left out of every grid,
+    /// on top of whatever the filter sheet excludes.
+    func test26_AlwaysExcludedLabels() {
+        launch(["permaExcludeLabels=oral"])
+        openAlbum("frontal pinup")
+        sleep(2)
+        let data = try! Data(contentsOf: URL(string: server + "/_lastpose")!)
+        let q = (try! JSONSerialization.jsonObject(with: data)) as! [String: [String]]
+        XCTAssertEqual(q["exclude"] ?? [], ["oral"], "album request carries the always-excluded label: \(q)")
+        shot("26 always excluded")
+        // the Settings row shows the count
+        openSidebar()
+        need(el("side-settings"), "settings button")
+        el("side-settings").tap()
+        let row = el("settings-permaexclude")
+        need(row, "always excluded row")
+        XCTAssertTrue(row.label.contains("(1)"), "row shows 1 label: \(row.label)")
+    }
 }

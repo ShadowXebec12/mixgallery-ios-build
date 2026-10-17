@@ -98,6 +98,10 @@ enum Prefs {
         let saved = Set(splitList(UserDefaults.standard.string(forKey: "viewerQuickTagKeys") ?? defaultQuickTagKeys, ","))
         return Array(QuickTags.all.map { $0.key }.filter { saved.contains($0) }.prefix(maxQuickTagButtons))
     }
+    /// Labels left out of every album, label and search grid (Settings > Always excluded labels).
+    static var permaExclude: [String] {
+        splitList(UserDefaults.standard.string(forKey: "permaExcludeLabels") ?? "", "\n")
+    }
     /// Labels shown as add / remove buttons in the viewer (one per line in the saved text).
     static var labelButtons: [String] {
         splitList(UserDefaults.standard.string(forKey: "viewerLabelButtons") ?? "", "\n")

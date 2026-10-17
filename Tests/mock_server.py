@@ -52,6 +52,7 @@ FAVS = {"images": {}, "images_v3": {}, "mixes": {}, "mixes_v3": {}}
 LABEL_EDITS = {}      # path -> current labels (after /label edits)
 QUICK = {}            # path -> set of quick-tag lists
 POSELISTS = {}        # path -> set of pose list names
+LASTPOSE = {}         # query of the latest /pose request (checks what the grid asked for)
 APPDATA = {}          # (app, kind) -> {updatedAt, data}
 
 
@@ -213,6 +214,9 @@ class H(BaseHTTPRequestHandler):
         if route == "/_log":
             with LOCK:
                 return self._send(200, LOG)
+        if route == "/_lastpose":
+            with LOCK:
+                return self._send(200, LASTPOSE)
         if route == "/_reset":
             with LOCK:
                 LOG.clear()
@@ -253,6 +257,9 @@ class H(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "unknown pose"})
             rows = apply_filters(data, q)
             page, per, out = page_of(rows, q, 200)
+            with LOCK:
+                LASTPOSE.clear()
+                LASTPOSE.update(q)
             return self._send(200, {"pose": q["name"][0], "total": len(rows), "page": page, "per": per,
                                     "labels": [], "exclude": [], "sort": "", "rows": out})
 

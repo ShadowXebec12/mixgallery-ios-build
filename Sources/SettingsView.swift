@@ -19,6 +19,7 @@ struct SettingsView: View {
     @AppStorage("viewerQuickTags") private var viewerQuickTags = true
     @AppStorage("viewerQuickTagKeys") private var quickTagKeys = Prefs.defaultQuickTagKeys
     @AppStorage("viewerLabelButtons") private var labelButtons = ""
+    @AppStorage("permaExcludeLabels") private var permaExclude = ""
     @AppStorage("viewerAdvanceRate") private var advanceRate = false
     @AppStorage("viewerAdvanceFav") private var advanceFav = false
     @AppStorage("viewerAdvanceLabel") private var advanceLabel = false
@@ -71,6 +72,10 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-tilebuttons")
                     Toggle("Show image count", isOn: $showCount)
                     Toggle("Keep filters when switching albums", isOn: $pinFilters)
+                    NavigationLink("Always excluded labels (\(Prefs.splitList(permaExclude, "\n").count))") {
+                        LabelButtonChooser(saved: $permaExclude, title: "Always excluded", pickedHeader: "Excluded from every grid")
+                    }
+                    .accessibilityIdentifier("settings-permaexclude")
                 }
 
                 Section {
@@ -278,6 +283,8 @@ struct QuickTagChooser: View {
 /// Which labels show as add / remove buttons in the viewer.
 struct LabelButtonChooser: View {
     @Binding var saved: String
+    var title = "Label buttons"
+    var pickedHeader = "Shown in the viewer"
     @StateObject private var catalog = LabelCatalog.shared
     @State private var query = ""
 
@@ -291,7 +298,7 @@ struct LabelButtonChooser: View {
     var body: some View {
         List {
             if !picked.isEmpty {
-                Section("Shown in the viewer") {
+                Section(pickedHeader) {
                     ForEach(picked, id: \.self) { n in
                         Button { toggle(n) } label: {
                             HStack {
@@ -317,7 +324,7 @@ struct LabelButtonChooser: View {
             }
         }
         .searchable(text: $query, prompt: "Find a label")
-        .navigationTitle("Label buttons")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await catalog.load(v3: false) }
     }
