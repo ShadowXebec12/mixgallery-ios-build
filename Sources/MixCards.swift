@@ -11,8 +11,9 @@ struct MixCard: Decodable, Identifiable, Hashable {
     let name: String
     let block: String
     let images: [String]
+    let test: Bool
 
-    enum K: String, CodingKey { case id, rank, count, family, name, block, images }
+    enum K: String, CodingKey { case id, rank, count, family, name, block, images, test }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -28,6 +29,7 @@ struct MixCard: Decodable, Identifiable, Hashable {
         family = (try? c.decode(String.self, forKey: .family)) ?? ""
         block = (try? c.decode(String.self, forKey: .block)) ?? ""
         images = (try? c.decode([String].self, forKey: .images)) ?? []
+        test = (try? c.decode(Bool.self, forKey: .test)) ?? false
     }
 }
 
@@ -106,6 +108,7 @@ struct MixCardsScreen: View {
     @State private var family = ""
     @State private var sortByName = false
     @State private var favOnly = false
+    @State private var testOnly = false
     @State private var query = ""
     @State private var detail: MixCard?
     @State private var note = ""
@@ -120,6 +123,7 @@ struct MixCardsScreen: View {
     private var shown: [MixCard] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         var list = store.mixes.filter { m in
+            if m.test != testOnly { return false }
             if !family.isEmpty && m.family != family { return false }
             if favOnly && !ratings.isFavMix(m.name, v3: isV3) { return false }
             if !q.isEmpty && !(m.name.lowercased().contains(q) || m.block.lowercased().contains(q) || m.id.lowercased().contains(q)) { return false }
@@ -150,6 +154,8 @@ struct MixCardsScreen: View {
                             .lineLimit(1).font(.footnote)
                     }
                     Spacer()
+                    Toggle("Test", isOn: $testOnly).toggleStyle(.button).font(.footnote)
+                        .accessibilityIdentifier("mixcards-test")
                     Toggle("Favs", isOn: $favOnly).toggleStyle(.button).font(.footnote)
                     Toggle(sortByName ? "Name" : "Most used", isOn: $sortByName).toggleStyle(.button).font(.footnote)
                 }
