@@ -48,6 +48,7 @@ final class GridModel: ObservableObject {
         page = 0
         done = false
         error = nil
+        loading = true      // set now: a near-end scroll before the Task starts would append page 0 again (#6)
         Task { await replaceFirstPage() }
     }
 
@@ -96,7 +97,9 @@ final class GridModel: ObservableObject {
             if r.isEmpty {
                 done = true
             } else {
-                rows.append(contentsOf: r)
+                // never show an image twice, whatever paging or the server does (#6)
+                var seen = Set(rows.map { $0.p })
+                rows.append(contentsOf: r.filter { seen.insert($0.p).inserted })
                 page += 1
                 if rows.count >= t { done = true }
             }

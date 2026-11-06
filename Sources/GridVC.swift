@@ -355,13 +355,19 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     }
 
     func apply(_ new: [Row]) {
-        let old = rows.count
+        let oldRows = rows
+        let old = oldRows.count
         rows = new
         guard isViewLoaded else { return }
-        if old > 0 && new.count > old {
+        // only insert when the new list is the old one plus more at the end; any other change
+        // (re-sort, replaced first page, same count but different images) needs a full reload,
+        // or cells keep showing the old images and look like repeats (#6)
+        let isAppend = old > 0 && new.count > old
+            && new[0].p == oldRows[0].p && new[old - 1].p == oldRows[old - 1].p
+        if isAppend {
             let paths = (old..<new.count).map { IndexPath(item: $0, section: 0) }
             cv.performBatchUpdates({ self.cv.insertItems(at: paths) }, completion: nil)
-        } else if new.count != old || old == 0 {
+        } else if new.count != old || old == 0 || zip(new, oldRows).contains(where: { $0.p != $1.p }) {
             cv.reloadData()
         }
         tryRestore()

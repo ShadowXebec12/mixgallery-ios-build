@@ -1119,12 +1119,20 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             // a vertical swipe owns the gesture: the pager must not also slide to the next image
             pagerScroll?.isScrollEnabled = false
         case .changed:
-            view.transform = CGAffineTransform(translationX: 0, y: t.y)
-            view.alpha = max(0.35, 1 - abs(t.y) / 700)
+            if t.y >= 0 {
+                // down = dismiss: the viewer follows the finger and fades
+                view.transform = CGAffineTransform(translationX: 0, y: t.y)
+                view.alpha = max(0.35, 1 - t.y / 700)
+            } else {
+                // up = action, not dismiss: a short rubber-band nudge, no fade
+                view.transform = CGAffineTransform(translationX: 0, y: max(t.y * 0.25, -40))
+                view.alpha = 1
+            }
         case .ended, .cancelled, .failed:
             pagerScroll?.isScrollEnabled = true
             let v = g.velocity(in: view)
-            if t.y > 120 || v.y > 1000 {
+            let released = g.state == .ended
+            if released && (t.y > 120 || v.y > 1000) {
                 closing = true
                 setPlaying(false)
                 UIView.animate(withDuration: 0.2, animations: {
@@ -1132,8 +1140,8 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                     self.view.alpha = 0
                 }, completion: { _ in self.onClose?() })
             } else {
-                let up = (t.y < -90 || v.y < -1000)
-                UIView.animate(withDuration: 0.2) {
+                let up = released && (t.y < -60 || v.y < -600)
+                UIView.animate(withDuration: 0.15) {
                     self.view.transform = .identity
                     self.view.alpha = 1
                 }
