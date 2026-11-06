@@ -24,7 +24,8 @@ Mockups the owner approved: https://claude.ai/artifact/PBYdjGQyQ2yxNCm78GGhfr
 - NOT done vs mockup: char sources tabs (#17), cref by thumbnail (#29), v3 SMEA (#33), Auto-Format cards,
   Jobs prompt editor (#43), per-album sort (#32), quick album switch (#57/#36), #39, #31, #52.
 - UI tests are stale (pill bar ids, Unlabeled ids, viewer tag row, swipe-up default): fix before `[uitest]`.
-- **NEXT SESSION: retry the build of 46a31f6.** The IPA in `ios apps\MixGallery\MixGallery.ipa` is 2f9bc42 (built OK).
+- **DONE 2026-11-06:** 46a31f6 built (run 42248210676 attempt 4); `ios apps\MixGallery\MixGallery.ipa` is now 46a31f6,
+  old 2f9bc42 build kept as `MixGallery_old_2f9bc42.ipa`. Next: phone test. History of the retry below.
   46a31f6 (undo only real changes, batch rating hides from Unrated, back swipe simultaneous, Unlabeled first
   load) never built: run 42248210676 on `nabilislam34/mixgallery-ios-private` failed 3x with "job was not
   acquired by Runner" (GitHub macOS arm64 capacity, not a code error). Retry:
