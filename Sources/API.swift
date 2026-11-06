@@ -20,9 +20,12 @@ struct Row: Decodable, Identifiable, Hashable {
     var stars: Int?
     var d: Double?
     var labels: [String]
+    /// fuzzy prompt id (F...) and, in grouped results (prompt id view, global search), the album name
+    var fz: String?
+    var album: String?
     var id: String { p }
 
-    enum K: String, CodingKey { case p, n, s, h, pid, mid, stars, d, labels }
+    enum K: String, CodingKey { case p, n, s, h, pid, mid, stars, d, labels, fz, album, pid3 }
 
     /// A bare image path (mix samples, wiki tag samples): the name is the last path component.
     init(path: String) {
@@ -43,6 +46,8 @@ struct Row: Decodable, Identifiable, Hashable {
         stars = try? c.decode(Int.self, forKey: .stars)
         d = try? c.decode(Double.self, forKey: .d)
         labels = (try? c.decode([String].self, forKey: .labels)) ?? []
+        fz = (try? c.decode(String.self, forKey: .fz)) ?? (try? c.decode(String.self, forKey: .pid3))
+        album = try? c.decode(String.self, forKey: .album)
     }
 }
 

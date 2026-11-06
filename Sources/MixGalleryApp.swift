@@ -46,6 +46,7 @@ struct RootView: View {
         .onOpenURL { router.handle($0) }
         .task {
             await RatingsStore.shared.refresh()
+            _ = LabelRetry.shared          // starts the background retry of failed label changes
             if !ProcessInfo.processInfo.arguments.contains("-uiTestNoSync") { await LaptopSync.shared.start() }
         }
     }

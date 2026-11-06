@@ -132,6 +132,7 @@ struct SourceView: View {
     @AppStorage("showCount") private var showCount = true
     @AppStorage("pinFilters") private var pinFilters = false
     @ObservedObject private var bookmarks = BookmarkStore.shared
+    @State private var promptRoute: PromptRoute?
 
     private var shape: ThumbShape { ThumbShape(rawValue: shapeRaw) ?? .tall }
 
@@ -179,11 +180,22 @@ struct SourceView: View {
             }
         }
         .onChange(of: source) { _ in selecting = false }
+        // prompt id chip in the viewer: same-prompt images in their own screen on top, so Back
+        // returns to this grid exactly as it was (filters and scroll untouched)
+        .fullScreenCover(item: $promptRoute) { r in
+            PromptIdScreen(start: r.source) { promptRoute = nil }
+        }
     }
 
     /// A chip tapped in the viewer (pose label, mix id, character): filter this grid to it. A view that
     /// cannot be filtered (a mix's samples, a fixed list of images) opens a search of every album instead.
     private func applyViewerFilter(_ f: ViewerFilter) {
+        if case .prompt(let fz) = f {
+            var p = Source(kind: .global, name: "", v3: source.v3)
+            p.filter.pids = [fz]
+            promptRoute = PromptRoute(source: p)
+            return
+        }
         var s = source
         if case .label(let l) = f, s.kind == .label, s.pose == nil {
             s = Source(kind: .label, name: l, v3: source.v3)     // a label view not tied to an album shows one label
@@ -198,6 +210,8 @@ struct SourceView: View {
             case .label(let l):
                 s.filter.exclude.removeAll { $0 == l }
                 if !s.filter.include.contains(l) { s.filter.include.append(l) }
+            case .prompt:
+                break
             }
         }
         if source.supportsFilters {
@@ -261,6 +275,53 @@ struct SourceView: View {
         }
         .accessibilityIdentifier("toolbar-view")
     }
+}
+
+// MARK: - Prompt id view (opened from the viewer's prompt chip)
+
+struct PromptRoute: Identifiable {
+    let id = UUID()
+    let source: Source
+}
+
+struct PromptIdScreen: View {
+    @State private var source: Source
+    let onBack: () -> Void
+
+    init(start: Source, onBack: @escaping () -> Void) {
+        _source = State(initialValue: start)
+        self.onBack = onBack
+    }
+
+    var body: some View {
+        NavigationStack {
+            SourceView(source: $source)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button { onBack() } label: {
+                            Label("Back", systemImage: "chevron.backward")
+                        }
+                        .accessibilityIdentifier("prompt-back")
+                    }
+                }
+        }
+        // swipe right from the left edge = Back, like a pushed screen
+        .gesture(DragGesture(minimumDistance: 30).onEnded { g in
+            if g.startLocation.x < 30 && g.translation.width > 80 { onBack() }
+        })
+    }
+}
+
+/// Makes a fullScreenCover see-through, so what is behind it shows while the viewer is dragged away.
+struct ClearCoverBackground: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        DispatchQueue.main.async {
+            v.superview?.superview?.backgroundColor = .clear
+        }
+        return v
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
 // MARK: - Active filter chips (tap the x to drop one)
@@ -330,6 +391,8 @@ struct GridScreen: View {
 
     @StateObject private var model: GridModel
     @ObservedObject private var ratings = RatingsStore.shared
+    @ObservedObject private var undo = LabelUndo.shared
+    @ObservedObject private var retry = LabelRetry.shared
     @State private var opened: Opened?
     @State private var selected: Set<Int> = []
     @State private var toast: String?
@@ -372,7 +435,9 @@ struct GridScreen: View {
                               onSwipeUp: onSwipeUp,
                               onCopied: { m in toast = m },
                               onTopChanged: { p in SessionState.saveAnchor(p, for: source) },
-                              restoreTo: SessionState.anchor(for: source))
+                              restoreTo: SessionState.anchor(for: source),
+                              groupByAlbum: source.kind == .global && !source.filter.pids.isEmpty
+                                  && source.filter.sort.isEmpty)
             if model.rows.isEmpty {
                 if let e = model.error {
                     Text(e).foregroundColor(.secondary).multilineTextAlignment(.center).padding()
@@ -396,6 +461,37 @@ struct GridScreen: View {
                 if selecting { batchBar }
             }
             .padding(.bottom, 8)
+        }
+        .overlay(alignment: .bottomLeading) {
+            // "Labeled N · Undo" for 10 s after a label change; orange pill while label changes wait to retry
+            VStack(alignment: .leading, spacing: 6) {
+                if let u = undo.pill, !selecting {
+                    Button {
+                        Task { @MainActor in show(await undo.undoLast()) }
+                    } label: {
+                        Text((u.op == "add" ? "Labeled " : "Unlabeled ") + "\(u.paths.count) · Undo")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .background(Color(white: 0.2), in: Capsule())
+                            .foregroundColor(.white)
+                    }
+                    .accessibilityIdentifier("undo-pill")
+                }
+                if !retry.items.isEmpty {
+                    Button {
+                        Task { @MainActor in await retry.tick(force: true) }
+                    } label: {
+                        Text(retry.stuck > 0 ? "\(retry.stuck) label change(s) stuck · retry"
+                                             : "\(retry.waiting) label change(s) waiting · retry")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .background(Color.orange.opacity(0.85), in: Capsule())
+                            .foregroundColor(.black)
+                    }
+                    .accessibilityIdentifier("retry-pill")
+                }
+            }
+            .padding(.leading, 10).padding(.bottom, selecting ? 120 : 40)
         }
         .overlay(alignment: .top) {
             if let t = toast {
@@ -447,6 +543,7 @@ struct GridScreen: View {
                                 },
                                 onClose: { opened = nil })
                 .ignoresSafeArea()
+                .background(ClearCoverBackground())   // the grid shows through while swiping to close
         }
         .sheet(isPresented: $showLabelPicker) {
             LabelPickerSheet(v3: source.v3, title: "Add label") { label in batchLabel(label, "add") }
@@ -566,6 +663,7 @@ struct GridScreen: View {
     }
 
     private func show(_ t: String) {
+        ClientLog.logIfError(t, where: "grid")
         toast = t
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) { if toast == t { toast = nil } }
     }

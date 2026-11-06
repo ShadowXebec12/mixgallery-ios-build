@@ -42,6 +42,8 @@ struct GridRepresentable: UIViewControllerRepresentable {
     var onTopChanged: ((String) -> Void)? = nil
     /// Set once after the first page lands to jump back to where the user was.
     var restoreTo: String? = nil
+    /// Prompt id / global results: a header above each album's run of images.
+    var groupByAlbum = false
 
     func makeUIViewController(context: Context) -> GridVC {
         let vc = GridVC()
@@ -65,6 +67,7 @@ struct GridRepresentable: UIViewControllerRepresentable {
         vc.onNeedMoreForRestore = onNearEnd
         if let r = restoreTo, vc.pendingRestore == nil, vc.restoreDone == false { vc.pendingRestore = r }
         vc.isV3 = isV3
+        vc.groupByAlbum = groupByAlbum
         vc.setMode(shape: shape, columns: columns, tileButtons: tileButtons, ratingsVersion: ratingsVersion,
                    selecting: selecting, selected: selected)
         vc.apply(rows)
@@ -275,6 +278,33 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     /// Image to scroll back to once it shows up in a loaded page (set on restore).
     var pendingRestore: String?
     private(set) var restoreDone = false
+    var groupByAlbum = false
+
+    // sections: one per album run when groupByAlbum, else a single section
+    private var starts: [Int] = [0]
+    private var titles: [String] = [""]
+
+    private func rebuildSections() {
+        starts = [0]; titles = [""]
+        guard groupByAlbum, !rows.isEmpty else { return }
+        titles = [rows[0].album ?? ""]
+        for i in 1..<rows.count where (rows[i].album ?? "") != (rows[i - 1].album ?? "") {
+            starts.append(i); titles.append(rows[i].album ?? "")
+        }
+    }
+
+    private func flat(_ p: IndexPath) -> Int { (p.section < starts.count ? starts[p.section] : 0) + p.item }
+
+    private func ip(_ i: Int) -> IndexPath {
+        var lo = 0, hi = starts.count - 1
+        while lo < hi { let m = (lo + hi + 1) / 2; if starts[m] <= i { lo = m } else { hi = m - 1 } }
+        return IndexPath(item: i - starts[lo], section: lo)
+    }
+
+    private func count(_ s: Int) -> Int {
+        guard s < starts.count else { return 0 }
+        return (s + 1 < starts.count ? starts[s + 1] : rows.count) - starts[s]
+    }
 
     private var cv: UICollectionView!
     private let layout = UICollectionViewFlowLayout()
@@ -295,6 +325,8 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         cv.delegate = self
         cv.prefetchDataSource = self
         cv.register(ThumbCell.self, forCellWithReuseIdentifier: "c")
+        cv.register(AlbumHeader.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
+                    withReuseIdentifier: "h")
         refreshTileButtonPrefs()
         cv.accessibilityIdentifier = "grid"
         view.addSubview(cv)
@@ -349,7 +381,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             cv.reloadData()
         } else if redecorate || prefsChanged {
             for case let cell as ThumbCell in cv.visibleCells {
-                if let ip = cv.indexPath(for: cell) { decorate(cell, ip.item) }
+                if let p = cv.indexPath(for: cell) { decorate(cell, flat(p)) }
             }
         }
     }
@@ -358,11 +390,12 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         let oldRows = rows
         let old = oldRows.count
         rows = new
+        rebuildSections()
         guard isViewLoaded else { return }
         // only insert when the new list is the old one plus more at the end; any other change
         // (re-sort, replaced first page, same count but different images) needs a full reload,
         // or cells keep showing the old images and look like repeats (#6)
-        let isAppend = old > 0 && new.count > old
+        let isAppend = !groupByAlbum && old > 0 && new.count > old
             && new[0].p == oldRows[0].p && new[old - 1].p == oldRows[old - 1].p
         if isAppend {
             let paths = (old..<new.count).map { IndexPath(item: $0, section: 0) }
@@ -465,7 +498,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
 
     private func toggleSelection(_ i: Int) {
         if selected.contains(i) { selected.remove(i) } else { selected.insert(i) }
-        if let cell = cv.cellForItem(at: IndexPath(item: i, section: 0)) as? ThumbCell { decorate(cell, i) }
+        if let cell = cv.cellForItem(at: ip(i)) as? ThumbCell { decorate(cell, i) }
         onSelectionChanged?(selected)
     }
 
@@ -477,14 +510,15 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     func scrollTo(path: String) -> Bool {
         guard isViewLoaded, let i = rows.firstIndex(where: { $0.p == path }) else { return false }
         cv.layoutIfNeeded()
-        guard i < cv.numberOfItems(inSection: 0) else { return false }
-        cv.scrollToItem(at: IndexPath(item: i, section: 0), at: .top, animated: false)
+        let target = ip(i)
+        guard target.section < cv.numberOfSections, target.item < cv.numberOfItems(inSection: target.section) else { return false }
+        cv.scrollToItem(at: target, at: .top, animated: false)
         return true
     }
 
     private func reportTop() {
-        guard let ip = cv.indexPathsForVisibleItems.min(), ip.item < rows.count else { return }
-        onTopChanged?(rows[ip.item].p)
+        guard let top = cv.indexPathsForVisibleItems.min(), flat(top) < rows.count else { return }
+        onTopChanged?(rows[flat(top)].p)
     }
 
     func scrollViewDidEndDecelerating(_ sv: UIScrollView) { reportTop() }
@@ -512,11 +546,26 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
 
     // MARK: data source
 
-    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { rows.count }
+    func numberOfSections(in collectionView: UICollectionView) -> Int { starts.count }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { count(section) }
+
+    func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String,
+                        at indexPath: IndexPath) -> UICollectionReusableView {
+        let h = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "h", for: indexPath) as! AlbumHeader
+        let s = indexPath.section
+        h.label.text = s < titles.count ? titles[s] + "  ·  " + String(count(s)) : ""
+        return h
+    }
+
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
+                        referenceSizeForHeaderInSection section: Int) -> CGSize {
+        groupByAlbum && !rows.isEmpty ? CGSize(width: collectionView.bounds.width, height: 30) : .zero
+    }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "c", for: indexPath) as! ThumbCell
-        let i = indexPath.item
+        let i = flat(indexPath)
         if i < rows.count {
             cell.configure(url: API.url("/thumb", ["p": rows[i].p]), fit: shape == .fit)
             decorate(cell, i)
@@ -531,13 +580,13 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     }
 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-        for ip in indexPaths where ip.item < rows.count {
-            if let u = API.url("/thumb", ["p": rows[ip.item].p]) { ImageLoader.shared.prefetch(u) }
+        for p in indexPaths where flat(p) < rows.count {
+            if let u = API.url("/thumb", ["p": rows[flat(p)].p]) { ImageLoader.shared.prefetch(u) }
         }
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        if indexPath.item >= rows.count - 40 { onNearEnd?() }
+        if flat(indexPath) >= rows.count - 40 { onNearEnd?() }
     }
 
     // MARK: layout
@@ -552,15 +601,15 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     // MARK: actions
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        let i = indexPath.item
+        let i = flat(indexPath)
         guard i < rows.count else { return }
         if selecting { toggleSelection(i) } else { onOpen?(i) }
     }
 
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath,
                         point: CGPoint) -> UIContextMenuConfiguration? {
-        guard indexPath.item < rows.count else { return nil }
-        let i = indexPath.item
+        let i = flat(indexPath)
+        guard i < rows.count else { return nil }
         let r = rows[i]
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             var items: [UIAction] = [
@@ -591,4 +640,19 @@ extension GridVC: UIGestureRecognizerDelegate {
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         g === swipeUpRecognizer
     }
+}
+
+/// Album name above its run of images in grouped results.
+final class AlbumHeader: UICollectionReusableView {
+    let label = UILabel()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        label.font = .systemFont(ofSize: 13, weight: .semibold)
+        label.textColor = UIColor(white: 0.75, alpha: 1)
+        label.frame = bounds.insetBy(dx: 10, dy: 0)
+        label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(label)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }

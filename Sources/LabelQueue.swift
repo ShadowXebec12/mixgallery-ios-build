@@ -1,0 +1,191 @@
+import Foundation
+
+/// One label change that can be undone or retried.
+struct LabelOp: Codable, Equatable {
+    var paths: [String]
+    var labels: [String]
+    var op: String          // "add" | "remove"
+}
+
+// MARK: - Undo (last 30 label changes, 10 s "Undo" pill after each)
+
+@MainActor
+final class LabelUndo: ObservableObject {
+    static let shared = LabelUndo()
+    private static let key = "labelUndo"
+    @Published private(set) var stack: [LabelOp] = []
+    /// Set for 10 s after a change, drives the grid's "Labeled N · Undo" pill.
+    @Published private(set) var pill: LabelOp?
+    private var pillTask: Task<Void, Never>?
+
+    init() {
+        if let d = UserDefaults.standard.data(forKey: Self.key),
+           let s = try? JSONDecoder().decode([LabelOp].self, from: d) { stack = s }
+    }
+
+    private func save() {
+        if let d = try? JSONEncoder().encode(stack) { UserDefaults.standard.set(d, forKey: Self.key) }
+    }
+
+    func record(paths: [String], labels: [String], op: String) {
+        guard !paths.isEmpty, !labels.isEmpty else { return }
+        let o = LabelOp(paths: paths, labels: labels, op: op)
+        stack.append(o)
+        if stack.count > 30 { stack.removeFirst(stack.count - 30) }
+        save()
+        pill = o
+        pillTask?.cancel()
+        pillTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            if !Task.isCancelled { self?.pill = nil }
+        }
+    }
+
+    /// Undo the newest change: the inverse op through /label_batch. Returns a toast text.
+    func undoLast() async -> String {
+        guard let o = stack.popLast() else { return "Nothing to undo" }
+        save()
+        pill = nil
+        let inverse = o.op == "add" ? "remove" : "add"
+        do {
+            try await API.postJSON("/label_batch", ["paths": o.paths, "labels": o.labels, "op": inverse])
+            if inverse == "remove" {
+                NotificationCenter.default.post(name: .labelsUndone, object: nil, userInfo: ["paths": o.paths])
+            }
+            return "Undid " + (o.op == "add" ? "adding " : "removing ") + o.labels.joined(separator: ", ")
+        } catch {
+            LabelRetry.shared.enqueue(paths: o.paths, labels: o.labels, op: inverse, error: error)
+            return "Undo failed, will retry"
+        }
+    }
+}
+
+extension Notification.Name {
+    static let labelsUndone = Notification.Name("labelsUndone")
+}
+
+// MARK: - Retry queue (failed label changes are kept and retried in the background)
+
+@MainActor
+final class LabelRetry: ObservableObject {
+    static let shared = LabelRetry()
+    private static let key = "labelRetry"
+
+    struct Item: Codable {
+        var op: LabelOp
+        var tries: Int
+        var next: Date
+        var stuck: Bool
+    }
+
+    @Published private(set) var items: [Item] = []
+    private var timer: Timer?
+    private var busy = false
+    private static let backoffMin: [Double] = [1, 2, 5, 10, 30]
+
+    var waiting: Int { items.filter { !$0.stuck }.count }
+    var stuck: Int { items.filter { $0.stuck }.count }
+
+    init() {
+        if let d = UserDefaults.standard.data(forKey: Self.key),
+           let s = try? JSONDecoder().decode([Item].self, from: d) { items = s }
+        startTimer()
+    }
+
+    private func save() {
+        if let d = try? JSONEncoder().encode(items) { UserDefaults.standard.set(d, forKey: Self.key) }
+    }
+
+    private func startTimer() {
+        guard timer == nil else { return }
+        // one tick every 20 s; does nothing when the queue is empty
+        timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.tick(force: false) }
+        }
+    }
+
+    func enqueue(paths: [String], labels: [String], op: String, error: Error) {
+        // the server said the request itself is bad (gone file, bad label): retrying cannot help
+        if case APIError.http(let code, _) = error, code == 400 || code == 404 {
+            ClientLog.log("label", "dropped \(op) \(labels) on \(paths.count) image(s): \(error.localizedDescription)")
+            return
+        }
+        // a newer change of the same image + label replaces the older one
+        let o = LabelOp(paths: paths, labels: labels, op: op)
+        items.removeAll { $0.op.paths == paths && $0.op.labels == labels }
+        if items.count >= 200 { items.removeFirst() }
+        items.append(Item(op: o, tries: 0, next: Date().addingTimeInterval(60), stuck: false))
+        save()
+        ClientLog.log("label", "queued \(op) \(labels) on \(paths.count) image(s): \(error.localizedDescription)")
+    }
+
+    /// Send one due item (or every stuck one when forced from the pill).
+    func tick(force: Bool) async {
+        guard !busy, !items.isEmpty else { return }
+        if force { for i in items.indices { items[i].stuck = false; items[i].next = .distantPast } }
+        guard let i = items.firstIndex(where: { !$0.stuck && $0.next <= Date() }) else { return }
+        busy = true
+        defer { busy = false }
+        let it = items[i]
+        do {
+            try await API.postJSON("/label_batch", ["paths": it.op.paths, "labels": it.op.labels, "op": it.op.op])
+            items.removeAll { $0.op == it.op }
+        } catch {
+            guard let j = items.firstIndex(where: { $0.op == it.op }) else { return }
+            items[j].tries += 1
+            if items[j].tries >= 6 {
+                items[j].stuck = true
+            } else {
+                let m = Self.backoffMin[min(items[j].tries - 1, Self.backoffMin.count - 1)]
+                items[j].next = Date().addingTimeInterval(m * 60)
+            }
+        }
+        save()
+    }
+}
+
+// MARK: - Client error log (errors reach gallery_errors.log on the PC, issue #62)
+
+enum ClientLog {
+    private static var buffer: [[String: String]] = []
+    private static var sentThisMinute = 0
+    private static var minuteStart = Date()
+    private static var flushScheduled = false
+    private static let lock = NSLock()
+
+    /// Batched (3 s), capped at 30 lines a minute so a loop of errors can't flood the PC.
+    static func log(_ kind: String, _ msg: String, where w: String = "ios") {
+        lock.lock()
+        defer { lock.unlock() }
+        if Date().timeIntervalSince(minuteStart) > 60 { minuteStart = Date(); sentThisMinute = 0 }
+        guard sentThisMinute < 30 else { return }
+        sentThisMinute += 1
+        buffer.append(["kind": kind, "msg": String(msg.prefix(600)), "where": w])
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { flush() }
+    }
+
+    /// Toasts that read like a failure are logged too.
+    static func logIfError(_ toast: String, where w: String) {
+        let t = toast.lowercased()
+        if ["fail", "error", "unreachable", "could not", "couldn't", "http "].contains(where: { t.contains($0) }) {
+            log("toast", toast, where: w)
+        }
+    }
+
+    private static func flush() {
+        lock.lock()
+        let items = buffer
+        buffer = []
+        flushScheduled = false
+        lock.unlock()
+        guard !items.isEmpty, let u = API.url("/client_log") else { return }
+        var r = URLRequest(url: u)
+        r.httpMethod = "POST"
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try? JSONSerialization.data(withJSONObject: ["items": items])
+        r.timeoutInterval = 10
+        URLSession.shared.dataTask(with: r).resume()
+    }
+}
