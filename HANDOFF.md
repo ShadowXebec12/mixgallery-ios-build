@@ -1,6 +1,143 @@
 # Mix Gallery iOS App: Handoff
 
-Last updated: 2026-10-11
+Last updated: 2026-11-06
+
+## 2026-11-06 - v0.8 web app port (branch `webapp-port`, COMPILED IN CI, NOT PHONE-TESTED)
+Plain summary: the app got the web gallery's features from 10-24 to 11-05, plus the #6 repeat fix and
+HashPhotos-style swipe-to-close. Built on the private school repo `nabilislam34/mixgallery-ios-private`
+(the personal account has no Actions minutes); branch also pushed to `ShadowXebec12/mixgallery-ios`.
+Mockups the owner approved: https://claude.ai/artifact/PBYdjGQyQ2yxNCm78GGhfr
+- #6: `GridModel.reload` sets `loading` at once (a near-end scroll fetched page 0 again), appends dedupe by
+  path, `GridVC.apply` reloads unless the new list is the old one plus more. Not the `/ids` rewrite.
+- Viewer: chips wrap and shrink (`FlowView.swift`), quick tags own one-line row, prompt id chip first ->
+  grouped-by-album view with Back (`PromptIdScreen`, `GridVC` album sections), "+ Label" recent 5 + tabbed
+  sheet (`LabelSheet.swift`), swipe up/down closes (Settings swipe-up default is now "Close viewer").
+- `LabelQueue.swift`: label undo (only real changes from `/label_batch` `changes`), retry queue, `/client_log`.
+- Unlabeled tab = folder albums grid (`/xalbums`, `/xalbum`, `/xtags`, `/xworker`); old classifier groups in
+  the Pose menu. Album list is fixed in `gallery_server.py` `XALBUMS` (new album = server edit + restart).
+- Selection bar: HashPhotos icon pill (Settings > Selection bar; classic still there). Labels go through
+  `/label_batch` 100 at a time. Discord preset = one `/regen_phone_batch` call.
+- `Borders.swift` (Settings > Grid borders), label captions (View menu), `PosesDrawer.swift` (Poses drawer +
+  exclude presets), Filters tabs Inpaint/Framing/Male/Body/Scene, mix mosaic/notes/More, Generate tabs
+  (`GenTabs.swift`: UC/Negs via `/chargen ucfield`, templates, on/off flags, selective replace).
+- Server: `ucfield` added to `_CHARGEN_CMDS` (gallery commit 05304fc), 8899 restarted.
+- NOT done vs mockup: char sources tabs (#17), cref by thumbnail (#29), v3 SMEA (#33), Auto-Format cards,
+  Jobs prompt editor (#43), per-album sort (#32), quick album switch (#57/#36), #39, #31, #52.
+- UI tests are stale (pill bar ids, Unlabeled ids, viewer tag row, swipe-up default): fix before `[uitest]`.
+
+## v0.7 Search UI Rework Plans & v0.6 CI Fix (from session `mix gallery app search ui rework`, logged 2026-10-25)
+
+### 1. v0.7 Search UI Rework Plans (Immich-Style Faceted Search)
+Replaces the legacy search flow (typing a text query -> category list -> tapping a row to jump away to a single-criterion grid).
+
+- **Live Result Grid in Search Tab**:
+  - Full rework: the Search tab embeds a live, debounced result grid that updates directly on the spot as facets are picked or toggled (no navigating away to a separate screen).
+  - Queries hit the server search index (`search_index.sqlite` via `/search` & `/searchfacets`) for sub-second responses across the full catalog.
+- **Top Facet Bar**:
+  - Horizontal chip row at the top with dropdown pickers:
+    - `[ Model ▾ ]` (4.5 / V5 / V3)
+    - `[ Character ▾ ]`
+    - `[ Mix ▾ ]`
+    - `[ Mix group ▾ ]`
+    - `[ Pose tags ▾ ]`
+    - `[ 📅 Dates ]` (calendar date range picker)
+    - `[ ♥ Favorites ]` toggle
+- **Boolean Logic & AND/OR Placement**:
+  - **AND/OR Segmented Switch**: Segmented control `Match: All (AND) / Any (OR)` placed in the top filter header beside/adjacent to the facet chip row (matches `filter-label-mode` in `Sources/FilterSheet.swift`, reusing `FilterState.labelOr`).
+  - Switch is disabled and dimmed until 2 or more facets/labels are selected.
+  - **NOT Operator Omitted**: Confirmed NOT logic is unneeded because label/tag exclusion already handles negative filtering ("NOT isnt rly needed as exclude works. just ANd/OR").
+- **Backend Readiness**:
+  - Server route `GET /search?ver=...&label=...&label_mode=or` already built in `gallery_server.py` and `search_index.py`, live verified on port 8899.
+
+### 2. Live 8899 Server Restart & OR-Filter Verification
+- 8899 gallery server restarted by exact PID: stopped PID 18908; `gallery_watchdog.ps1` (PID 18880) auto-relaunched it as PID 73876.
+- Background search index rebuilt in 67s across 222,445 images.
+- Verified live:
+  - `label_mode=or`: `best riz style` (64,903) + `main styles` (46,511) - 0 (AND) = 111,414 (OR) in ~105ms.
+  - Label OR searching is active and confirmed operational on the live server.
+
+### 3. v0.6 CI Test 22 Fix (Branch `v06-bugfixes`, PR #2)
+- **Bug**: `test22_SettingsShowsVersion` failed in CI (run 38163667299). v0.6 added three new sections (Viewer chips, Viewer buttons, Advance) above "Order" in `SettingsView.swift`, pushing `settings-order-tileButtons` off the initial screen on a fresh sheet open. The test failed asserting its presence before scrolling.
+- **Fix**: In `Tests/UITests/MixGalleryUITests.swift`, replaced the premature off-screen element assertion with `need(app.navigationBars["Settings"], "settings sheet")`, keeping the existing 8-swipe scroll loop for `settings-version`.
+- **Commit & CI**: Pushed commit `2248563`. GitHub Actions CI run `38180428311` passed all 25 UI tests green (0 failures).
+
+### 4. Mac SSH Testing Environment & Headless Rules
+- Machine: `Fatimas-MacBook-Air-2.local` (macOS 27.0.1, Xcode 27.0).
+- SSH access: `ssh -b 192.168.1.4 iostest@192.168.1.8`.
+- **STRICT HEADLESS RULE**: The Mac is actively used by someone else and must not be disturbed or interrupted.
+  - Strictly NO Simulator GUI launches (`xcrun simctl boot` with GUI or `Simulator.app` window) that steal focus or show windows on their screen.
+  - Headless CLI builds/tests (`xcodebuild`) only, operating exclusively within the cloned git repo directory.
+  - No real personal image files or hash databases are stored or accessed on the Mac (mock server `Tests/mock_server.py` serves synthetic placeholder data like `fro000.png`).
+
+## Mix cards Test toggle (2026-10-24, branch `mixcards-test-filter`, commit 61e0b7c, NOT BUILT)
+`Sources/MixCards.swift`: `MixCard.test` decoded from the mix JSON (`"test": true`, set by the server
+data and the daily harvest for test-folder mixes). New "Test" button next to Favs: off = test mixes
+hidden, on = only test mixes. Swift not compiled on Windows; needs a build + phone check.
+Backup: `Sources/backup/MixCards_20261024_before_test_flag.swift`.
+
+## Web app features to port (added 2026-10-24, web gallery 8899 "Unlabeled" tab, NOT in the app yet)
+Built in the web app (`gallery_fable_build\app.js`, `gallery_server.py`) while the app could not be
+rebuilt (no GitHub Actions credits). Server routes are live on 8899, so the app only needs UI.
+Full details: `gallery_fable_build\FABLE_HANDOFF.md`, section "2026-10-24 SESSION".
+- **Unlabeled folder albums**: `GET /xalbums` (3 cards: api char gens best riz, ditto v4.5, ditto v5),
+  `GET /xalbum?name=&tag=&rated=unrated|rated|5|all&page=&per=` (rows like `/pose`, plus `stars`, `tags`),
+  `GET /xtags?name=&rated=` (pose tag counts). Album switch = 3-segment control at the top.
+- **Rating writes XMP next to the image** for these folders (`POST /rate`, same as now). Rated images
+  hide from the Unrated view at once; star count shows as a badge on each grid tile.
+- **Filters as two dropdowns** (rating, pose tag) instead of a chip wall (chip wall lagged on iPhone).
+- **HashPhotos-style selection bar**: top "N Selected" + select-all/exit; bottom icon pill with groups
+  rate / fav / fix / pose / body / gen / more / clip. Tap = repeat last choice of that group, long-press =
+  menu, tapping the open group again closes it. Groups: fix = Bad/Average/No Name/Cref/i2i only + all
+  "Impainted"/"impaint needed ..."/"vX impainted in vY" labels; body = overweight, hyper thick, regular
+  thick, pear-shaped, normal, bimbo lips, qos/spades, milfed up, glasses girl; pose = every other DOpus
+  label, recent first, with search; gen = Regen / Regen actual / i2i / i2i+ref / Use Discord preset.
+- **Use Discord preset**: `GET /phone_presets` (current /phonesettings + saved presets), then POST the
+  image to `/regen_phone?saved=1&preset=<name>` (empty name = current settings). Picker when >1.
+- **Viewer label buttons**: user-chosen DOpus labels as add/remove toggles (web keeps the list in
+  localStorage `xa_label_buttons`; the app already has Settings > label buttons).
+- **Tile buttons toggle** (per-tile P/Mix/B... off by default here) and portrait-aspect tiles.
+- **Background new-image scan**: `GET/POST /xworker` {mode auto|manual, interval_min, threads, pause_ms, run}.
+- iOS web fixes worth mirroring: selection mode must not block pinch-zoom; inputs 16px to avoid auto-zoom.
+
+## Still open (as of 2026-10-11, after v0.5)
+
+- [ ] Phone test of v0.5: chips, quick tag row, auto-advance. Edge taps and auto-hide are confirmed working on the phone.
+- [ ] Pull request #1 (`viewer-chips-autohide`): owner reviews and merges. Not merged by the assistant.
+- [ ] V3 character filter: many V3 character tags come up empty.
+- [ ] v4.5 / v4 search split: needs the owner's answer on what the split should be.
+- [ ] Siblings / stack view (Danbooru-style set of images, Immich-style stack): not started.
+- [ ] Builds list: the commit behind `MixGallery_old_v0.3.ipa` was never recorded; `MixGallery_0.3_tabs_no_backup.ipa` is only "most likely" bfb2747. See `ios apps\MixGallery\BUILDS.md`.
+
+## Next round (2026-10-19, NOT STARTED, plan approved by owner)
+
+Full plan: `C:\Users\Zoro_\.claude\plans\i-told-u-to-lucky-crane.md`. Nothing has been edited yet, server or app.
+
+### 1. Issue #6: repeats while scrolling, and Immich-style scrolling (approved, do first)
+- Symptom (owner): select some images in the grid, scroll (no label, rating or sort change), and a run of 20-100 images repeats.
+- Server ruled out: `/pose` for "ass pinup" (33,544 images), paged 200 at a time with sort `pid`, `pid:desc`, `prompt` and `prompt:desc`, returned 0 duplicate paths and 0 duplicate hashes, and the same page twice came back identical. `/search flat=1 sort=pid` had 0 duplicates over its first 12,000. `_pose_rows` reads a fixed jsonl, so the list does not shift.
+- Cause is app-side, in page/append paging: `GridModel.run` / `loadMore` (`SourceView.swift`) and `GridVC.apply` (`GridVC.swift`, insertItems when the count grows). Not pinned down exactly. One race found: `reload()` does not set `loading = true` until its Task runs. The owner also wants scrolling as smooth and instant as Immich's.
+- How Immich does it (read in the fork, `immich app fork\immich\mobile\lib\domain\services\timeline.service.dart`): the total count is known up front, the grid is sized to it at once, cells fetch by index from a sliding buffer, there is no appending, and `scrubber.widget.dart` gives a drag-to-jump scrubber.
+- Plan:
+  1. Server: new `GET /ids` in `gallery_fable_build\gallery_server.py` that returns the whole ordered, filtered list in one reply. Reuse `_pose_rows` + `_apply_filters` + `_apply_sort`, plus the index for global search. Leave the existing routes unchanged.
+  2. App: `GridModel` makes one `/ids` fetch per source (no paging, `loadMore` removed). `GridVC.apply` does a single reloadData when the list changes. Add a right-edge scrubber, and cache the list per source on the phone with a background refresh.
+  3. Tests: add `/ids` to `mock_server.py`, plus a UI test that selects 30, scrolls to the end, and asserts no duplicates.
+- Needs a new IPA: new branch from `main`, PR, CI.
+
+### 2. Issue #17: character picker sources (owner choosing between two options)
+- Screenshot picker = `CharPickerSheet` ("Regen as character", `CharPicker.swift:45`). It shows crefs plus the `/genchars` favorites.
+- The owner wants 3 tabs: (a) all their character clips (`/genchars?all=1`, 994), (b) Danbooru (full list, not just the 12 `charsuggest` matches), (c) MyWaifuList (`tampermonkey\mywaifulist_waifus_full.json`, 41,542 entries, names use underscores so convert them to spaces). Tabs need a new IPA. The owner asked to see a design preview before building; it hasn't been shown yet.
+- No-IPA alternative offered: have `/genchars` return one merged list. Downside: `/genchars` also feeds MultiCharPicker and the Gen.swift favorites. Waiting on the owner's choice.
+- `MultiCharPicker` lists cap at 400 rows until you type (`CharPicker.swift:202,208,214`).
+
+### 3. Other open issues that are server-only (no IPA)
+- #28: probably already fixed by the 10-19 v3-port restart; check from the phone.
+- #30: mix card thumbnails (the home-screen shortcut part of #30 needs an IPA).
+- #20: `/chargen` should answer right away while the gen runs in the background.
+- Everything else open (#4, 5, 7-16, 18, 19, 21-27, 29) needs an IPA.
+
+### 4. SSH Mac (memory `mac_ssh_ios_test_machine.md`)
+- On 10-19 it couldn't be reached: 192.168.1.8 didn't answer a ping and SSH (paramiko bound to 192.168.1.4) timed out. Probably asleep or on a new IP.
+- It still needs a one-time `sudo xcodebuild -license accept` from an admin account (`iostest` is not an admin) plus an iOS simulator install. Alternative: make `iostest` an admin. Until then, build on GitHub Actions.
 
 ## Branch rule (owner, 2026-10-11)
 
