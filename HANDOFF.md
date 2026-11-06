@@ -24,6 +24,13 @@ Mockups the owner approved: https://claude.ai/artifact/PBYdjGQyQ2yxNCm78GGhfr
 - NOT done vs mockup: char sources tabs (#17), cref by thumbnail (#29), v3 SMEA (#33), Auto-Format cards,
   Jobs prompt editor (#43), per-album sort (#32), quick album switch (#57/#36), #39, #31, #52.
 - UI tests are stale (pill bar ids, Unlabeled ids, viewer tag row, swipe-up default): fix before `[uitest]`.
+- **NEXT SESSION: retry the build of 46a31f6.** The IPA in `ios apps\MixGallery\MixGallery.ipa` is 2f9bc42 (built OK).
+  46a31f6 (undo only real changes, batch rating hides from Unrated, back swipe simultaneous, Unlabeled first
+  load) never built: run 42248210676 on `nabilislam34/mixgallery-ios-private` failed 3x with "job was not
+  acquired by Runner" (GitHub macOS arm64 capacity, not a code error). Retry:
+  `GH_TOKEN=$(gh auth token -u nabilislam34) gh run rerun 42248210676 -R nabilislam34/mixgallery-ios-private`,
+  then download artifact `MixGallery-ipa` over `ios apps\MixGallery\MixGallery.ipa` and update BUILDS.md (0.8 row = 46a31f6).
+  Push to the school repo with the nabilislam34 token (see git credential.helper trick in recent_work_log / github_accounts memory).
 
 ## v0.7 Search UI Rework Plans & v0.6 CI Fix (from session `mix gallery app search ui rework`, logged 2026-10-25)
 
