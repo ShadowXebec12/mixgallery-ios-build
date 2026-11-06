@@ -1,6 +1,27 @@
 # Mix Gallery iOS App: Handoff
 
-Last updated: 2026-11-06
+Last updated: 2026-11-06 (v0.9)
+
+## 2026-11-06 (evening) - v0.9 (branch `webapp-port`, bc38a66, CI run 42293173461, NOT PHONE-TESTED)
+Plain summary: thumbs load like Immich (batched, ahead of the scroll, cached on the phone), V5 mix cards
+show images, the sidebar Tags tab is now the web pose labels drawer, the Filters sheet fits every category
+on screen, and the grid keeps your spot and per-album sort. IPA `ios apps\MixGallery\MixGallery.ipa` (0.9).
+- Thumbs: cause was the app (one GET per tile, only when shown; ~90-200 ms each over Tailscale), not the
+  server (cached thumb 7 ms, cache ~100% warm). Server: new `POST /thumbs` (gallery commit 2268fc3, body
+  {"p":[...]}, reply = per path 4-byte length + webp). App `API.swift` ImageLoader: 4 batches x 30 in flight,
+  look-ahead ~6 screens in scroll direction (`GridVC.updateLookahead`), unsent requests dropped on cell reuse,
+  parallel decode, disk cache Caches/thumbs (trim at 1 GB), falls back to GET /thumb on an old server.
+  Measured warm, 120 thumbs: 36 ms batched vs 147 ms singles (from the PC, not the phone).
+- V5/V3 mix cards were empty: `/idsearch mix:<id>` only knows 4.5 ids. Cards now open their sample images.
+- Selection bar: pose = plain tap opens `PosePickerSheet` (no repeat-last, no menu drag-select); Undo in More.
+- Viewer chips (label/mix/char/prompt) open on top with Back (`applyViewerFilter` -> `PromptIdScreen`).
+- Sidebar Tags tab = web pose drawer (`PosePick` in PosesDrawer.swift): scope v4.5/v3/v5/All, search, any/all,
+  Clear, tick = multi, row = only this, red X = hide preset toggle, chips over the grid, empty = back.
+  Toolbar figure.stand opens the sidebar on that tab. Meta/style groups no longer in the sidebar.
+- Filters sheet rewritten (`FilterSheet.swift`, backup in Sourcesackup): 15 tabs in a 5x3 grid, label chips
+  (tap: include, exclude, off), hide presets one row -> sheet, Clear/Apply at the bottom.
+- Scroll anchor key ignores filters (except global search); per-album sort saved (`SessionState.saveSort`).
+- UI tests are stale (ids changed). Open: #64 quicktags for V5 still send v3=1 from the app.
 
 ## 2026-11-06 - v0.8 web app port (branch `webapp-port`, COMPILED IN CI, NOT PHONE-TESTED)
 Plain summary: the app got the web gallery's features from 10-24 to 11-05, plus the #6 repeat fix and
