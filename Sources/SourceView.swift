@@ -140,6 +140,7 @@ struct SourceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if source.kind == .posetag && !PosePick.shared.tags.isEmpty { PosePickChips() }
             if source.filter.isActive { FilterChips(filter: $source.filter) }
             GridScreen(source: source, shape: shape, columns: columns, tileButtons: tileButtons, showCount: showCount,
                        captions: tileCaptions,
@@ -157,7 +158,9 @@ struct SourceView: View {
                 if source.supportsSort { sortMenu }
             }
             ToolbarItem(placement: .navigationBarLeading) {
-                Button { showPoses = true } label: { Image(systemName: "figure.stand") }
+                Button { NotificationCenter.default.post(name: .openPosesSidebar, object: nil) } label: {
+                    Image(systemName: "figure.stand")
+                }
                     .accessibilityIdentifier("toolbar-poses")
             }
             ToolbarItemGroup(placement: .navigationBarTrailing) {

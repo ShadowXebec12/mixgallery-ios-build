@@ -73,6 +73,7 @@ struct AlbumsTab: View {
     @State private var dragX: CGFloat = 0
     @State private var showSettings = false
     @State private var showBookmarks = false
+    @State private var posePrev: Source?
     @ObservedObject private var router = Router.shared
 
     var body: some View {
@@ -169,6 +170,9 @@ struct AlbumsTab: View {
         }
         // Remember the open album for the next launch.
         .onChange(of: source) { s in SessionState.saveSource(s) }
+        // pose labels drawer (sidebar Tags tab): every pick shows at once, no labels left = back
+        .onAppear { PosePick.shared.onApply = { s in posePicked(s) } }
+        .onReceive(NotificationCenter.default.publisher(for: .openPosesSidebar)) { _ in setOpen(true) }
     }
 
     private func pick(_ s: Source) {
@@ -196,6 +200,17 @@ struct AlbumsTab: View {
             source = Source(kind: .global, name: "", v3: v3, filter: f)
         }
         if PinnedFilters.isOn, let s = source { PinnedFilters.save(s.filter) }
+    }
+
+    private func posePicked(_ s: Source?) {
+        path = []
+        if let s = s {
+            if source?.kind != .posetag { posePrev = source }
+            source = s
+        } else {
+            if let p = posePrev { source = p }      // its grid restores its own scroll spot
+            posePrev = nil
+        }
     }
 
     private func setOpen(_ v: Bool) {
@@ -286,13 +301,12 @@ struct SidebarView: View {
     @State private var filter = ""
     @State private var err: String?
     @State private var mixGroup = "chunk"
-    // Poses drawer, now inside the Tags tab (#70): combined pose tags of the picked version
-    @State private var poseTags: [PoseTagCount] = []
-    @State private var pickedTags: [String] = []
-    @State private var tagsMatchAll = false
     @ObservedObject private var catalog = LabelCatalog.shared
-
-    private var poseScope: String { ver == 1 ? "v5" : (ver == 2 ? "v3" : "v45") }
+    // Tags tab = the web gallery's pose labels drawer (#70)
+    @ObservedObject private var pick = PosePick.shared
+    @ObservedObject private var hideStore = ExcludePresetStore.shared
+    @State private var poseTags: [PoseTagCount] = []
+    @State private var poseErr = ""
 
     private func matches(_ it: SideItem) -> Bool {
         filter.isEmpty || it.name.localizedCaseInsensitiveContains(filter)
@@ -334,7 +348,23 @@ struct SidebarView: View {
             .background(Color.white.opacity(0.08), in: Capsule())
             .padding(.horizontal, 14).padding(.top, 14)
 
-            if seg != 2 {
+            if seg == 1 {
+                HStack {
+                    Text("Pose labels").font(.headline)
+                    Spacer()
+                    Button("Clear") { pick.clear() }
+                        .font(.footnote).disabled(pick.tags.isEmpty)
+                        .accessibilityIdentifier("side-poses-clear")
+                }
+                .padding(.horizontal, 16).padding(.top, 10)
+                Picker("Scope", selection: $pick.scope) {
+                    ForEach(PosePick.scopes.indices, id: \.self) { i in Text(PosePick.scopes[i].1).tag(PosePick.scopes[i].0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 14).padding(.top, 6)
+                .accessibilityIdentifier("side-poses-scope")
+            }
+            if seg == 0 {
                 Picker("Version", selection: $ver) {
                     Text("4.5").tag(0)
                     Text("V5").tag(1)
@@ -347,7 +377,7 @@ struct SidebarView: View {
 
             HStack {
                 Image(systemName: "magnifyingglass").foregroundColor(.secondary)
-                TextField("Filter", text: $filter)
+                TextField(seg == 1 ? "Search poses" : "Filter", text: $filter)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled(true)
                     .accessibilityIdentifier("side-filter")
@@ -358,6 +388,16 @@ struct SidebarView: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
             .padding(.horizontal, 14).padding(.top, 10)
+
+            if seg == 1 {
+                Picker("Match", selection: $pick.matchAll) {
+                    Text("Match any").tag(false)
+                    Text("Match all").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 14).padding(.top, 8)
+                .accessibilityIdentifier("side-poses-mode")
+            }
 
             if seg == 2 {
                 MixGroupChips(selected: $mixGroup,
@@ -384,33 +424,13 @@ struct SidebarView: View {
                         .accessibilityIdentifier("side-all-albums")
                     }
                     if seg == 1 {
-                        Section {
-                            ForEach(poseTags.filter { filter.isEmpty || $0.tag.localizedCaseInsensitiveContains(filter) },
-                                    id: \.tag) { t in poseTagRow(t) }
-                        } header: {
-                            HStack(spacing: 8) {
-                                Text("Poses")
-                                Spacer()
-                                if !pickedTags.isEmpty {
-                                    Picker("", selection: $tagsMatchAll) {
-                                        Text("Any").tag(false)
-                                        Text("All").tag(true)
-                                    }
-                                    .pickerStyle(.segmented)
-                                    .frame(width: 96)
-                                    .disabled(pickedTags.count < 2)
-                                    Button("Show \(pickedTags.count)") { onPick(poseSource(pickedTags)) }
-                                        .font(.footnote.weight(.semibold))
-                                        .accessibilityIdentifier("side-poses-show")
-                                }
-                            }
+                        if !poseErr.isEmpty { Text(poseErr).font(.footnote).foregroundColor(.secondary) }
+                        let shown = poseTags.filter { filter.isEmpty || $0.tag.localizedCaseInsensitiveContains(filter) }
+                        if shown.isEmpty && poseErr.isEmpty {
+                            Text(poseTags.isEmpty ? "Loading labels..." : "No matching labels")
+                                .font(.footnote).foregroundColor(.secondary)
                         }
-                        // the old "Pose labels" group is replaced by Poses above; meta labels and styles stay
-                        ForEach(tagGroups.filter { $0.id != "pose" }, id: \.id) { g in
-                            Section(g.title) {
-                                ForEach(g.items) { it in row(it) }
-                            }
-                        }
+                        ForEach(shown, id: \.tag) { t in poseRow(t) }
                     } else {
                         ForEach(plainItems) { it in row(it) }
                     }
@@ -435,32 +455,39 @@ struct SidebarView: View {
             .padding(.horizontal, 14).padding(.vertical, 10)
         }
         .task { await load() }
-        .onChange(of: ver) { _ in v3 = ver != 0; pickedTags = []; Task { await load() } }
+        .onChange(of: ver) { _ in v3 = ver != 0; Task { await load() } }
+        .task(id: pick.scope) { await loadPoseTags() }
+        .onChange(of: pick.scope) { _ in if !pick.tags.isEmpty { pick.apply() } }
+        .onChange(of: pick.matchAll) { _ in if pick.tags.count > 1 { pick.apply() } }
+        .onReceive(NotificationCenter.default.publisher(for: .openPosesSidebar)) { _ in seg = 1 }
     }
 
-    private func poseSource(_ tags: [String]) -> Source {
-        var s = Source(kind: .posetag, name: tags.joined(separator: " + "))
-        s.tags = tags
-        s.scope = poseScope
-        s.filter.labelOr = !tagsMatchAll
-        return s
+    private func loadPoseTags() async {
+        let scope = pick.scope
+        poseTags = []
+        do {
+            let t = try await API.get([PoseTagCount].self, "/posetags", ["scope": scope])
+            if scope == pick.scope { poseTags = t; poseErr = "" }
+        } catch {
+            poseErr = "Labels unavailable: " + error.localizedDescription
+        }
+        await hideStore.load()
     }
 
-    /// Tap the name = that pose's images; tap the circle = add it to a multi-pick (Show N above).
-    private func poseTagRow(_ t: PoseTagCount) -> some View {
-        let on = pickedTags.contains(t.tag)
-        let isCur = current?.kind == .posetag && current?.tags == [t.tag] && current?.scope == poseScope
-        return HStack(spacing: 8) {
-            Button {
-                if on { pickedTags.removeAll { $0 == t.tag } } else { pickedTags.append(t.tag) }
-            } label: {
-                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+    /// Web drawer row: tick = add to the picks, row = only this label, red X = hide everywhere toggle.
+    private func poseRow(_ t: PoseTagCount) -> some View {
+        let on = pick.tags.contains(t.tag)
+        let hidden = hideStore.isHidden("label", t.tag)
+        return HStack(spacing: 10) {
+            Button { pick.toggle(t.tag) } label: {
+                Image(systemName: on ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 19))
                     .foregroundColor(on ? .blue : .secondary)
-                    .frame(width: 24, height: 34)
+                    .frame(width: 26, height: 34)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("side-posecheck-" + t.tag)
-            Button { onPick(poseSource([t.tag])) } label: {
+            Button { pick.only(t.tag) } label: {
                 HStack {
                     Text(t.tag).lineLimit(2)
                     Spacer()
@@ -470,8 +497,17 @@ struct SidebarView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("side-posetag-" + t.tag)
+            Button { Task { await hideStore.toggleHide("label", t.tag) } } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .frame(width: 34, height: 34)
+                    .background(hidden ? Color(red: 0.63, green: 0.15, blue: 0.15) : Color.white.opacity(0.1), in: Circle())
+                    .foregroundColor(hidden ? .white : .secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("side-posehide-" + t.tag)
         }
-        .listRowBackground(isCur ? Color.white.opacity(0.14) : Color.clear)
+        .listRowBackground(on ? Color.white.opacity(0.14) : Color.clear)
         .listRowSeparator(.hidden)
     }
 
@@ -560,7 +596,6 @@ struct SidebarView: View {
         err = nil
         API.v5 = ver == 1
         await catalog.load(v3: v3)
-        poseTags = (try? await API.get([PoseTagCount].self, "/posetags", ["scope": poseScope])) ?? []
         do {
             let poses = try await API.get([Pose].self, v3 ? "/v3poses" : "/poses")
             albums = poses.map { SideItem(name: $0.pose, count: $0.count) }

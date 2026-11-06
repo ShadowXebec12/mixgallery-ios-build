@@ -1,24 +1,32 @@
 import SwiftUI
 
-/// The web gallery's Filters panel: tags (include / exclude, pose vs meta labels), characters, series,
-/// mixes, chunks, styles, dates, favorites-only and sort.
+/// The web gallery's Filters panel, compact (#70 redesign): every category is a tab in a grid that
+/// fits on screen (no sideways scroll), labels are chips (tap: include, again: exclude, again: off),
+/// the hide-everywhere presets are one row that opens their editor, Clear / Apply stay at the bottom.
 struct FilterSheet: View {
     let source: Source
     let onApply: (Source) -> Void
 
     @State private var draft: FilterState
     @State private var facets = FacetsResponse()
-    @State private var seg = 0
+    @State private var tab = "Pose"
     @State private var query = ""
     @State private var loading = true
     @State private var err: String?
+    @State private var showHide = false
     @StateObject private var catalog = LabelCatalog.shared
     @StateObject private var mixStore = MixStore.shared
     @Environment(\.dismiss) private var dismiss
 
     // sorting is not in here: it has its own button at the top right of the grid
-    private let segs = ["Tags", "Characters", "Series", "Mixes", "Chunks", "Styles", "Quick tags", "Text", "Dates",
-                        "Inpaint", "Framing", "Male", "Body", "Scene"]
+    private let tabs = ["Pose", "Meta", "Inpaint", "Frame", "Male",
+                        "Body", "Scene", "Style", "Chars", "Series",
+                        "Mixes", "Chunks", "Quick", "Text", "Dates"]
+    /// label section tabs and the LabelGroups name they read from
+    private let sectionOf = ["Inpaint": "Inpaint", "Frame": "Framing", "Male": "Male", "Body": "Body", "Scene": "Scene"]
+    private var labelTabs: Set<String> { Set(["Pose", "Meta"] + Array(sectionOf.keys)) }
+    private var chipTabs: Set<String> { labelTabs.union(["Style", "Quick"]) }
+
     @ObservedObject private var groups = LabelGroups.shared
     @ObservedObject private var hideStore = ExcludePresetStore.shared
 
@@ -30,285 +38,377 @@ struct FilterSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                Toggle("Favorites only", isOn: $draft.fav)
-                    .padding(.horizontal, 16).padding(.vertical, 8)
-                    .accessibilityIdentifier("filter-fav")
-                Toggle("Untagged only (images leave the grid once labeled)", isOn: $draft.untagged)
-                    .padding(.horizontal, 16).padding(.bottom, 8)
-                    .accessibilityIdentifier("filter-untagged")
-
-                // How several picked labels combine. Only meaningful past the first one.
-                HStack {
-                    Text("Match").foregroundColor(.secondary)
-                    Picker("Match", selection: $draft.labelOr) {
-                        Text("All (AND)").tag(false)
-                        Text("Any (OR)").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("filter-label-mode")
-                }
-                .font(.footnote)
-                .padding(.horizontal, 16).padding(.bottom, 8)
-                .disabled(draft.include.count < 2)
-                .opacity(draft.include.count < 2 ? 0.45 : 1)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(0..<segs.count, id: \.self) { i in
-                            Button { seg = i; query = "" } label: {
-                                Text(segs[i] + badge(i))
-                                    .font(.footnote.weight(.semibold))
-                                    .padding(.horizontal, 12).padding(.vertical, 7)
-                                    .background(seg == i ? Color.accentColor.opacity(0.9) : Color.white.opacity(0.1), in: Capsule())
-                                    .foregroundColor(seg == i ? .white : .primary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
-                .padding(.bottom, 6)
-
+            VStack(spacing: 8) {
+                topRow
+                tabGrid
+                hideRow
+                activeRow
                 if let e = err {
                     Text(e).font(.footnote).foregroundColor(.secondary).padding(.horizontal, 16)
                 }
-
-                List { content }
-                    .listStyle(.plain)
+                if chipTabs.contains(tab) {
+                    ScrollView { chipContent.padding(.horizontal, 14).padding(.bottom, 12) }
+                } else {
+                    List { listContent }.listStyle(.plain)
+                }
             }
-            .searchable(text: $query, prompt: "Filter this list")
+            .padding(.top, 4)
+            .searchable(text: $query, prompt: labelTabs.contains(tab) ? "Search every label" : "Filter this list")
             .navigationTitle("Filters")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .bottomBar) {
-                    Button("Clear all") {
-                        let sort = draft.sort          // the sort belongs to the sort button, keep it
-                        draft = FilterState()
-                        draft.sort = sort
-                    }
-                        .accessibilityIdentifier("filter-clear")
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Apply" + (draft.activeCount > 0 ? " (\(draft.activeCount))" : "")) {
-                        var s = source
-                        s.filter = draft
-                        onApply(s)
-                        dismiss()
-                    }
-                    .accessibilityIdentifier("filter-apply")
-                }
             }
+            .safeAreaInset(edge: .bottom) { bottomBar }
+        }
+        .sheet(isPresented: $showHide) {
+            NavigationStack {
+                ScrollView { ExcludePresetBox().padding(.top, 8) }
+                    .navigationTitle("Hide everywhere")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showHide = false } } }
+            }
+            .presentationDetents([.medium, .large])
         }
         .task {
             await groups.load()
             await catalog.load(v3: source.v3)
+            await hideStore.load()
             await mixStore.load()
             do { facets = try await fetchFacets(source) } catch { err = "Counts: " + error.localizedDescription }
             loading = false
         }
     }
 
-    // MARK: segments
+    // MARK: top: favorites / untagged pills + match all / any on one line
 
+    private var topRow: some View {
+        HStack(spacing: 6) {
+            pill("Favorites", on: draft.fav) { draft.fav.toggle() }
+                .accessibilityIdentifier("filter-fav")
+            pill("Untagged", on: draft.untagged) { draft.untagged.toggle() }
+                .accessibilityIdentifier("filter-untagged")
+            Spacer()
+            Picker("Match", selection: $draft.labelOr) {
+                Text("All").tag(false)
+                Text("Any").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 110)
+            .disabled(draft.include.count < 2)
+            .opacity(draft.include.count < 2 ? 0.45 : 1)
+            .accessibilityIdentifier("filter-label-mode")
+        }
+        .padding(.horizontal, 14)
+    }
+
+    private func pill(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.footnote.weight(.semibold))
+                .padding(.horizontal, 11).padding(.vertical, 6)
+                .background(on ? Color.accentColor : Color.white.opacity(0.1), in: Capsule())
+                .foregroundColor(on ? .white : .primary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: every category on screen: 3 rows of 5, badge = picks in that tab
+
+    private var tabGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 5) {
+            ForEach(tabs, id: \.self) { t in
+                Button { tab = t } label: {
+                    Text(t).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity).padding(.vertical, 7)
+                        .background(tab == t ? Color.white.opacity(0.9) : Color.white.opacity(0.09),
+                                    in: RoundedRectangle(cornerRadius: 8))
+                        .foregroundColor(tab == t ? .black : .primary)
+                        .overlay(alignment: .topTrailing) {
+                            let n = badge(t)
+                            if n > 0 {
+                                Text("\(n)").font(.caption2.weight(.bold)).foregroundColor(.white)
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(Color.accentColor, in: Capsule())
+                                    .offset(x: 3, y: -5)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("filter-tab-" + t)
+            }
+        }
+        .padding(.horizontal, 14)
+    }
+
+    private var hideRow: some View {
+        Button { showHide = true } label: {
+            HStack {
+                Image(systemName: "eye.slash")
+                Text("Hide everywhere: \(hideStore.presets.filter { $0.on }.count) of \(hideStore.presets.count) presets on")
+                Spacer()
+                Text("edit").foregroundColor(.accentColor)
+                Image(systemName: "chevron.right").font(.caption)
+            }
+            .font(.footnote).foregroundColor(.secondary)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .accessibilityIdentifier("filter-hide")
+    }
+
+    /// What is picked right now, across every tab; tap one to drop it.
     @ViewBuilder
-    private var content: some View {
-        switch seg {
-        case 0: tagsContent
-        case 1: multiList(facets.chars, \.chars)
-        case 2: multiList(facets.series, \.series)
-        case 3: mixList
-        case 4: multiList(facets.chunks, \.chunks)
-        case 5: multiList(facets.styles, \.styles)
-        case 6: quickTagContent
-        case 7: textContent
-        case 8: datesContent
-        default: sectionContent(segs[seg])
+    private var activeRow: some View {
+        let inc = draft.include, exc = draft.exclude
+        if !inc.isEmpty || !exc.isEmpty {
+            WrapLayout(spacing: 4) {
+                ForEach(inc, id: \.self) { n in
+                    miniChip("+ " + n, Color(red: 0.12, green: 0.37, blue: 0.18)) { draft.include.removeAll { $0 == n } }
+                }
+                ForEach(exc, id: \.self) { n in
+                    miniChip("- " + n, Color(red: 0.48, green: 0.14, blue: 0.14)) { draft.exclude.removeAll { $0 == n } }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
         }
     }
 
-    private func badge(_ i: Int) -> String {
-        let n: Int
-        switch i {
-        case 0: n = draft.include.count + draft.exclude.count
-        case 1: n = draft.chars.count
-        case 2: n = draft.series.count
-        case 3: n = draft.mixes.count
-        case 4: n = draft.chunks.count
-        case 5: n = draft.styles.count
-        case 6: n = draft.qt.count + draft.qtExclude.count
-        case 7: n = draft.pids.count + (draft.nameq.isEmpty ? 0 : 1) + (draft.hashq.isEmpty ? 0 : 1)
-        case 8: n = (draft.dateFrom.isEmpty ? 0 : 1) + (draft.dateTo.isEmpty ? 0 : 1)
-        default:
-            let set = Set(groups.tabs.first { $0.0 == segs[i] }?.1 ?? [])
-            n = draft.include.filter { set.contains($0) }.count + draft.exclude.filter { set.contains($0) }.count
+    private func miniChip(_ t: String, _ c: Color, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(t + "  ✕").font(.caption2.weight(.semibold)).lineLimit(1)
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(c, in: Capsule()).foregroundColor(.white)
         }
-        return n > 0 ? " \(n)" : ""
+        .buttonStyle(.plain)
     }
 
-    // MARK: tags (tri-state, split into pose labels and meta labels)
+    private var bottomBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                let sort = draft.sort          // the sort belongs to the sort button, keep it
+                draft = FilterState()
+                draft.sort = sort
+            } label: {
+                Text("Clear").frame(maxWidth: .infinity).padding(.vertical, 12)
+                    .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("filter-clear")
+            Button {
+                var s = source
+                s.filter = draft
+                onApply(s)
+                dismiss()
+            } label: {
+                Text("Apply" + (draft.activeCount > 0 ? " (\(draft.activeCount))" : ""))
+                    .font(.body.weight(.semibold)).foregroundColor(.white)
+                    .frame(maxWidth: .infinity).padding(.vertical, 12)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .layoutPriority(1)
+            .accessibilityIdentifier("filter-apply")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.ultraThinMaterial)
+    }
 
-    private var tagNames: [(String, Int)] {
+    // MARK: badges
+
+    private func badge(_ t: String) -> Int {
+        switch t {
+        case "Pose": return labelPicks(poseNames(all: true))
+        case "Meta": return labelPicks(metaNames(all: true))
+        case "Style": return draft.styles.count
+        case "Chars": return draft.chars.count
+        case "Series": return draft.series.count
+        case "Mixes": return draft.mixes.count
+        case "Chunks": return draft.chunks.count
+        case "Quick": return draft.qt.count + draft.qtExclude.count
+        case "Text": return draft.pids.count + (draft.nameq.isEmpty ? 0 : 1) + (draft.hashq.isEmpty ? 0 : 1)
+        case "Dates": return (draft.dateFrom.isEmpty ? 0 : 1) + (draft.dateTo.isEmpty ? 0 : 1)
+        default: return labelPicks(sectionNames(t))
+        }
+    }
+
+    private func labelPicks(_ names: [String]) -> Int {
+        let s = Set(names)
+        return draft.include.filter { s.contains($0) }.count + draft.exclude.filter { s.contains($0) }.count
+    }
+
+    // MARK: label sources
+
+    /// label -> count in this view (falls back to the catalog with 0), styles left out
+    private var labelCounts: [String: Int] {
         var counts = facets.labels
         if counts.isEmpty { for n in catalog.names { counts[n] = 0 } }
-        // selected tags always stay visible even if the current facets no longer count them
         for n in draft.include + draft.exclude where counts[n] == nil { counts[n] = 0 }
-        let styleSet = Set(facets.styles.keys)
-        let all = counts.filter { !styleSet.contains($0.key) }
+        for s in facets.styles.keys { counts[s] = nil }
+        return counts
+    }
+
+    private var sectionSet: Set<String> {
+        Set(groups.tabs.filter { sectionOf.values.contains($0.0) }.flatMap { $0.1 })
+    }
+
+    private func sorted(_ names: [String]) -> [String] {
+        let c = labelCounts
+        return names.sorted { (c[$0] ?? 0) != (c[$1] ?? 0) ? (c[$0] ?? 0) > (c[$1] ?? 0) : $0 < $1 }
+    }
+
+    private func poseNames(all: Bool = false) -> [String] {
+        let sec = sectionSet
+        return sorted(labelCounts.keys.filter { !sec.contains($0) && !catalog.isMeta($0) })
+    }
+
+    private func metaNames(all: Bool = false) -> [String] {
+        let sec = sectionSet
+        return sorted(labelCounts.keys.filter { !sec.contains($0) && catalog.isMeta($0) })
+    }
+
+    private func sectionNames(_ t: String) -> [String] {
+        let names = groups.tabs.first { $0.0 == (sectionOf[t] ?? t) }?.1 ?? []
+        let c = facets.labels
+        return names.filter { (c[$0] ?? 0) > 0 || draft.include.contains($0) || draft.exclude.contains($0) }
+    }
+
+    // MARK: chip tabs
+
+    @ViewBuilder
+    private var chipContent: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
-        let filtered = q.isEmpty ? all : all.filter { $0.key.localizedCaseInsensitiveContains(q) }
-        return filtered.map { ($0.key, $0.value) }.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
-    }
-
-    @ViewBuilder
-    private var tagsContent: some View {
-        Section { ExcludePresetBox().listRowInsets(EdgeInsets()) }
-        let inSections = Set(groups.tabs.filter { ["Inpaint", "Framing", "Male", "Body", "Scene"].contains($0.0) }
-            .flatMap { $0.1 })
-        let tags = tagNames.filter { !inSections.contains($0.0) }
-        let pose = tags.filter { !catalog.isMeta($0.0) }
-        let meta = tags.filter { catalog.isMeta($0.0) }
-        if loading && tags.isEmpty {
-            ProgressView()
-        }
-        if !pose.isEmpty {
-            Section("Pose labels (tap: include, X: exclude)") {
-                ForEach(pose, id: \.0) { t in tagRow(t.0, t.1) }
-            }
-        }
-        if !meta.isEmpty {
-            Section("Meta labels (tap: include, X: exclude)") {
-                ForEach(meta, id: \.0) { t in tagRow(t.0, t.1) }
-            }
-        }
-        if !loading && tags.isEmpty {
-            Text("No tags for this view").foregroundColor(.secondary)
-        }
-    }
-
-    private func tagState(_ n: String) -> Int {
-        draft.include.contains(n) ? 1 : (draft.exclude.contains(n) ? 2 : 0)
-    }
-
-    private func tagRow(_ n: String, _ count: Int) -> some View {
-        let st = tagState(n)
-        return HStack(spacing: 10) {
-            Button {
-                draft.exclude.removeAll { $0 == n }
-                if st == 1 { draft.include.removeAll { $0 == n } } else { draft.include.append(n) }
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: st == 1 ? "checkmark.circle.fill" : "circle")
-                        .foregroundColor(st == 1 ? .green : .secondary)
-                    Text(n).strikethrough(st == 2)
-                    Spacer()
-                    if count > 0 { Text(count.formatted()).font(.footnote).foregroundColor(.secondary) }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("tag-" + n)
-            .contextMenu {
-                Button { Task { await hideStore.hide("label", n) } } label: { Label("Hide everywhere", systemImage: "eye.slash") }
-            }
-            Button {
-                draft.include.removeAll { $0 == n }
-                if st == 2 { draft.exclude.removeAll { $0 == n } } else { draft.exclude.append(n) }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
-                    .frame(width: 34, height: 34)
-                    .background(st == 2 ? Color(red: 0.63, green: 0.15, blue: 0.15) : Color.white.opacity(0.1), in: Circle())
-                    .foregroundColor(st == 2 ? .white : .secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("tagx-" + n)
-        }
-    }
-
-    // MARK: label section tabs (Inpaint / Framing / Male / Body / Scene), same include / exclude rows
-
-    @ViewBuilder
-    private func sectionContent(_ title: String) -> some View {
-        let names = (groups.tabs.first { $0.0 == title }?.1 ?? [])
-            .filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
-        if title == "Inpaint" {
-            let all = groups.inpaintNeeded
-            let on = !all.isEmpty && all.allSatisfy { draft.exclude.contains($0) }
-            Toggle("Exclude all inpaint needed", isOn: Binding(get: { on }, set: { v in
-                draft.include.removeAll { all.contains($0) }
-                draft.exclude.removeAll { all.contains($0) }
-                if v { draft.exclude += all }
-            }))
-            .accessibilityIdentifier("filter-exclude-inpaint")
-        }
-        let shown = names.filter { (facets.labels[$0] ?? 0) > 0 || draft.include.contains($0) || draft.exclude.contains($0) }
-        if shown.isEmpty { Text(loading ? "Loading..." : "None of these in this view").foregroundColor(.secondary) }
-        ForEach(shown, id: \.self) { n in tagRow(n, facets.labels[n] ?? 0) }
-    }
-
-    // MARK: quick tags (include / exclude) and text filters
-
-    @ViewBuilder
-    private var quickTagContent: some View {
-        Section("Quick tags (tap: must have, X: must not have)") {
-            ForEach(QuickTags.all, id: \.key) { q in
-                HStack(spacing: 10) {
-                    Button {
-                        draft.qtExclude.removeAll { $0 == q.key }
-                        if let i = draft.qt.firstIndex(of: q.key) { draft.qt.remove(at: i) } else { draft.qt.append(q.key) }
-                    } label: {
-                        HStack {
-                            Image(systemName: draft.qt.contains(q.key) ? "checkmark.circle.fill" : "circle")
-                                .foregroundColor(draft.qt.contains(q.key) ? .green : .secondary)
-                            Text(q.title).strikethrough(draft.qtExclude.contains(q.key))
-                            Spacer()
-                        }.contentShape(Rectangle())
+        if labelTabs.contains(tab) && !q.isEmpty {
+            // search covers every label tab at once
+            let hits = sorted(Array(Set(poseNames() + metaNames() + sectionOf.keys.flatMap { sectionNames($0) }))
+                .filter { $0.localizedCaseInsensitiveContains(q) })
+            chipCloud(hits.map { labelChip($0) }, empty: "No label matches")
+        } else {
+            switch tab {
+            case "Pose": chipCloud(poseNames().map { labelChip($0) }, empty: loading ? "Loading..." : "No tags for this view")
+            case "Meta": chipCloud(metaNames().map { labelChip($0) }, empty: loading ? "Loading..." : "No meta labels here")
+            case "Style":
+                let rows = facetRows(facets.styles, \.styles)
+                chipCloud(rows.map { r in
+                    ChipSpec(id: "style-" + r.key, title: r.key, count: r.value,
+                             state: draft.styles.contains(r.key) ? 1 : 0, hideKind: "label") {
+                        if let i = draft.styles.firstIndex(of: r.key) { draft.styles.remove(at: i) } else { draft.styles.append(r.key) }
                     }
-                    .buttonStyle(.plain)
-                    Button {
-                        draft.qt.removeAll { $0 == q.key }
-                        if let i = draft.qtExclude.firstIndex(of: q.key) { draft.qtExclude.remove(at: i) } else { draft.qtExclude.append(q.key) }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .bold))
-                            .frame(width: 34, height: 34)
-                            .background(draft.qtExclude.contains(q.key) ? Color(red: 0.63, green: 0.15, blue: 0.15) : Color.white.opacity(0.1), in: Circle())
-                            .foregroundColor(draft.qtExclude.contains(q.key) ? .white : .secondary)
+                }, empty: loading ? "Loading..." : "No styles here")
+            case "Quick":
+                chipCloud(QuickTags.all.map { q in
+                    ChipSpec(id: "qt-" + q.key, title: q.title, count: 0,
+                             state: draft.qt.contains(q.key) ? 1 : (draft.qtExclude.contains(q.key) ? 2 : 0), hideKind: nil) {
+                        if draft.qt.contains(q.key) {
+                            draft.qt.removeAll { $0 == q.key }; draft.qtExclude.append(q.key)
+                        } else if draft.qtExclude.contains(q.key) {
+                            draft.qtExclude.removeAll { $0 == q.key }
+                        } else { draft.qt.append(q.key) }
                     }
-                    .buttonStyle(.plain)
+                }, empty: "")
+            default:
+                VStack(alignment: .leading, spacing: 10) {
+                    if tab == "Inpaint" {
+                        let all = groups.inpaintNeeded
+                        let on = !all.isEmpty && all.allSatisfy { draft.exclude.contains($0) }
+                        Toggle("Exclude all inpaint needed", isOn: Binding(get: { on }, set: { v in
+                            draft.include.removeAll { all.contains($0) }
+                            draft.exclude.removeAll { all.contains($0) }
+                            if v { draft.exclude += all }
+                        }))
+                        .font(.footnote)
+                        .accessibilityIdentifier("filter-exclude-inpaint")
+                    }
+                    chipCloud(sectionNames(tab).map { labelChip($0) },
+                              empty: loading ? "Loading..." : "None of these in this view")
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private var textContent: some View {
-        Section("Filename contains (all-albums search)") {
-            TextField("text in the filename", text: $draft.nameq)
-                .textInputAutocapitalization(.never).autocorrectionDisabled(true)
-        }
-        Section("Hash contains (all-albums search)") {
-            TextField("part of the signed hash", text: $draft.hashq)
-                .textInputAutocapitalization(.never).autocorrectionDisabled(true)
-        }
-        Section("Prompt ids, comma separated") {
-            TextField("PHXXC0, Q7SCN4", text: Binding(
-                get: { draft.pids.joined(separator: ", ") },
-                set: { draft.pids = $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).uppercased() }.filter { !$0.isEmpty } }))
-                .textInputAutocapitalization(.characters).autocorrectionDisabled(true)
+    private struct ChipSpec: Identifiable {
+        let id: String
+        let title: String
+        let count: Int
+        let state: Int          // 0 off, 1 include, 2 exclude
+        let hideKind: String?
+        let tap: () -> Void
+    }
+
+    /// Tap cycles: off -> include -> exclude -> off (the web's tick, then its X).
+    private func labelChip(_ n: String) -> ChipSpec {
+        let st = draft.include.contains(n) ? 1 : (draft.exclude.contains(n) ? 2 : 0)
+        return ChipSpec(id: "tag-" + n, title: n, count: labelCounts[n] ?? facets.labels[n] ?? 0, state: st, hideKind: "label") {
+            switch st {
+            case 0: draft.exclude.removeAll { $0 == n }; draft.include.append(n)
+            case 1: draft.include.removeAll { $0 == n }; draft.exclude.append(n)
+            default: draft.exclude.removeAll { $0 == n }
+            }
         }
     }
 
-    // MARK: single-select lists (characters, series, chunks, styles, mixes)
+    @ViewBuilder
+    private func chipCloud(_ chips: [ChipSpec], empty: String) -> some View {
+        if chips.isEmpty {
+            if !empty.isEmpty { Text(empty).font(.footnote).foregroundColor(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+        } else {
+            WrapLayout(spacing: 6) {
+                ForEach(chips) { c in chipView(c) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
 
-    private func multiList(_ counts: [String: Int], _ kp: WritableKeyPath<FilterState, [String]>) -> some View {
+    private func chipView(_ c: ChipSpec) -> some View {
+        let bg: Color = c.state == 1 ? Color(red: 0.12, green: 0.37, blue: 0.18)
+            : (c.state == 2 ? Color(red: 0.48, green: 0.14, blue: 0.14) : Color.white.opacity(0.1))
+        return Button(action: c.tap) {
+            HStack(spacing: 5) {
+                Text(c.title).strikethrough(c.state == 2).lineLimit(1)
+                if c.count > 0 { Text(c.count.formatted()).foregroundColor(c.state == 0 ? .secondary : .white.opacity(0.75)) }
+            }
+            .font(.footnote)
+            .padding(.horizontal, 9).padding(.vertical, 6)
+            .background(bg, in: RoundedRectangle(cornerRadius: 8))
+            .foregroundColor(c.state == 0 ? .primary : .white)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(c.id)
+        .accessibilityValue(c.state == 1 ? "include" : (c.state == 2 ? "exclude" : "off"))
+        .contextMenu {
+            if let k = c.hideKind {
+                Button { Task { await hideStore.hide(k, c.title) } } label: { Label("Hide everywhere", systemImage: "eye.slash") }
+            }
+        }
+    }
+
+    // MARK: list tabs (characters, series, mixes, chunks, text, dates)
+
+    @ViewBuilder
+    private var listContent: some View {
+        switch tab {
+        case "Chars": multiList(facets.chars, \.chars)
+        case "Series": multiList(facets.series, \.series)
+        case "Mixes": mixList
+        case "Chunks": multiList(facets.chunks, \.chunks)
+        case "Text": textContent
+        default: datesContent
+        }
+    }
+
+    private func facetRows(_ counts: [String: Int], _ kp: WritableKeyPath<FilterState, [String]>) -> [(key: String, value: Int)] {
         var map = counts
         for n in draft[keyPath: kp] where map[n] == nil { map[n] = 0 }
         let q = query.trimmingCharacters(in: .whitespaces)
-        let rows = map.filter { q.isEmpty || $0.key.localizedCaseInsensitiveContains(q) }
+        return map.filter { q.isEmpty || $0.key.localizedCaseInsensitiveContains(q) }
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            .map { (key: $0.key, value: $0.value) }
+    }
+
+    private func multiList(_ counts: [String: Int], _ kp: WritableKeyPath<FilterState, [String]>) -> some View {
+        let rows = facetRows(counts, kp)
         return Group {
             if rows.isEmpty {
                 Text(loading ? "Loading..." : "Nothing here for this view").foregroundColor(.secondary)
@@ -374,7 +474,23 @@ struct FilterSheet: View {
         }
     }
 
-    // MARK: dates
+    @ViewBuilder
+    private var textContent: some View {
+        Section("Filename contains (all-albums search)") {
+            TextField("text in the filename", text: $draft.nameq)
+                .textInputAutocapitalization(.never).autocorrectionDisabled(true)
+        }
+        Section("Hash contains (all-albums search)") {
+            TextField("part of the signed hash", text: $draft.hashq)
+                .textInputAutocapitalization(.never).autocorrectionDisabled(true)
+        }
+        Section("Prompt ids, comma separated") {
+            TextField("PHXXC0, Q7SCN4", text: Binding(
+                get: { draft.pids.joined(separator: ", ") },
+                set: { draft.pids = $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).uppercased() }.filter { !$0.isEmpty } }))
+                .textInputAutocapitalization(.characters).autocorrectionDisabled(true)
+        }
+    }
 
     @ViewBuilder
     private var datesContent: some View {

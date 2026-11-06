@@ -45,6 +45,19 @@ final class ExcludePresetStore: ObservableObject {
         }
     }
 
+    func isHidden(_ kind: String, _ value: String) -> Bool {
+        editing < presets.count && presets[editing].tags.contains(kind + ":" + value)
+    }
+
+    /// The web drawer's red X: add to the preset being edited, or take it out again.
+    func toggleHide(_ kind: String, _ value: String) async {
+        if presets.isEmpty { presets = [ExcludePreset(name: "Hidden", on: true, tags: [])]; editing = 0 }
+        let t = kind + ":" + value
+        if let i = presets[editing].tags.firstIndex(of: t) { presets[editing].tags.remove(at: i) }
+        else { presets[editing].tags.append(t) }
+        await save()
+    }
+
     /// Red X / "Hide everywhere": add kind:value to the preset being edited.
     func hide(_ kind: String, _ value: String) async {
         if presets.isEmpty { presets = [ExcludePreset(name: "Hidden", on: true, tags: [])]; editing = 0 }
@@ -56,6 +69,77 @@ final class ExcludePresetStore: ObservableObject {
 
 extension Notification.Name {
     static let excludePresetsChanged = Notification.Name("excludePresetsChanged")
+    static let openPosesSidebar = Notification.Name("openPosesSidebar")
+}
+
+// MARK: - Pose labels drawer state (the web's PT): lives in the sidebar's Tags tab, picks apply at once
+
+@MainActor
+final class PosePick: ObservableObject {
+    static let shared = PosePick()
+    static let scopes: [(String, String)] = [("v45", "v4.5"), ("v3", "v3"), ("v5", "v5"), ("all", "All")]
+    @Published var tags: [String] = []
+    @Published var matchAll = false
+    @Published var scope: String = UserDefaults.standard.string(forKey: "posesScope") ?? "v45" {
+        didSet { UserDefaults.standard.set(scope, forKey: "posesScope") }
+    }
+    /// Set by the Albums tab: show this pose view, or nil = no labels left, go back to where you were.
+    var onApply: ((Source?) -> Void)?
+
+    var scopeTitle: String { Self.scopes.first { $0.0 == scope }?.1 ?? scope }
+
+    var source: Source? {
+        guard !tags.isEmpty else { return nil }
+        var s = Source(kind: .posetag, name: tags.joined(separator: matchAll ? " + " : ", ") + " · all albums")
+        s.tags = tags
+        s.scope = scope
+        s.filter.labelOr = !matchAll
+        return s
+    }
+
+    func apply() { onApply?(source) }
+    /// checkbox: add / remove one label
+    func toggle(_ t: String) {
+        if tags.contains(t) { tags.removeAll { $0 == t } } else { tags.append(t) }
+        apply()
+    }
+    /// row tap: only this label (tap the sole pick again to clear)
+    func only(_ t: String) {
+        tags = tags == [t] ? [] : [t]
+        apply()
+    }
+    func clear() { tags = []; apply() }
+}
+
+/// Chips over a pose-labels grid, like the web: the scope chip clears all, a label chip drops that label.
+struct PosePickChips: View {
+    @ObservedObject private var pick = PosePick.shared
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                chip(pick.scopeTitle) { pick.clear() }
+                ForEach(pick.tags, id: \.self) { t in chip(t) { pick.toggle(t) } }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+        }
+        .background(Color(white: 0.07))
+        .accessibilityIdentifier("pose-chips")
+    }
+
+    private func chip(_ t: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(t).lineLimit(1)
+                Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color.white.opacity(0.14), in: Capsule())
+            .foregroundColor(.white)
+        }
+        .buttonStyle(.plain)
+    }
 }
 
 /// Top of the Filters sheet: the hide-everywhere presets with On/Off.
