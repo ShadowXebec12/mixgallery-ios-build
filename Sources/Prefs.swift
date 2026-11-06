@@ -9,7 +9,7 @@ extension Notification.Name {
 
 enum GestureAction: String, CaseIterable, Identifiable {
     case none, share, regen, regenActual, i2i, genSheet, favorite, select, copyName,
-         registerCref, registerVibe, queueJob, promptInfo, labels, zoom
+         registerCref, registerVibe, queueJob, promptInfo, labels, zoom, close
 
     var id: String { rawValue }
 
@@ -30,6 +30,7 @@ enum GestureAction: String, CaseIterable, Identifiable {
         case .promptInfo: return "Prompt info"
         case .labels: return "Labels and quick tags"
         case .zoom: return "Zoom in / out"
+        case .close: return "Close viewer"
         }
     }
 }
@@ -53,7 +54,7 @@ enum ViewerGesture: String, CaseIterable, Identifiable {
     var defaultAction: GestureAction {
         switch self {
         case .doubleTap: return .copyName
-        case .swipeUp: return .promptInfo
+        case .swipeUp: return .close
         case .longPress: return .genSheet
         case .twoFingerTap: return .select
         case .tripleTap: return .none

@@ -804,6 +804,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         case .promptInfo: showPrompt()
         case .labels: showLabels()
         case .zoom: currentPage?.toggleZoom()
+        case .close: closeTapped()
         }
     }
 
@@ -1111,6 +1112,9 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         pager.view.subviews.compactMap { $0 as? UIScrollView }.first
     }
 
+    /// Swipe up closes the viewer too (Settings > gestures > Swipe up = Close viewer, the default).
+    private var upCloses: Bool { ViewerGesture.swipeUp.action == .close }
+
     @objc private func panned(_ g: UIPanGestureRecognizer) {
         guard !closing else { return }
         let t = g.translation(in: view)
@@ -1119,31 +1123,38 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             // a vertical swipe owns the gesture: the pager must not also slide to the next image
             pagerScroll?.isScrollEnabled = false
         case .changed:
-            if t.y >= 0 {
-                // down = dismiss: the viewer follows the finger and fades
-                view.transform = CGAffineTransform(translationX: 0, y: t.y)
-                view.alpha = max(0.35, 1 - t.y / 700)
+            if t.y >= 0 || upCloses {
+                // HashPhotos-style: the image follows the finger and shrinks, the black fades so the
+                // grid behind shows through (fullScreenCover has a clear background)
+                let d = abs(t.y)
+                let s = max(0.55, 1 - d / 900)
+                view.transform = CGAffineTransform(translationX: t.x, y: t.y).scaledBy(x: s, y: s)
+                view.backgroundColor = UIColor.black.withAlphaComponent(max(0, 1 - d / 350))
             } else {
-                // up = action, not dismiss: a short rubber-band nudge, no fade
+                // up runs an action instead: a short rubber-band nudge, no fade
                 view.transform = CGAffineTransform(translationX: 0, y: max(t.y * 0.25, -40))
-                view.alpha = 1
             }
         case .ended, .cancelled, .failed:
             pagerScroll?.isScrollEnabled = true
             let v = g.velocity(in: view)
             let released = g.state == .ended
-            if released && (t.y > 120 || v.y > 1000) {
+            let downClose = t.y > 100 || v.y > 800
+            let upClose = upCloses && (t.y < -100 || v.y < -800)
+            if released && (downClose || upClose) {
                 closing = true
                 setPlaying(false)
-                UIView.animate(withDuration: 0.2, animations: {
-                    self.view.transform = CGAffineTransform(translationX: 0, y: self.view.bounds.height)
+                let dir: CGFloat = upClose ? -1 : 1
+                UIView.animate(withDuration: 0.22, delay: 0, options: .curveEaseOut, animations: {
+                    self.view.transform = CGAffineTransform(translationX: t.x, y: dir * self.view.bounds.height * 0.6)
+                        .scaledBy(x: 0.4, y: 0.4)
+                    self.view.backgroundColor = .clear
                     self.view.alpha = 0
                 }, completion: { _ in self.onClose?() })
             } else {
-                let up = released && (t.y < -60 || v.y < -600)
-                UIView.animate(withDuration: 0.15) {
+                let up = released && !upCloses && (t.y < -60 || v.y < -600)
+                UIView.animate(withDuration: 0.2, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0) {
                     self.view.transform = .identity
-                    self.view.alpha = 1
+                    self.view.backgroundColor = .black
                 }
                 if up { perform(ViewerGesture.swipeUp.action) }
             }
