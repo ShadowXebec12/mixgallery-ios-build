@@ -42,7 +42,11 @@ struct UnlabeledTab: View {
     @State private var tags: [XTag] = []
     @State private var groups: [UnlabeledGroup] = []
     @State private var tag = ""
-    @State private var source = Source(kind: .xalbum, name: "api char gens best riz")
+    @State private var source: Source = {
+        var s = Source(kind: .xalbum, name: UserDefaults.standard.string(forKey: "unlabeledAlbum") ?? "api char gens best riz")
+        s.rated = UserDefaults.standard.string(forKey: "unlabeledRated") ?? "unrated"
+        return s
+    }()
     @State private var err = ""
     @State private var showOptions = false
     @State private var path: [Source] = []

@@ -320,8 +320,10 @@ struct PromptIdScreen: View {
                 }
         }
         // swipe right from the left edge = Back, like a pushed screen
-        .gesture(DragGesture(minimumDistance: 30).onEnded { g in
-            if g.startLocation.x < 30 && g.translation.width > 80 { onBack() }
+        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { g in
+            if g.startLocation.x < 30 && g.translation.width > 80 && abs(g.translation.width) > abs(g.translation.height) * 2 {
+                onBack()
+            }
         })
     }
 }
@@ -904,7 +906,10 @@ struct GridScreen: View {
     private func batchRate(_ n: Int) {
         batch(n == 0 ? "Clear rating" : "Rate \(n)") { r in
             try await API.postJSON("/rate", ["path": r.p, "value": n])
-            await MainActor.run { RatingsStore.shared.setStar(r.p, n) }
+            await MainActor.run {
+                RatingsStore.shared.setStar(r.p, n)
+                if n > 0 { NotificationCenter.default.post(name: .imagesRated, object: nil, userInfo: ["paths": [r.p]]) }
+            }
         }
     }
 
@@ -925,6 +930,7 @@ struct GridScreen: View {
         Task { @MainActor in
             var done: [String] = []
             var failed: [String] = []
+            var changed: [String] = []      // paths where the label really flipped (undo touches only these)
             var i = 0
             while i < paths.count {
                 let chunk = Array(paths[i..<min(i + 100, paths.count)])
@@ -934,13 +940,14 @@ struct GridScreen: View {
                     for p in chunk {
                         if (res[p] as? Bool) ?? true { done.append(p) } else { failed.append(p) }
                     }
+                    for pair in (d["changes"] as? [[String]]) ?? [] where pair.count == 2 { changed.append(pair[0]) }
                 } catch {
                     LabelRetry.shared.enqueue(paths: chunk, labels: [label], op: op, error: error)
                     failed += chunk
                 }
                 i += 100
             }
-            if !done.isEmpty { LabelUndo.shared.record(paths: done, labels: [label], op: op) }
+            if !changed.isEmpty { LabelUndo.shared.record(paths: changed, labels: [label], op: op) }
             removedSinceBatch = 0
             if real && !done.isEmpty {
                 NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": done])

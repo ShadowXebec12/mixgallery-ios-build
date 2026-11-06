@@ -550,8 +550,9 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             var bad = 0
             for (list, op) in [(adds, "add"), (removes, "remove")] where !list.isEmpty {
                 do {
-                    try await API.postJSON("/label_batch", ["paths": [r.p], "labels": list, "op": op])
-                    LabelUndo.shared.record(paths: [r.p], labels: list, op: op)
+                    let d = try await API.postJSON("/label_batch", ["paths": [r.p], "labels": list, "op": op])
+                    let real = ((d["changes"] as? [[String]]) ?? []).compactMap { $0.count == 2 ? $0[1] : nil }
+                    if !real.isEmpty { LabelUndo.shared.record(paths: [r.p], labels: real, op: op) }
                 } catch {
                     bad += list.count
                     LabelRetry.shared.enqueue(paths: [r.p], labels: list, op: op, error: error)
