@@ -59,12 +59,18 @@ final class MixCardsStore: ObservableObject {
     @Published var error: String?
     /// pose-diverse sample order per mix name (GET /mix_covers): front, back, then other poses
     @Published var covers: [String: [Int]] = [:]
+    /// true once /mix_covers answered for the version on screen; cards wait for it, so each cover
+    /// is fetched once instead of first-6 then again in the pose-diverse order
+    @Published var coversReady = false
     /// your mix notes and style tags (GET /mix_tags), key "<version>|<mix name>"
     @Published var notes: [String: MixNote] = [:]
     private var cache: [String: MixCardsFile] = [:]
 
+    func resetCovers() { coversReady = false }
+
     func loadExtras(_ version: String) async {
         if let c = try? await API.get([String: [Int]].self, "/mix_covers", ["v": version]) { covers = c }
+        coversReady = true
         if let t = try? await API.get([String: MixNote].self, "/mix_tags") { notes = t }
     }
 
@@ -74,6 +80,13 @@ final class MixCardsStore: ObservableObject {
     func mosaic(_ m: MixCard) -> [String] {
         guard let order = covers[m.name] else { return Array(m.images.prefix(6)) }
         return order.prefix(6).compactMap { $0 < m.images.count ? m.images[$0] : nil }
+    }
+
+    /// The web's one-request card cover: the server joins the 6 cached thumbs into one webp.
+    func mosaicURL(_ m: MixCard) -> URL? {
+        let ps = mosaic(m)
+        guard coversReady, !ps.isEmpty else { return nil }
+        return API.urlItems("/mosaic", ps.map { ("p", $0) })
     }
 
     static func file(_ version: String) -> String {
@@ -107,6 +120,25 @@ final class MixCardsStore: ObservableObject {
             self.error = error.localizedDescription
             mixes = []
             families = []
+        }
+    }
+}
+
+/// A card cover from /mosaic (one request per card), through the shared memory cache.
+struct MosaicImage: View {
+    let url: URL?
+    @State private var img: UIImage?
+
+    var body: some View {
+        ZStack {
+            Color.white.opacity(0.08)
+            if let img = img { Image(uiImage: img).resizable().scaledToFill() }
+        }
+        .task(id: url) {
+            guard let u = url else { img = nil; return }
+            if let hit = ImageLoader.shared.cached(u) { img = hit; return }
+            img = nil
+            ImageLoader.shared.load(u) { i in img = i }
         }
     }
 }
@@ -146,6 +178,12 @@ struct MixCardsScreen: View {
     @State private var showPager = false
     @State private var editing: MixCard?
     @State private var styleFor: MixCard?
+    // web "Select": pick cards, then tag / style label / mix replace them together
+    @State private var selecting = false
+    @State private var selected = Set<String>()     // "<version>|<mix name>", the /mix_tags key
+    @State private var tagText = ""
+    @State private var prefetchedTo = PrefetchMark()
+    @ObservedObject private var catalog = LabelCatalog.shared
     @ObservedObject private var store = MixCardsStore.shared
     @ObservedObject private var ratings = RatingsStore.shared
 
@@ -195,17 +233,22 @@ struct MixCardsScreen: View {
                         .accessibilityIdentifier("mixcards-test")
                     Toggle("Favs", isOn: $favOnly).toggleStyle(.button).font(.footnote)
                     Toggle(sortByName ? "Name" : "Most used", isOn: $sortByName).toggleStyle(.button).font(.footnote)
+                    Toggle("Select", isOn: $selecting).toggleStyle(.button).font(.footnote)
+                        .accessibilityIdentifier("mixcards-select")
                 }
 
                 if store.loading { ProgressView("Loading mixes...") }
                 if let e = store.error { Text(e).font(.footnote).foregroundColor(.secondary) }
                 if !note.isEmpty { Text(note).font(.footnote).foregroundColor(.secondary) }
-                Text("\(shown.count.formatted()) mixes").font(.caption).foregroundColor(.secondary)
+                let list = shown
+                Text("\(list.count.formatted()) mixes").font(.caption).foregroundColor(.secondary)
                     .accessibilityIdentifier("mixcards-count")
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10, alignment: .top)],
                           alignment: .leading, spacing: 10) {
-                    ForEach(shown) { m in card(m) }
+                    ForEach(Array(list.enumerated()), id: \.element.id) { i, m in
+                        card(m).onAppear { prefetchCovers(list, after: i) }
+                    }
                 }
             }
             .padding(12)
@@ -213,11 +256,16 @@ struct MixCardsScreen: View {
         .searchable(text: $query, prompt: "Search artist or mix text")
         .navigationTitle("Mix cards")
         .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) { if selecting { selectBar } }
+        .onChange(of: selecting) { on in if !on { selected = [] } }
         .task(id: version) {
             family = ""
+            selected = []
+            store.resetCovers()
             await store.load(version)
             await store.loadExtras(version)
             await ratings.refresh()
+            await catalog.load(v3: false)
         }
         .sheet(item: $editing) { m in
             MixNoteSheet(key: noteVer + "|" + m.name, start: store.note(noteVer, m.name)?.note ?? "") {
@@ -252,9 +300,17 @@ struct MixCardsScreen: View {
         let fav = ratings.isFavMix(m.name, v3: isV3)
         return VStack(alignment: .leading, spacing: 4) {
             ZStack(alignment: .topTrailing) {
-                mosaic(m)
+                MosaicImage(url: store.mosaicURL(m))
                     .aspectRatio(1, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay {
+                        if selecting && selected.contains(key(m)) {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(Color.accentColor, lineWidth: 4)
+                            Image(systemName: "checkmark.circle.fill").font(.system(size: 30))
+                                .foregroundColor(.accentColor).background(Circle().fill(.white))
+                        }
+                    }
                 HStack(spacing: 6) {
                     Button { detail = m } label: {
                         Image(systemName: "info").font(.system(size: 13, weight: .semibold))
@@ -292,9 +348,122 @@ struct MixCardsScreen: View {
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
-        .onTapGesture { openImages(m) }
+        .onTapGesture { if selecting { toggleSel(m) } else { openImages(m) } }
+        .onLongPressGesture(minimumDuration: 0.5) {      // phone: long-press a card to start selecting
+            if !selecting { selecting = true }
+            toggleSel(m)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mixcard-" + m.id)
+    }
+
+    // MARK: select mode (web mixBatchBar)
+
+    private func key(_ m: MixCard) -> String { noteVer + "|" + m.name }
+
+    private func toggleSel(_ m: MixCard) {
+        let k = key(m)
+        if selected.contains(k) { selected.remove(k) } else { selected.insert(k) }
+    }
+
+    private var selectedMixes: [MixCard] { store.mixes.filter { selected.contains(key($0)) } }
+
+    private var styleChoices: [String] {
+        let top = ["best riz style", "main styles", "test style", "realistic style",
+                   "AI-generated style", "fellatrix style", "manga style", "riz style"]
+        let low = Set(top.map { $0.lowercased() })
+        let rest = catalog.names.filter { ViewerVC.isStyleLabel($0) && !low.contains($0.lowercased()) }.sorted()
+        return top + rest
+    }
+
+    private var selectBar: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text("\(selected.count) selected").font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("mixsel-count")
+                Spacer()
+                Button("All shown") { for m in shown { selected.insert(key(m)) } }
+                Button("Done") { selecting = false }.font(.body.weight(.semibold))
+            }
+            HStack(spacing: 8) {
+                TextField("tag name", text: $tagText)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled(true)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                Button("Add") { batchTags(remove: false) }.buttonStyle(.borderedProminent)
+                Button("Remove") { batchTags(remove: true) }.buttonStyle(.bordered)
+            }
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(styleChoices, id: \.self) { s in Button(s) { batchStyle(s) } }
+                } label: {
+                    Label("Style label", systemImage: "paintbrush").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                Button { batchReplace() } label: {
+                    Label("Mix replace", systemImage: "arrow.2.squarepath").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .font(.footnote)
+        .padding(12)
+        .background(.ultraThinMaterial)
+    }
+
+    private func batchTags(remove: Bool) {
+        let tags = tagText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !tags.isEmpty, !selected.isEmpty else { note = tags.isEmpty ? "Type a tag name" : "Select mixes first"; return }
+        let keys = Array(selected), n = keys.count
+        Task { @MainActor in
+            do {
+                try await API.postJSON("/mix_tags", ["keys": keys, remove ? "remove" : "add": tags])
+                note = (remove ? "Removed from " : "Tagged ") + "\(n)"
+                await store.loadExtras(version)
+            } catch { note = "Tagging failed: " + error.localizedDescription }
+        }
+    }
+
+    private func batchStyle(_ s: String) {
+        guard !selected.isEmpty else { note = "Select mixes first"; return }
+        let keys = Array(selected), n = keys.count
+        Task { @MainActor in
+            do {
+                try await API.postJSON("/mix_tags", ["keys": keys, "add": [s]])
+                note = "Labeled \(n) \"\(s)\""
+                await store.loadExtras(version)
+            } catch { note = "Style label failed: " + error.localizedDescription }
+        }
+    }
+
+    /// Selective mix replace: each mix goes to its own model's list (v4.5 tab -> v4.5, v5 tab -> v5).
+    private func batchReplace() {
+        let ms = selectedMixes
+        guard !ms.isEmpty else { note = "Select mixes first"; return }
+        guard version != "v3" else { note = "Mix replace is v4.5 / v5 only"; return }
+        let account = version == "v5" ? "v5" : "default"
+        Task { @MainActor in
+            var ok = 0
+            for m in ms {
+                if (try? await API.postJSON("/chargen", ["cmd": "mixfallback", "account": account,
+                                                         "args": ["action": "add", "text": m.block, "name": m.name]])) != nil { ok += 1 }
+            }
+            note = "Added \(ok) of \(ms.count) to selective replace " + (account == "v5" ? "v5" : "v4.5")
+        }
+    }
+
+    /// Load the covers of the next dozen cards before they scroll in (each one once).
+    private func prefetchCovers(_ list: [MixCard], after i: Int) {
+        guard store.coversReady else { return }
+        let sig = version + "|" + String(list.count) + "|" + (list.first?.id ?? "")
+        if prefetchedTo.sig != sig { prefetchedTo.sig = sig; prefetchedTo.upTo = -1 }
+        let end = min(list.count, i + 13)
+        var j = max(i + 1, prefetchedTo.upTo + 1)
+        while j < end {
+            if let u = store.mosaicURL(list[j]) { ImageLoader.shared.prefetch(u) }
+            j += 1
+        }
+        prefetchedTo.upTo = max(prefetchedTo.upTo, end - 1)
     }
 
     /// 3x2 mosaic of pose-diverse samples (one image while the order is loading).
@@ -542,4 +711,10 @@ struct MixDetailSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
     }
+}
+
+/// How far ahead the mix card covers were already asked for (a class, so updating it never redraws).
+final class PrefetchMark {
+    var sig = ""
+    var upTo = -1
 }

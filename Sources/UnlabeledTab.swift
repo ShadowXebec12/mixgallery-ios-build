@@ -33,8 +33,9 @@ struct XTagsResponse: Decodable {
     let tags: [XTag]
 }
 
-/// The web gallery's Unlabeled tab: opens straight into the image grid of one folder album.
-/// Album picker + rating + pose dropdowns on top; the old classifier groups are in the Pose menu.
+/// The web gallery's Unlabeled tab: opens on a grid of the folder albums (API / Ditto 4.5 / Ditto v5 /
+/// more); tapping one opens its images with the album, rating and pose dropdowns on top. The old
+/// classifier groups are in the Pose menu.
 struct UnlabeledTab: View {
     @AppStorage("unlabeledAlbum") private var albumName = "api char gens best riz"
     @AppStorage("unlabeledRated") private var rated = "unrated"
@@ -50,25 +51,82 @@ struct UnlabeledTab: View {
     @State private var err = ""
     @State private var showOptions = false
     @State private var path: [Source] = []
+    @State private var showAlbum = false
 
     private static let tabTitles: [(String, String)] = [("api", "API"), ("d45", "Ditto 4.5"), ("v5", "Ditto v5")]
 
     var body: some View {
         NavigationStack(path: $path) {
-            VStack(spacing: 0) {
-                bar
-                if !err.isEmpty {
-                    Text(err).font(.footnote).foregroundColor(.red).padding(.horizontal)
-                }
-                SourceView(source: $source)
-            }
-            .navigationDestination(for: Source.self) { s in PushedSource(source: s) }
+            albumGrid
+                .navigationTitle("Unlabeled")
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationDestination(isPresented: $showAlbum) { albumScreen }
+                .navigationDestination(for: Source.self) { s in PushedSource(source: s) }
         }
         .task { await loadAlbums() }
         .onChange(of: albumName) { _ in tag = ""; rebuild(); Task { await loadTags() } }
         .onChange(of: rated) { _ in rebuild(); Task { await loadTags() } }
         .onChange(of: tag) { _ in rebuild() }
         .sheet(isPresented: $showOptions) { XAlbumOptionsSheet() }
+    }
+
+    /// One folder album's images, with the album / rating / pose bar on top.
+    private var albumScreen: some View {
+        VStack(spacing: 0) {
+            bar
+            if !err.isEmpty {
+                Text(err).font(.footnote).foregroundColor(.red).padding(.horizontal)
+            }
+            SourceView(source: $source)
+        }
+    }
+
+    /// Start screen: every folder album as a card (sample + count), grouped like the web's tabs.
+    private var albumGrid: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if !err.isEmpty { Text(err).font(.footnote).foregroundColor(.red) }
+                if albums.isEmpty && err.isEmpty { ProgressView().frame(maxWidth: .infinity) }
+                let known = Set(Self.tabTitles.map { $0.0 })
+                ForEach(Self.tabTitles, id: \.0) { t in
+                    albumSection(t.1, albums.filter { ($0.tab ?? "more") == t.0 })
+                }
+                albumSection("More folders", albums.filter { !known.contains($0.tab ?? "more") })
+            }
+            .padding(12)
+        }
+    }
+
+    @ViewBuilder
+    private func albumSection(_ title: String, _ list: [XAlbum]) -> some View {
+        if !list.isEmpty {
+            Text(title).font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                ForEach(list) { a in
+                    Button { open(a) } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            PathThumb(path: a.sample)
+                                .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                                .frame(maxWidth: .infinity)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            Text(a.sub ?? a.pose).font(.caption.weight(.semibold)).lineLimit(1)
+                            Text(a.count.formatted() + " images").font(.caption2).foregroundColor(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("xa-card-" + a.pose)
+                }
+            }
+        }
+    }
+
+    private func open(_ a: XAlbum) {
+        if albumName != a.pose {
+            albumName = a.pose      // onChange rebuilds the source and reloads the pose tags
+        } else {
+            rebuild()
+        }
+        showAlbum = true
     }
 
     private func rebuild() {
