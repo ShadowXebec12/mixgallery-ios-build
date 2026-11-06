@@ -345,8 +345,13 @@ enum SessionState {
         (UserDefaults.standard.dictionary(forKey: anchorKey) as? [String: String])?[key(source)]
     }
 
+    /// One spot per album / label / pose view, not per filter: adding or removing a filter (the x on
+    /// a tag) keeps your place instead of jumping to the top. Global search keeps its filters, since
+    /// there the filter is the whole view.
     private static func key(_ s: Source) -> String {
-        guard let d = try? JSONEncoder().encode(s.identityIgnoringSort) else { return s.title }
+        var k = s.identityIgnoringSort
+        if k.kind != .global { k.filter = FilterState() }
+        guard let d = try? JSONEncoder().encode(k) else { return s.title }
         return String(decoding: d, as: UTF8.self)
     }
 }
