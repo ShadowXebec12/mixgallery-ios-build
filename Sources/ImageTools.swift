@@ -8,8 +8,8 @@ enum Chargen {
     @discardableResult
     static func send(_ cmd: String, _ args: [String: Any] = [:], account: String? = nil) async throws -> [String: Any] {
         var body: [String: Any] = ["cmd": cmd, "args": args]
-        let acct = account ?? Prefs.account
-        if acct != "default" { body["account"] = acct }
+        // an explicit account always goes along (also "default" = v4.5); otherwise Settings decides
+        if let a = account { body["account"] = a } else if Prefs.account != "default" { body["account"] = Prefs.account }
         return try await API.postJSON("/chargen", body, timeout: 120)
     }
 

@@ -45,6 +45,15 @@ struct GenOptions: Equatable, Codable {
     var crefMode: String = GenDefaults.crefMode
     var crefStrength: Double = GenDefaults.crefStrength
     var crefFidelity: Double = GenDefaults.crefFidelity
+    // per-gen extras (same fields the phone Shortcut / Discord preset path sends to /regen)
+    var model = "source"          // source | v4.5 | v5
+    var vibe = false              // this image as vibe transfer
+    var vibeStrength: Double = 0.6
+    var minimal = false           // only the character and mix change
+    var extraUC = ""              // appended to the source UC for this gen
+    var extraTags = ""
+    var extraTarget = "main"      // main | female | male
+    var count = 1                 // N gens of this image (char gen's own repeat)
 
     private func f2(_ v: Double) -> String { String(format: "%.2f", v) }
 
@@ -70,6 +79,15 @@ struct GenOptions: Equatable, Codable {
     func bodies(path: String, pose: String) -> [[String: Any]] {
         var base: [String: Any] = ["p": path, "pose": pose]
         if !mixId.isEmpty { base["mix_id"] = mixId }
+        if model != "source" { base["model"] = model }
+        if vibe { base["vibe"] = 1; base["vibe_strength"] = f2(vibeStrength) }
+        if minimal { base["minimal"] = 1 }
+        if !extraUC.trimmingCharacters(in: .whitespaces).isEmpty { base["uc"] = extraUC }
+        if !extraTags.trimmingCharacters(in: .whitespaces).isEmpty {
+            base["extra_tags"] = extraTags
+            base["extra_tags_target"] = extraTarget
+        }
+        if count > 1 { base["count"] = String(count) }
         func withChar(_ b: [String: Any]) -> [String: Any] {
             var o = b
             if !char.isEmpty {
@@ -206,12 +224,73 @@ struct GenSheet: View {
     @State private var roster: [String] = []
     @State private var rosterFilter = ""
     @State private var sending = false
+    @State private var tab = "Basic"
+    @State private var lastResult = ""
+    @State private var showPresets = false
     @StateObject private var mixStore = MixStore.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
+            VStack(spacing: 0) {
+                Picker("Tab", selection: $tab) {
+                    ForEach(["Basic", "UC / Negs", "Template", "Cards"], id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .accessibilityIdentifier("gen-tabs")
+                switch tab {
+                case "UC / Negs": GenUCTab()
+                case "Template": GenTemplateTab()
+                case "Cards": GenCardsTab()
+                default: basicForm
+                }
+            }
+            .navigationTitle("Generate")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(lastResult.isEmpty ? "Cancel" : "Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(sending ? "Sending..." : "Start") { start() }
+                        .disabled(sending || (opts.preset == .perChar && opts.chars.isEmpty))
+                        .accessibilityIdentifier("gen-start")
+                }
+            }
+            .sheet(isPresented: $showCharPicker) {
+                MultiCharPicker(title: "Regen as character", picked: .constant([]),
+                                onSingle: { name in opts.char = name; opts.charVerbatim = false })
+            }
+            .sheet(isPresented: $showMixPicker) {
+                MixPickerSheet(onPick: { id in opts.mixId = id })
+            }
+            .sheet(isPresented: $showPresets) {
+                PresetPickerSheet { name in
+                    let paths = rows.map { $0.p }
+                    Task { @MainActor in lastResult = await GenService.sendPresetBatch(paths: paths, preset: name) }
+                }
+            }
+        }
+        .task {
+            await mixStore.load()
+            var names: [String] = []
+            if let c = try? await API.get(CrefsResponse.self, "/crefs") { names += c.chars.map { $0.name } }
+            if let g = try? await API.get(GenCharsResponse.self, "/genchars") {
+                names += g.all.filter { !$0.lowercased().hasPrefix("custom char") }
+            }
+            var seen = Set<String>()
+            roster = names.filter { seen.insert($0.lowercased()).inserted }
+        }
+    }
+
+    private var basicForm: some View {
             Form {
+                if !lastResult.isEmpty {
+                    Section { Text(lastResult).font(.footnote).accessibilityIdentifier("gen-result") }
+                }
+                Section {
+                    Button("Use Discord preset...") { showPresets = true }
+                        .accessibilityIdentifier("gen-preset")
+                }
                 if let last = GenOptions.last, GenOptions.Preset.available(v3: v3).contains(last.preset) {
                     Section {
                         Button("Use last settings: " + last.summary) { opts = last }
@@ -294,6 +373,38 @@ struct GenSheet: View {
                         Toggle("Use the base image as character reference", isOn: $opts.cref)
                     }
                 }
+                Section {
+                    Picker("Model", selection: $opts.model) {
+                        Text("Same as source").tag("source")
+                        Text("v4.5").tag("v4.5")
+                        Text("v5").tag("v5")
+                    }
+                    if !v3 {
+                        Toggle("This image as vibe", isOn: $opts.vibe)
+                        if opts.vibe {
+                            VStack(alignment: .leading) {
+                                Text("Vibe strength " + String(format: "%.2f", opts.vibeStrength)).font(.footnote)
+                                Slider(value: $opts.vibeStrength, in: 0...1, step: 0.05)
+                            }
+                        }
+                    }
+                    Toggle("Minimal (only character and mix change)", isOn: $opts.minimal)
+                    Stepper("Repeat: \(opts.count)", value: $opts.count, in: 1...10)
+                } header: {
+                    Text("This gen only")
+                }
+                Section("Extra for this gen") {
+                    TextField("extra UC (appended to the source UC)", text: $opts.extraUC, axis: .vertical)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled(true)
+                    TextField("extra tags", text: $opts.extraTags, axis: .vertical)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled(true)
+                    Picker("Tags go to", selection: $opts.extraTarget) {
+                        Text("Main").tag("main")
+                        Text("Female box").tag("female")
+                        Text("Male box").tag("male")
+                    }
+                    .pickerStyle(.segmented)
+                }
                 if opts.preset == .charRef || (opts.preset == .i2iRef && opts.cref) {
                     Section("Reference settings") {
                         Picker("Mode", selection: $opts.crefMode) {
@@ -310,34 +421,6 @@ struct GenSheet: View {
                     }
                 }
             }
-            .navigationTitle("Generate")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(sending ? "Sending..." : "Start") { start() }
-                        .disabled(sending || (opts.preset == .perChar && opts.chars.isEmpty))
-                        .accessibilityIdentifier("gen-start")
-                }
-            }
-            .sheet(isPresented: $showCharPicker) {
-                MultiCharPicker(title: "Regen as character", picked: .constant([]),
-                                onSingle: { name in opts.char = name; opts.charVerbatim = false })
-            }
-            .sheet(isPresented: $showMixPicker) {
-                MixPickerSheet(onPick: { id in opts.mixId = id })
-            }
-        }
-        .task {
-            await mixStore.load()
-            var names: [String] = []
-            if let c = try? await API.get(CrefsResponse.self, "/crefs") { names += c.chars.map { $0.name } }
-            if let g = try? await API.get(GenCharsResponse.self, "/genchars") {
-                names += g.all.filter { !$0.lowercased().hasPrefix("custom char") }
-            }
-            var seen = Set<String>()
-            roster = names.filter { seen.insert($0.lowercased()).inserted }
-        }
     }
 
     private func start() {
@@ -349,7 +432,8 @@ struct GenSheet: View {
             let msg = await GenService.send(rows: rows, pose: pose, opts: o)
             sending = false
             onDone(msg)
-            dismiss()
+            // the page stays open (#35): the result shows at the top, Done closes it
+            lastResult = msg
         }
     }
 }

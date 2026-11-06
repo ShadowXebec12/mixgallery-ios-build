@@ -33,6 +33,18 @@ struct MixCard: Decodable, Identifiable, Hashable {
     }
 }
 
+struct MixNote: Decodable, Hashable {
+    var tags: [String]
+    var note: String
+
+    enum K: String, CodingKey { case tags, note }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        tags = (try? c.decode([String].self, forKey: .tags)) ?? []
+        note = (try? c.decode(String.self, forKey: .note)) ?? ""
+    }
+}
+
 struct MixCardsFile: Decodable {
     let mixes: [MixCard]
     let families: [String]?
@@ -45,7 +57,24 @@ final class MixCardsStore: ObservableObject {
     @Published var families: [String] = []
     @Published var loading = false
     @Published var error: String?
+    /// pose-diverse sample order per mix name (GET /mix_covers): front, back, then other poses
+    @Published var covers: [String: [Int]] = [:]
+    /// your mix notes and style tags (GET /mix_tags), key "<version>|<mix name>"
+    @Published var notes: [String: MixNote] = [:]
     private var cache: [String: MixCardsFile] = [:]
+
+    func loadExtras(_ version: String) async {
+        if let c = try? await API.get([String: [Int]].self, "/mix_covers", ["v": version]) { covers = c }
+        if let t = try? await API.get([String: MixNote].self, "/mix_tags") { notes = t }
+    }
+
+    func note(_ version: String, _ name: String) -> MixNote? { notes[version + "|" + name] }
+
+    /// Up to 6 images for the 3x2 card mosaic, in the server's pose-diverse order.
+    func mosaic(_ m: MixCard) -> [String] {
+        guard let order = covers[m.name] else { return Array(m.images.prefix(6)) }
+        return order.prefix(6).compactMap { $0 < m.images.count ? m.images[$0] : nil }
+    }
 
     static func file(_ version: String) -> String {
         switch version {
@@ -115,10 +144,14 @@ struct MixCardsScreen: View {
     @State private var pagerMixes: [MixCard] = []
     @State private var pagerStart = 0
     @State private var showPager = false
+    @State private var editing: MixCard?
+    @State private var styleFor: MixCard?
     @ObservedObject private var store = MixCardsStore.shared
     @ObservedObject private var ratings = RatingsStore.shared
 
     private var isV3: Bool { version == "v3" }
+    /// /mix_tags keys say v4.5 where the card picker says v45
+    private var noteVer: String { version == "v45" ? "v4.5" : version }
 
     private var shown: [MixCard] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -126,7 +159,11 @@ struct MixCardsScreen: View {
             if m.test != testOnly { return false }
             if !family.isEmpty && m.family != family { return false }
             if favOnly && !ratings.isFavMix(m.name, v3: isV3) { return false }
-            if !q.isEmpty && !(m.name.lowercased().contains(q) || m.block.lowercased().contains(q) || m.id.lowercased().contains(q)) { return false }
+            // search covers your mix notes and tags too (#56)
+            let n = store.note(noteVer, m.name)
+            let extra = ((n?.note ?? "") + " " + (n?.tags.joined(separator: " ") ?? "")).lowercased()
+            if !q.isEmpty && !(m.name.lowercased().contains(q) || m.block.lowercased().contains(q) || m.id.lowercased().contains(q)
+                               || extra.contains(q)) { return false }
             return true
         }
         if sortByName { list.sort { $0.name.localizedCompare($1.name) == .orderedAscending } }
@@ -179,7 +216,18 @@ struct MixCardsScreen: View {
         .task(id: version) {
             family = ""
             await store.load(version)
+            await store.loadExtras(version)
             await ratings.refresh()
+        }
+        .sheet(item: $editing) { m in
+            MixNoteSheet(key: noteVer + "|" + m.name, start: store.note(noteVer, m.name)?.note ?? "") {
+                Task { await store.loadExtras(version) }
+            }
+        }
+        .sheet(item: $styleFor) { m in
+            MixStyleSheet(key: noteVer + "|" + m.name, have: store.note(noteVer, m.name)?.tags ?? []) {
+                Task { await store.loadExtras(version) }
+            }
         }
         .sheet(item: $detail) { m in
             MixDetailSheet(mix: m, isV3: isV3) { s in
@@ -204,7 +252,7 @@ struct MixCardsScreen: View {
         let fav = ratings.isFavMix(m.name, v3: isV3)
         return VStack(alignment: .leading, spacing: 4) {
             ZStack(alignment: .topTrailing) {
-                PathThumb(path: m.images.first)
+                mosaic(m)
                     .aspectRatio(1, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 HStack(spacing: 6) {
@@ -225,6 +273,7 @@ struct MixCardsScreen: View {
                             .frame(width: 28, height: 28).background(Color.black.opacity(0.6), in: Circle())
                     }
                     .accessibilityLabel(fav ? "Remove favorite" : "Favorite")
+                    moreMenu(m)
                 }
                 .buttonStyle(.plain)
                 .padding(6)
@@ -236,12 +285,63 @@ struct MixCardsScreen: View {
                 .frame(height: 30, alignment: .topLeading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("\(m.count.formatted()) imgs · \(m.images.count) samples").font(.caption2).foregroundColor(.secondary)
+            if let n = store.note(noteVer, m.name), !(n.note.isEmpty && n.tags.isEmpty) {
+                Text(([n.note] + n.tags).filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption2).foregroundColor(.blue).lineLimit(1)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
         .onTapGesture { openImages(m) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mixcard-" + m.id)
+    }
+
+    /// 3x2 mosaic of pose-diverse samples (one image while the order is loading).
+    private func mosaic(_ m: MixCard) -> some View {
+        let imgs = store.mosaic(m)
+        return GeometryReader { g in
+            let w = (g.size.width - 2) / 3, h = (g.size.height - 1) / 2
+            VStack(spacing: 1) {
+                ForEach(0..<2, id: \.self) { r in
+                    HStack(spacing: 1) {
+                        ForEach(0..<3, id: \.self) { c in
+                            let i = r * 3 + c
+                            PathThumb(path: i < imgs.count ? imgs[i] : nil)
+                                .frame(width: w, height: h)
+                                .clipped()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Card "..." (#59, #40): style label, selective replace for v4.5 / v5, copy the mix block, note.
+    private func moreMenu(_ m: MixCard) -> some View {
+        Menu {
+            Button { styleFor = m } label: { Label("Add style label...", systemImage: "paintbrush") }
+            Button { addReplace(m, account: "default") } label: { Label("Add to selective replace v4.5", systemImage: "arrow.2.squarepath") }
+            Button { addReplace(m, account: "v5") } label: { Label("Add to selective replace v5", systemImage: "arrow.2.squarepath") }
+            Button { Clip.copy(m.block); note = "Copied mix block of #\(m.rank)" } label: { Label("Copy mix block", systemImage: "doc.on.doc") }
+            Button { editing = m } label: { Label("Edit note...", systemImage: "square.and.pencil") }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))
+                .frame(width: 28, height: 28).background(Color.black.opacity(0.6), in: Circle())
+        }
+        .accessibilityIdentifier("mixmore-" + m.id)
+    }
+
+    private func addReplace(_ m: MixCard, account: String) {
+        Task { @MainActor in
+            do {
+                try await API.postJSON("/chargen", ["cmd": "mixfallback", "account": account,
+                                                    "args": ["action": "add", "text": m.block, "name": m.name]])
+                note = "Added #\(m.rank) to selective replace " + (account == "v5" ? "v5" : "v4.5")
+            } catch {
+                note = "Selective replace failed: " + error.localizedDescription
+            }
+        }
     }
 
     private func toggleFav(_ m: MixCard) {
@@ -320,6 +420,82 @@ struct MixPager: View {
     }
 }
 
+/// Mix note editor (POST /mix_tags {key, note}).
+struct MixNoteSheet: View {
+    let key: String
+    let onSaved: () -> Void
+    @State private var text: String
+    @State private var err = ""
+    @Environment(\.dismiss) private var dismiss
+
+    init(key: String, start: String, onSaved: @escaping () -> Void) {
+        self.key = key
+        self.onSaved = onSaved
+        _text = State(initialValue: start)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Note, e.g. milf oily mix", text: $text, axis: .vertical).lineLimit(3...6)
+                if !err.isEmpty { Text(err).foregroundColor(.red).font(.footnote) }
+            }
+            .navigationTitle("Mix note")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        Task { @MainActor in
+                            do {
+                                try await API.postJSON("/mix_tags", ["key": key, "note": text])
+                                onSaved(); dismiss()
+                            } catch { err = error.localizedDescription }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Style label for a mix (POST /mix_tags {key, add/remove}); the PC also writes the style txt lists.
+struct MixStyleSheet: View {
+    let key: String
+    let have: [String]
+    let onSaved: () -> Void
+    @ObservedObject private var catalog = LabelCatalog.shared
+    @State private var err = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private var styles: [String] { catalog.names.filter { ViewerVC.isStyleLabel($0) } }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !err.isEmpty { Text(err).foregroundColor(.red).font(.footnote) }
+                ForEach(styles, id: \.self) { s in
+                    let on = have.contains(s)
+                    Button {
+                        Task { @MainActor in
+                            do {
+                                try await API.postJSON("/mix_tags", ["key": key, on ? "remove" : "add": [s]])
+                                onSaved(); dismiss()
+                            } catch { err = error.localizedDescription }
+                        }
+                    } label: {
+                        HStack { Text(s); Spacer(); if on { Image(systemName: "checkmark") } }
+                    }
+                }
+            }
+            .navigationTitle("Style label")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        }
+        .task { await catalog.load(v3: false) }
+    }
+}
+
 struct MixDetailSheet: View {
     let mix: MixCard
     let isV3: Bool
@@ -336,6 +512,7 @@ struct MixDetailSheet: View {
                 }
                 Section("Mix text") {
                     Text(mix.block).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                        .onTapGesture { Clip.copy(mix.block) }
                     Button("Copy mix text") { Clip.copy(mix.block) }
                         .accessibilityIdentifier("mix-copy")
                     Button("Copy mix id") { Clip.copy(mix.id) }

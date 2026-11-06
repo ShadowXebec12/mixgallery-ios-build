@@ -29,6 +29,7 @@ struct SettingsView: View {
     @AppStorage("crefFidelity") private var crefFidelity = 1.0
     @AppStorage("chargenAccount") private var account = "default"
     @AppStorage("pinFilters") private var pinFilters = false
+    @AppStorage("selectionBarStyle") private var selectionBarStyle = "pill"
     @AppStorage("queueJobCmd") private var queueJobCmd = "genfilelist"
     @AppStorage("queueJobMode") private var queueJobMode = "full"
     @AppStorage("queueJobChar") private var queueJobChar = ""
@@ -69,6 +70,12 @@ struct SettingsView: View {
                     }
                     Stepper("Columns: \(columns)", value: $columns, in: 1...8)
                     Toggle("Buttons over images", isOn: $tileButtons)
+                    NavigationLink("Grid borders") { BorderSettingsView() }
+                        .accessibilityIdentifier("settings-borders")
+                    Picker("Selection bar", selection: $selectionBarStyle) {
+                        Text("Icon pill (HashPhotos)").tag("pill")
+                        Text("Classic buttons").tag("classic")
+                    }
                         .accessibilityIdentifier("settings-tilebuttons")
                     Toggle("Show image count", isOn: $showCount)
                     Toggle("Keep filters when switching albums", isOn: $pinFilters)

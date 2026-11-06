@@ -818,6 +818,9 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         let value = (b.tag == cur) ? 0 : b.tag
         RatingsStore.shared.setStar(r.p, value)
         updateChrome()
+        if value > 0 {
+            NotificationCenter.default.post(name: .imagesRated, object: nil, userInfo: ["paths": [r.p]])
+        }
         if value > 0 && Prefs.advanceRate { advance(from: r.p) }
         Task { @MainActor in
             do {

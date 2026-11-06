@@ -88,7 +88,7 @@ enum QuickTags {
 // MARK: - What the grid is showing
 
 struct Source: Hashable, Codable {
-    enum Kind: String, Hashable, Codable { case album, label, mix, query, global, paths, unlabeled }
+    enum Kind: String, Hashable, Codable { case album, label, mix, query, global, paths, unlabeled, xalbum, posetag }
 
     var kind: Kind
     var name: String
@@ -96,6 +96,9 @@ struct Source: Hashable, Codable {
     var v3 = false
     var filter = FilterState()
     var paths: [String] = []     // kind == .paths: an explicit list of images (mix samples, wiki tag samples)
+    var rated: String? = nil     // kind == .xalbum: unrated | rated | 5 | all (pose = the pose tag filter)
+    var tags: [String]? = nil    // kind == .posetag: the picked pose tags (filter.labelOr = match any)
+    var scope: String? = nil     // kind == .posetag: v45 | v3 | v5 | all
 
     /// Same source with the sort cleared - used as the grid's SwiftUI identity so that changing
     /// the sort re-orders the loaded rows instead of rebuilding the screen from nothing.
@@ -116,6 +119,8 @@ struct Source: Hashable, Codable {
             return s.isEmpty ? (v3 ? "All V3 albums" : "All albums") : s
         case .paths: return name
         case .unlabeled: return "Unlabeled: " + name
+        case .xalbum: return name
+        case .posetag: return "Poses: " + name
         }
     }
 
@@ -128,6 +133,9 @@ struct Source: Hashable, Codable {
     }
 
     var supportsFilters: Bool { kind == .album || kind == .label || kind == .global }
+    var supportsSort: Bool { supportsFilters || kind == .xalbum }
+    /// Unlabeled album in "Unrated" mode: a rated image leaves the grid.
+    var hidesRated: Bool { kind == .xalbum && (rated ?? "unrated") == "unrated" }
 
     /// Views where an image should leave the grid as soon as it gets a real label.
     var hidesLabeled: Bool { kind == .unlabeled || (supportsFilters && filter.untagged) }
@@ -186,6 +194,22 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
     case .unlabeled:
         // classifier-grouped images that have no label yet (the server drops them once labeled)
         let r = try await API.get(RowsResponse.self, "/unlabeled", ["pose": s.name, "page": String(page), "per": "200"])
+        return (r.rows, r.total ?? r.rows.count)
+    case .posetag:
+        // Poses drawer: one combined pose tag per image across every album of the scope
+        var items: [(String, String)] = [("scope", s.scope ?? "v45"), ("mode", s.filter.labelOr ? "any" : "all"),
+                                         ("page", String(page)), ("per", "200")]
+        (s.tags ?? []).forEach { items.append(("tag", $0)) }
+        let r = try await API.get(RowsResponse.self, "/posetag_imgs", items: items)
+        return (r.rows, r.total ?? r.rows.count)
+    case .xalbum:
+        // the web gallery's Unlabeled folders (api char gens / ditto v4.5 / ditto v5 ...)
+        var items: [(String, String)] = [("name", s.name), ("rated", s.rated ?? "unrated"),
+                                         ("page", String(page)), ("per", "200")]
+        if let t = s.pose, !t.isEmpty { items.append(("tag", t)) }
+        if let c = s.filter.chars.first { items.append(("char", c)) }
+        if !s.filter.sort.isEmpty { items.append(("sort", s.filter.sort)) }
+        let r = try await API.get(RowsResponse.self, "/xalbum", items: items)
         return (r.rows, r.total ?? r.rows.count)
     }
 }

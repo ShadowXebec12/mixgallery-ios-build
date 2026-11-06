@@ -131,8 +131,10 @@ struct SourceView: View {
     @AppStorage("tileButtons") private var tileButtons = false
     @AppStorage("showCount") private var showCount = true
     @AppStorage("pinFilters") private var pinFilters = false
+    @AppStorage("tileCaptions") private var tileCaptions = false
     @ObservedObject private var bookmarks = BookmarkStore.shared
     @State private var promptRoute: PromptRoute?
+    @State private var showPoses = false
 
     private var shape: ThumbShape { ThumbShape(rawValue: shapeRaw) ?? .tall }
 
@@ -140,6 +142,7 @@ struct SourceView: View {
         VStack(spacing: 0) {
             if source.filter.isActive { FilterChips(filter: $source.filter) }
             GridScreen(source: source, shape: shape, columns: columns, tileButtons: tileButtons, showCount: showCount,
+                       captions: tileCaptions,
                        selecting: $selecting, autoplay: $autoplay, onViewerFilter: applyViewerFilter,
                        onSwipeUp: { if source.supportsFilters { showFilters = true } })
                 // Identity deliberately ignores the sort: a sort change must not tear the grid
@@ -151,7 +154,11 @@ struct SourceView: View {
         .toolbar {
             // Sort sits on the left of the title, next to the sidebar / back button.
             ToolbarItem(placement: .navigationBarLeading) {
-                if source.supportsFilters { sortMenu }
+                if source.supportsSort { sortMenu }
+            }
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button { showPoses = true } label: { Image(systemName: "figure.stand") }
+                    .accessibilityIdentifier("toolbar-poses")
             }
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if source.supportsFilters {
@@ -182,6 +189,12 @@ struct SourceView: View {
         .onChange(of: source) { _ in selecting = false }
         // prompt id chip in the viewer: same-prompt images in their own screen on top, so Back
         // returns to this grid exactly as it was (filters and scroll untouched)
+        .sheet(isPresented: $showPoses) {
+            PosesDrawer { s in
+                // let the drawer close first, then open the results on top (Back returns here)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { promptRoute = PromptRoute(source: s) }
+            }
+        }
         .fullScreenCover(item: $promptRoute) { r in
             PromptIdScreen(start: r.source) { promptRoute = nil }
         }
@@ -256,6 +269,7 @@ struct SourceView: View {
             }
             .pickerStyle(.menu)
             Toggle("Buttons over images", isOn: $tileButtons)
+            Toggle("Labels over images", isOn: $tileCaptions)
             Toggle("Show image count", isOn: $showCount)
             if let open = onOpenMixCards {
                 Button { open() } label: { Label("Mix card view", systemImage: "square.grid.2x2") }
@@ -384,6 +398,7 @@ struct GridScreen: View {
     let columns: Int
     let tileButtons: Bool
     let showCount: Bool
+    var captions = false
     @Binding var selecting: Bool
     @Binding var autoplay: Bool
     var onViewerFilter: (ViewerFilter) -> Void
@@ -392,6 +407,9 @@ struct GridScreen: View {
     @StateObject private var model: GridModel
     @ObservedObject private var ratings = RatingsStore.shared
     @ObservedObject private var undo = LabelUndo.shared
+    @ObservedObject private var groups = LabelGroups.shared
+    @AppStorage("selectionBarStyle") private var barStyle = "pill"
+    @State private var showPresetPicker = false
     @ObservedObject private var retry = LabelRetry.shared
     @State private var opened: Opened?
     @State private var selected: Set<Int> = []
@@ -403,7 +421,7 @@ struct GridScreen: View {
     @State private var pendingRemoval: Set<String> = []
     @State private var removedSinceBatch = 0
 
-    init(source: Source, shape: ThumbShape, columns: Int, tileButtons: Bool, showCount: Bool,
+    init(source: Source, shape: ThumbShape, columns: Int, tileButtons: Bool, showCount: Bool, captions: Bool = false,
          selecting: Binding<Bool>, autoplay: Binding<Bool>, onViewerFilter: @escaping (ViewerFilter) -> Void = { _ in },
          onSwipeUp: (() -> Void)? = nil) {
         self.onViewerFilter = onViewerFilter
@@ -413,6 +431,7 @@ struct GridScreen: View {
         self.columns = columns
         self.tileButtons = tileButtons
         self.showCount = showCount
+        self.captions = captions
         _selecting = selecting
         _autoplay = autoplay
         _model = StateObject(wrappedValue: GridModel(fetch: { page in try await fetchPage(source, page) }))
@@ -425,7 +444,7 @@ struct GridScreen: View {
                               columns: columns,
                               tileButtons: tileButtons,
                               isV3: source.v3,
-                              ratingsVersion: ratings.version,
+                              ratingsVersion: ratings.version + (captions ? 1_000_000 : 0),
                               selecting: selecting,
                               selected: $selected,
                               onOpen: { i in opened = Opened(index: i) },
@@ -437,7 +456,8 @@ struct GridScreen: View {
                               onTopChanged: { p in SessionState.saveAnchor(p, for: source) },
                               restoreTo: SessionState.anchor(for: source),
                               groupByAlbum: source.kind == .global && !source.filter.pids.isEmpty
-                                  && source.filter.sort.isEmpty)
+                                  && source.filter.sort.isEmpty,
+                              starBadges: source.kind == .xalbum)
             if model.rows.isEmpty {
                 if let e = model.error {
                     Text(e).foregroundColor(.secondary).multilineTextAlignment(.center).padding()
@@ -458,7 +478,7 @@ struct GridScreen: View {
                         .allowsHitTesting(false)
                         .accessibilityIdentifier("grid-count")
                 }
-                if selecting { batchBar }
+                if selecting { if barStyle == "classic" { batchBar } else { pillBar } }
             }
             .padding(.bottom, 8)
         }
@@ -523,6 +543,15 @@ struct GridScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: .genStatus)) { n in
             if opened == nil, let t = n.userInfo?["text"] as? String { show(t) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .excludePresetsChanged)) { _ in
+            let src = source
+            model.reload(fetch: { page in try await fetchPage(src, page) })
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .imagesRated)) { n in
+            guard source.hidesRated, let ps = n.userInfo?["paths"] as? [String] else { return }
+            pendingRemoval.formUnion(ps)
+            if opened == nil { flushRemovals() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .imagesLabeled)) { n in
             guard source.hidesLabeled, let ps = n.userInfo?["paths"] as? [String] else { return }
             pendingRemoval.formUnion(ps)
@@ -557,6 +586,163 @@ struct GridScreen: View {
         .sheet(isPresented: $showGen) {
             GenSheet(rows: selectedRows, pose: source.albumName ?? "", v3: source.v3) { msg in show(msg) }
         }
+    }
+
+    // MARK: HashPhotos-style selection bar: "N selected" on top, one icon pill at the bottom.
+    // Tap a group = repeat its last choice; hold = its menu.
+
+    static let bodyLabels = ["overweight", "hyper thick", "regular thick", "pear-shaped", "normal",
+                             "bimbo lips", "qos/spades", "milfed up", "glasses girl"]
+
+    private func last(_ group: String) -> String { UserDefaults.standard.string(forKey: "selLast_" + group) ?? "" }
+    private func remember(_ group: String, _ v: String) { UserDefaults.standard.set(v, forKey: "selLast_" + group) }
+
+    private var pillBar: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text("\(selected.count) selected").font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("batch-count")
+                Spacer()
+                Button { selected = Set(0..<model.rows.count) } label: { Image(systemName: "checkmark.circle") }
+                    .accessibilityIdentifier("pill-selectall")
+                Button { selecting = false } label: { Image(systemName: "xmark.circle") }
+                    .accessibilityIdentifier("pill-exit")
+            }
+            .font(.title3)
+            .padding(.horizontal, 16)
+            HStack(spacing: 0) {
+                group("rate", "star", rateMenu) { if let n = Int(last("rate")) { batchRate(n) } else { batchRate(5) } }
+                group("fav", "heart", favMenu) { batchFav(last("fav") != "off") }
+                group("fix", "wrench.adjustable", fixMenu) { repeatLabelish("fix") }
+                group("pose", "figure.stand", poseMenu) { repeatLabelish("pose") }
+                group("body", "person.fill", bodyMenu) { repeatLabelish("body") }
+                group("gen", "wand.and.stars", genMenu) { repeatGen() }
+                group("more", "ellipsis", moreMenu) { showLabelPicker = true }
+                Button { batchPcClip() } label: { pillIcon("doc.on.clipboard", "clip") }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("pill-clip")
+            }
+            .padding(.vertical, 8)
+            .background(Color(white: 0.11), in: Capsule())
+            .padding(.horizontal, 8)
+        }
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(.horizontal, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("batch-bar")
+        .task { await groups.load() }
+        .sheet(isPresented: $showPresetPicker) {
+            PresetPickerSheet { name in batchPreset(name) }
+        }
+    }
+
+    private func pillIcon(_ symbol: String, _ title: String) -> some View {
+        VStack(spacing: 2) {
+            Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
+            Text(title).font(.system(size: 9, weight: .medium))
+        }
+        .frame(maxWidth: .infinity)
+        .foregroundColor(.white)
+        .contentShape(Rectangle())
+    }
+
+    private func group<M: View>(_ id: String, _ symbol: String, _ menu: M, tap: @escaping () -> Void) -> some View {
+        Menu { menu } label: { pillIcon(symbol, id) } primaryAction: { tap() }
+            .accessibilityIdentifier("pill-" + id)
+    }
+
+    /// fix / pose / body remember "qt:<key>" or "label:<name>"; tap repeats it on the selection.
+    private func repeatLabelish(_ g: String) {
+        let v = last(g)
+        if v.hasPrefix("qt:") { batchQuickTag(String(v.dropFirst(3))) }
+        else if v.hasPrefix("label:") { batchLabel(String(v.dropFirst(6)), "add") }
+        else { show("Hold \(g) to pick one first") }
+    }
+
+    private func labelButton(_ g: String, _ l: String) -> some View {
+        Button(l) { remember(g, "label:" + l); batchLabel(l, "add") }
+    }
+
+    @ViewBuilder private var rateMenu: some View {
+        ForEach([5, 4, 3, 2, 1], id: \.self) { n in
+            Button(String(repeating: "★", count: n)) { remember("rate", String(n)); batchRate(n) }
+        }
+        Button("Clear rating") { remember("rate", "0"); batchRate(0) }
+    }
+
+    @ViewBuilder private var favMenu: some View {
+        Button("Favorite") { remember("fav", "on"); batchFav(true) }
+        Button("Unfavorite") { remember("fav", "off"); batchFav(false) }
+    }
+
+    @ViewBuilder private var fixMenu: some View {
+        ForEach(QuickTags.all.filter { ["bad", "average", "no_name", "cref", "i2i_only"].contains($0.key) }, id: \.key) { q in
+            Button(q.title) { remember("fix", "qt:" + q.key); batchQuickTag(q.key) }
+        }
+        Divider()
+        let impaint = (groups.tabs.first { $0.0 == "Inpaint" }?.1 ?? [])
+            + LabelCatalog.shared.names.filter { $0.lowercased().contains("impainted") }
+        ForEach(Array(Set(impaint)).sorted(), id: \.self) { l in labelButton("fix", l) }
+    }
+
+    @ViewBuilder private var poseMenu: some View {
+        let recent = RecentLabels.list
+        if !recent.isEmpty {
+            Section("Recent") { ForEach(recent, id: \.self) { l in labelButton("pose", l) } }
+        }
+        Button("Search all labels...") { showLabelPicker = true }
+        Section("Pose") {
+            ForEach(groups.tabs.first { $0.0 == "Pose" }?.1 ?? [], id: \.self) { l in labelButton("pose", l) }
+        }
+    }
+
+    @ViewBuilder private var bodyMenu: some View {
+        ForEach(Self.bodyLabels, id: \.self) { l in labelButton("body", l) }
+    }
+
+    private func repeatGen() {
+        switch last("gen") {
+        case "actual": batchGen(.actual)
+        case "i2i": batchGen(.i2i)
+        case "preset": showPresetPicker = true
+        default: batchGen(.regen)
+        }
+    }
+
+    @ViewBuilder private var genMenu: some View {
+        Button("Regen") { remember("gen", "regen"); batchGen(.regen) }
+        if !source.v3 { Button("Regen actual") { remember("gen", "actual"); batchGen(.actual) } }
+        Button("i2i " + String(format: "%.2f", GenDefaults.i2iStrength)) { remember("gen", "i2i"); batchGen(.i2i) }
+        Button("Use Discord preset...") { remember("gen", "preset"); showPresetPicker = true }
+        Button("Generate with options...") { if selected.isEmpty { show("Nothing selected") } else { showGen = true } }
+    }
+
+    @ViewBuilder private var moreMenu: some View {
+        Button("Add label...") { showLabelPicker = true }
+        Button("Remove label...") { showRemoveLabelPicker = true }
+        Menu("Quick tag") {
+            ForEach(QuickTags.all, id: \.key) { q in Button(q.title) { batchQuickTag(q.key) } }
+        }
+        Menu("Copy") {
+            Button("Copy filenames") { copyJoined { $0.n } }
+            Button("Copy paths") { copyJoined { $0.p } }
+            Button("Copy hashes") { copyJoined { $0.h ?? "" } }
+        }
+        Button("Queue for job") {
+            let n = JobQueue.shared.add(selectedRows.map { $0.p })
+            show("Queued \(n) for a job (\(JobQueue.shared.paths.count) total)")
+        }
+        Button("Immich album...") { showAlbumPicker = true }
+        Button("Save to Photos") { batch("Save") { r in try await PhotoSaver.save(path: r.p) } }
+        Button("Clear selection") { selected = [] }
+    }
+
+    /// Use Discord preset: the whole selection in one /regen_phone_batch call (paths, no image upload).
+    private func batchPreset(_ name: String) {
+        let paths = selectedRows.map { $0.p }
+        guard !paths.isEmpty else { show("Nothing selected"); return }
+        Task { @MainActor in show(await GenService.sendPresetBatch(paths: paths, preset: name)) }
     }
 
     // MARK: batch bar (button order comes from Settings > Order)
@@ -731,13 +917,39 @@ struct GridScreen: View {
 
     private func batchLabel(_ label: String, _ op: String) {
         let real = op == "add" && !LabelCatalog.shared.isMeta(label)
-        batch((op == "add" ? "Label " : "Unlabel ") + label) { r in
-            try await API.postJSON("/label", ["path": r.p, "label": label, "op": op])
-            if real {
-                await MainActor.run {
-                    NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": [r.p]])
+        let paths = selectedRows.map { $0.p }
+        guard !paths.isEmpty else { show("Nothing selected"); return }
+        if op == "add" { RecentLabels.push(label) }
+        let title = (op == "add" ? "Label " : "Unlabel ") + label
+        show(title + ": \(paths.count)...")
+        Task { @MainActor in
+            var done: [String] = []
+            var failed: [String] = []
+            var i = 0
+            while i < paths.count {
+                let chunk = Array(paths[i..<min(i + 100, paths.count)])
+                do {
+                    let d = try await API.postJSON("/label_batch", ["paths": chunk, "labels": [label], "op": op], timeout: 180)
+                    let res = (d["results"] as? [String: Any]) ?? [:]
+                    for p in chunk {
+                        if (res[p] as? Bool) ?? true { done.append(p) } else { failed.append(p) }
+                    }
+                } catch {
+                    LabelRetry.shared.enqueue(paths: chunk, labels: [label], op: op, error: error)
+                    failed += chunk
                 }
+                i += 100
             }
+            if !done.isEmpty { LabelUndo.shared.record(paths: done, labels: [label], op: op) }
+            removedSinceBatch = 0
+            if real && !done.isEmpty {
+                NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": done])
+            }
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            flushRemovals()
+            var msg = failed.isEmpty ? "\(title): \(done.count) done" : "\(title): \(done.count) done, \(failed.count) failed (queued to retry)"
+            if removedSinceBatch > 0 { msg += ", \(removedSinceBatch) removed from this view" }
+            show(msg)
         }
     }
 

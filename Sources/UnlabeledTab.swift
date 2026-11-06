@@ -13,63 +13,254 @@ struct UnlabeledResponse: Decodable {
     let sources: [String]?
 }
 
-/// Images that have no label yet, grouped by the pose the classifier gave them. Label one and it leaves.
+/// One Unlabeled folder album from GET /xalbums (the list lives on the PC: new albums show up
+/// here without an app update).
+struct XAlbum: Decodable, Identifiable, Hashable {
+    let pose: String
+    let count: Int
+    let sample: String?
+    let tab: String?
+    let sub: String?
+    var id: String { pose }
+}
+
+struct XTag: Decodable, Hashable {
+    let tag: String
+    let count: Int
+}
+
+struct XTagsResponse: Decodable {
+    let tags: [XTag]
+}
+
+/// The web gallery's Unlabeled tab: opens straight into the image grid of one folder album.
+/// Album picker + rating + pose dropdowns on top; the old classifier groups are in the Pose menu.
 struct UnlabeledTab: View {
+    @AppStorage("unlabeledAlbum") private var albumName = "api char gens best riz"
+    @AppStorage("unlabeledRated") private var rated = "unrated"
+    @State private var albums: [XAlbum] = []
+    @State private var tags: [XTag] = []
     @State private var groups: [UnlabeledGroup] = []
-    @State private var total = 0
-    @State private var sources: [String] = []
-    @State private var query = ""
+    @State private var tag = ""
+    @State private var source = Source(kind: .xalbum, name: "api char gens best riz")
     @State private var err = ""
-    @State private var loading = false
+    @State private var showOptions = false
     @State private var path: [Source] = []
+
+    private static let tabTitles: [(String, String)] = [("api", "API"), ("d45", "Ditto 4.5"), ("v5", "Ditto v5")]
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
-                Section {
-                    Text("\(total.formatted()) unlabeled images in \(groups.count) classifier groups")
-                        .font(.footnote).foregroundColor(.secondary)
-                        .accessibilityIdentifier("unlabeled-total")
-                    if !err.isEmpty { Text(err).font(.footnote).foregroundColor(.red) }
-                } footer: {
-                    Text("Grouped by the pose the classifier gave each image. Add a label to an image and it leaves this list."
-                         + (sources.isEmpty ? "" : " Source: " + sources.joined(separator: ", ") + "."))
+            VStack(spacing: 0) {
+                bar
+                if !err.isEmpty {
+                    Text(err).font(.footnote).foregroundColor(.red).padding(.horizontal)
                 }
-                Section("Classifier groups") {
-                    if loading && groups.isEmpty { ProgressView() }
-                    ForEach(groups.filter { query.isEmpty || $0.pose.localizedCaseInsensitiveContains(query) }) { g in
-                        NavigationLink(value: Source(kind: .unlabeled, name: g.pose)) {
-                            HStack(spacing: 12) {
-                                PathThumb(path: g.sample)
-                                    .frame(width: 46, height: 64)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                Text(g.pose)
-                                Spacer()
-                                Text(g.count.formatted()).font(.footnote).foregroundColor(.secondary)
-                            }
-                        }
-                        .accessibilityIdentifier("unlabeled-group-" + g.pose)
+                SourceView(source: $source)
+            }
+            .navigationDestination(for: Source.self) { s in PushedSource(source: s) }
+        }
+        .task { await loadAlbums() }
+        .onChange(of: albumName) { _ in tag = ""; rebuild(); Task { await loadTags() } }
+        .onChange(of: rated) { _ in rebuild(); Task { await loadTags() } }
+        .onChange(of: tag) { _ in rebuild() }
+        .sheet(isPresented: $showOptions) { XAlbumOptionsSheet() }
+    }
+
+    private func rebuild() {
+        var s = Source(kind: .xalbum, name: albumName)
+        s.rated = rated
+        s.pose = tag.isEmpty ? nil : tag
+        s.filter.sort = source.filter.sort
+        source = s
+    }
+
+    // MARK: top bar: album, rating, pose, options
+
+    private var bar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                albumMenu
+                Menu {
+                    Picker("Rating", selection: $rated) {
+                        Text("Unrated").tag("unrated")
+                        Text("Rated").tag("rated")
+                        Text("5 stars").tag("5")
+                        Text("All").tag("all")
+                    }
+                } label: { pill(ratedTitle + " ▾", on: rated != "all") }
+                .accessibilityIdentifier("xa-rated")
+                poseMenu
+                Button { showOptions = true } label: { pill("Album ▾", on: false) }
+                    .accessibilityIdentifier("xa-options")
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+        }
+        .background(Color(white: 0.07))
+    }
+
+    private var ratedTitle: String {
+        switch rated { case "rated": return "Rated"; case "5": return "5 stars"; case "all": return "All"; default: return "Unrated" }
+    }
+
+    private var albumMenu: some View {
+        Menu {
+            ForEach(Self.tabTitles, id: \.0) { t in
+                Section(t.1) {
+                    ForEach(albums.filter { ($0.tab ?? "more") == t.0 }) { a in albumButton(a) }
+                }
+            }
+            let known = Set(Self.tabTitles.map { $0.0 })
+            let more = albums.filter { !known.contains($0.tab ?? "more") }
+            if !more.isEmpty {
+                Menu("More folders") { ForEach(more) { a in albumButton(a) } }
+            }
+        } label: {
+            pill((albums.first { $0.pose == albumName }.map { label($0) } ?? albumName) + " ▾", on: true)
+        }
+        .accessibilityIdentifier("xa-album")
+    }
+
+    private func label(_ a: XAlbum) -> String {
+        let tab = Self.tabTitles.first { $0.0 == a.tab }?.1 ?? ""
+        return [tab, a.sub ?? a.pose].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    private func albumButton(_ a: XAlbum) -> some View {
+        Button {
+            albumName = a.pose
+        } label: {
+            if a.pose == albumName {
+                Label("\(a.sub ?? a.pose)  \(a.count.formatted())", systemImage: "checkmark")
+            } else {
+                Text("\(a.sub ?? a.pose)  \(a.count.formatted())")
+            }
+        }
+    }
+
+    private var poseMenu: some View {
+        Menu {
+            Button { tag = "" } label: {
+                if tag.isEmpty { Label("All poses", systemImage: "checkmark") } else { Text("All poses") }
+            }
+            Section("Pose tags in this album") {
+                ForEach(tags, id: \.tag) { t in
+                    Button { tag = t.tag } label: {
+                        if tag == t.tag { Label("\(t.tag)  \(t.count)", systemImage: "checkmark") }
+                        else { Text("\(t.tag)  \(t.count)") }
                     }
                 }
             }
-            .searchable(text: $query, prompt: "Filter groups")
-            .navigationTitle("Unlabeled")
-            .navigationDestination(for: Source.self) { s in PushedSource(source: s) }
-            .refreshable { await load() }
+            if !groups.isEmpty {
+                Menu("Classifier groups (no label yet)") {
+                    ForEach(groups) { g in
+                        Button("\(g.pose)  \(g.count)") { path.append(Source(kind: .unlabeled, name: g.pose)) }
+                    }
+                }
+            }
+        } label: {
+            pill((tag.isEmpty ? "Pose: all" : "Pose: " + tag) + " ▾", on: !tag.isEmpty)
         }
-        // counts change as images get labeled: reload whenever the list comes back on screen
-        .task(id: path.isEmpty) { if path.isEmpty { await load() } }
+        .accessibilityIdentifier("xa-pose")
+    }
+
+    private func pill(_ t: String, on: Bool) -> some View {
+        Text(t)
+            .font(.footnote.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 11).padding(.vertical, 6)
+            .background(on ? Color.blue : Color.white.opacity(0.12), in: Capsule())
+            .foregroundColor(.white)
+    }
+
+    // MARK: loading
+
+    private func loadAlbums() async {
+        do {
+            albums = try await API.get([XAlbum].self, "/xalbums")
+            if !albums.isEmpty && !albums.contains(where: { $0.pose == albumName }) { albumName = albums[0].pose }
+            err = ""
+        } catch {
+            err = error.localizedDescription
+        }
+        if source.name != albumName || source.rated != rated { rebuild() }
+        await loadTags()
+        if let r = try? await API.get(UnlabeledResponse.self, "/unlabeled") {
+            groups = r.groups.sorted { $0.count > $1.count }
+        }
+    }
+
+    private func loadTags() async {
+        let name = albumName
+        if let r = try? await API.get(XTagsResponse.self, "/xtags", ["name": name, "rated": rated]), name == albumName {
+            tags = r.tags
+        }
+    }
+}
+
+/// Album ▾: background scan for new images (/xworker) and the tile look for this tab.
+struct XAlbumOptionsSheet: View {
+    @AppStorage("thumbShape") private var shapeRaw = ThumbShape.tall.rawValue
+    @AppStorage("tileButtons") private var tileButtons = false
+    @State private var mode = "auto"
+    @State private var interval = 200
+    @State private var threads = 1
+    @State private var status = ""
+    @State private var err = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Tiles") {
+                    Picker("Shape", selection: $shapeRaw) {
+                        ForEach(ThumbShape.allCases) { s in Text(s.title).tag(s.rawValue) }
+                    }
+                    Toggle("Card buttons", isOn: $tileButtons)
+                }
+                Section {
+                    Picker("Mode", selection: $mode) {
+                        Text("Automatic").tag("auto")
+                        Text("Manual").tag("manual")
+                    }
+                    Stepper("Every \(interval) min", value: $interval, in: 10...1440, step: 10)
+                    Stepper("Threads: \(threads)", value: $threads, in: 1...4)
+                    Button("Save scan settings") { Task { await save(run: false) } }
+                    Button("Scan for new images now") { Task { await save(run: true) } }
+                    if !status.isEmpty { Text(status).font(.footnote).foregroundColor(.secondary) }
+                    if !err.isEmpty { Text(err).font(.footnote).foregroundColor(.red) }
+                } header: {
+                    Text("New-image scan (on the PC)")
+                }
+            }
+            .navigationTitle("Album options")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .task { await load() }
     }
 
     private func load() async {
-        loading = true
-        defer { loading = false }
+        guard let any = try? await API.getAny("/xworker"), let d = any as? [String: Any] else { return }
+        if let c = d["cfg"] as? [String: Any] {
+            mode = (c["mode"] as? String) ?? "auto"
+            interval = (c["interval_min"] as? NSNumber)?.intValue ?? 200
+            threads = (c["threads"] as? NSNumber)?.intValue ?? 1
+        }
+        if let s = d["status"] as? [String: Any] {
+            let running = (s["running"] as? Bool) ?? false
+            let new = (s["last_new"] as? NSNumber)?.intValue ?? 0
+            status = running ? "Scanning now..." : "Last scan found \(new) new image(s)"
+        }
+    }
+
+    private func save(run: Bool) async {
+        var body: [String: Any] = ["mode": mode, "interval_min": interval, "threads": threads]
+        if run { body["run"] = true }
         do {
-            let r = try await API.get(UnlabeledResponse.self, "/unlabeled")
-            groups = r.groups.sorted { $0.count != $1.count ? $0.count > $1.count : $0.pose < $1.pose }
-            total = r.total ?? groups.reduce(0) { $0 + $1.count }
-            sources = r.sources ?? []
+            try await API.postJSON("/xworker", body)
             err = ""
+            status = run ? "Scan started" : "Saved"
         } catch {
             err = error.localizedDescription
         }

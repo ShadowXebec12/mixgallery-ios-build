@@ -17,7 +17,10 @@ struct FilterSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     // sorting is not in here: it has its own button at the top right of the grid
-    private let segs = ["Tags", "Characters", "Series", "Mixes", "Chunks", "Styles", "Quick tags", "Text", "Dates"]
+    private let segs = ["Tags", "Characters", "Series", "Mixes", "Chunks", "Styles", "Quick tags", "Text", "Dates",
+                        "Inpaint", "Framing", "Male", "Body", "Scene"]
+    @ObservedObject private var groups = LabelGroups.shared
+    @ObservedObject private var hideStore = ExcludePresetStore.shared
 
     init(source: Source, onApply: @escaping (Source) -> Void) {
         self.source = source
@@ -99,6 +102,7 @@ struct FilterSheet: View {
             }
         }
         .task {
+            await groups.load()
             await catalog.load(v3: source.v3)
             await mixStore.load()
             do { facets = try await fetchFacets(source) } catch { err = "Counts: " + error.localizedDescription }
@@ -119,7 +123,8 @@ struct FilterSheet: View {
         case 5: multiList(facets.styles, \.styles)
         case 6: quickTagContent
         case 7: textContent
-        default: datesContent
+        case 8: datesContent
+        default: sectionContent(segs[seg])
         }
     }
 
@@ -134,7 +139,10 @@ struct FilterSheet: View {
         case 5: n = draft.styles.count
         case 6: n = draft.qt.count + draft.qtExclude.count
         case 7: n = draft.pids.count + (draft.nameq.isEmpty ? 0 : 1) + (draft.hashq.isEmpty ? 0 : 1)
-        default: n = (draft.dateFrom.isEmpty ? 0 : 1) + (draft.dateTo.isEmpty ? 0 : 1)
+        case 8: n = (draft.dateFrom.isEmpty ? 0 : 1) + (draft.dateTo.isEmpty ? 0 : 1)
+        default:
+            let set = Set(groups.tabs.first { $0.0 == segs[i] }?.1 ?? [])
+            n = draft.include.filter { set.contains($0) }.count + draft.exclude.filter { set.contains($0) }.count
         }
         return n > 0 ? " \(n)" : ""
     }
@@ -155,7 +163,10 @@ struct FilterSheet: View {
 
     @ViewBuilder
     private var tagsContent: some View {
-        let tags = tagNames
+        Section { ExcludePresetBox().listRowInsets(EdgeInsets()) }
+        let inSections = Set(groups.tabs.filter { ["Inpaint", "Framing", "Male", "Body", "Scene"].contains($0.0) }
+            .flatMap { $0.1 })
+        let tags = tagNames.filter { !inSections.contains($0.0) }
         let pose = tags.filter { !catalog.isMeta($0.0) }
         let meta = tags.filter { catalog.isMeta($0.0) }
         if loading && tags.isEmpty {
@@ -198,6 +209,9 @@ struct FilterSheet: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("tag-" + n)
+            .contextMenu {
+                Button { Task { await hideStore.hide("label", n) } } label: { Label("Hide everywhere", systemImage: "eye.slash") }
+            }
             Button {
                 draft.include.removeAll { $0 == n }
                 if st == 2 { draft.exclude.removeAll { $0 == n } } else { draft.exclude.append(n) }
@@ -211,6 +225,27 @@ struct FilterSheet: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("tagx-" + n)
         }
+    }
+
+    // MARK: label section tabs (Inpaint / Framing / Male / Body / Scene), same include / exclude rows
+
+    @ViewBuilder
+    private func sectionContent(_ title: String) -> some View {
+        let names = (groups.tabs.first { $0.0 == title }?.1 ?? [])
+            .filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
+        if title == "Inpaint" {
+            let all = groups.inpaintNeeded
+            let on = !all.isEmpty && all.allSatisfy { draft.exclude.contains($0) }
+            Toggle("Exclude all inpaint needed", isOn: Binding(get: { on }, set: { v in
+                draft.include.removeAll { all.contains($0) }
+                draft.exclude.removeAll { all.contains($0) }
+                if v { draft.exclude += all }
+            }))
+            .accessibilityIdentifier("filter-exclude-inpaint")
+        }
+        let shown = names.filter { (facets.labels[$0] ?? 0) > 0 || draft.include.contains($0) || draft.exclude.contains($0) }
+        if shown.isEmpty { Text(loading ? "Loading..." : "None of these in this view").foregroundColor(.secondary) }
+        ForEach(shown, id: \.self) { n in tagRow(n, facets.labels[n] ?? 0) }
     }
 
     // MARK: quick tags (include / exclude) and text filters
@@ -293,6 +328,12 @@ struct FilterSheet: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .contextMenu {
+                    Button {
+                        let kind = kp == \FilterState.chars ? "char" : (kp == \FilterState.series ? "series" : "label")
+                        Task { await hideStore.hide(kind, r.key) }
+                    } label: { Label("Hide everywhere", systemImage: "eye.slash") }
+                }
             }
         }
     }
@@ -327,6 +368,9 @@ struct FilterSheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .contextMenu {
+                Button { Task { await hideStore.hide("mix", r.id) } } label: { Label("Hide everywhere", systemImage: "eye.slash") }
+            }
         }
     }
 

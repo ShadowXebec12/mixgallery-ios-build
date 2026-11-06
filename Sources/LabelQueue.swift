@@ -62,6 +62,8 @@ final class LabelUndo: ObservableObject {
 
 extension Notification.Name {
     static let labelsUndone = Notification.Name("labelsUndone")
+    /// userInfo["paths"]: images that just got a star rating (Unlabeled "Unrated" view drops them).
+    static let imagesRated = Notification.Name("imagesRated")
 }
 
 // MARK: - Retry queue (failed label changes are kept and retried in the background)

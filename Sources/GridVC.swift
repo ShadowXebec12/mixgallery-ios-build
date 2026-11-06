@@ -43,7 +43,9 @@ struct GridRepresentable: UIViewControllerRepresentable {
     /// Set once after the first page lands to jump back to where the user was.
     var restoreTo: String? = nil
     /// Prompt id / global results: a header above each album's run of images.
-    var groupByAlbum = false
+    var groupByAlbum: Bool = false
+    /// Star count badge on every rated tile (Unlabeled albums), even with tile buttons off.
+    var starBadges: Bool = false
 
     func makeUIViewController(context: Context) -> GridVC {
         let vc = GridVC()
@@ -68,6 +70,8 @@ struct GridRepresentable: UIViewControllerRepresentable {
         if let r = restoreTo, vc.pendingRestore == nil, vc.restoreDone == false { vc.pendingRestore = r }
         vc.isV3 = isV3
         vc.groupByAlbum = groupByAlbum
+        vc.starBadges = starBadges
+        vc.showCaptions = UserDefaults.standard.bool(forKey: "tileCaptions")
         vc.setMode(shape: shape, columns: columns, tileButtons: tileButtons, ratingsVersion: ratingsVersion,
                    selecting: selecting, selected: selected)
         vc.apply(rows)
@@ -83,6 +87,7 @@ final class ThumbCell: UICollectionViewCell {
     private let heart = UIButton(type: .system)
     private let pick = UIButton(type: .system)
     private let stars = UILabel()
+    private let caption = UILabel()
     private var task: URLSessionDataTask?
     private var key = ""
     var onHeart: (() -> Void)?
@@ -147,6 +152,16 @@ final class ThumbCell: UICollectionViewCell {
         stars.autoresizingMask = [.flexibleTopMargin]
         contentView.addSubview(stars)
 
+        // label caption strip at the bottom (View menu > Labels over images)
+        caption.font = .systemFont(ofSize: 9, weight: .semibold)
+        caption.textColor = .white
+        caption.backgroundColor = UIColor(white: 0, alpha: 0.6)
+        caption.lineBreakMode = .byTruncatingTail
+        caption.isHidden = true
+        caption.frame = CGRect(x: 0, y: contentView.bounds.height - 14, width: contentView.bounds.width, height: 14)
+        caption.autoresizingMask = [.flexibleTopMargin, .flexibleWidth]
+        contentView.addSubview(caption)
+
         // The web gallery's P / Mix / B / B+ / Act / F / M copy row. Off by default; which chips
         // appear and in what order comes from Settings > Order > Buttons over each image.
         chips.axis = .horizontal
@@ -206,6 +221,16 @@ final class ThumbCell: UICollectionViewCell {
         onCopy = nil
     }
 
+    func setCaption(_ text: String?) {
+        caption.text = text.map { " " + $0 }
+        caption.isHidden = (text ?? "").isEmpty
+    }
+
+    func setBorder(_ c: UIColor?, width: CGFloat) {
+        contentView.layer.borderColor = c?.cgColor
+        contentView.layer.borderWidth = c == nil ? 0 : width
+    }
+
     @objc private func heartTapped() { onHeart?() }
     @objc private func pickTapped() { onPick?() }
 
@@ -227,13 +252,15 @@ final class ThumbCell: UICollectionViewCell {
 
     /// Selection state plus the optional per-image buttons. `shown` is the user's visible-button
     /// list, so each one can be switched off on its own.
-    func decorate(selected: Bool, buttons: Bool, fav: Bool, starCount: Int, shown: Set<String> = []) {
+    func decorate(selected: Bool, buttons: Bool, fav: Bool, starCount: Int, shown: Set<String> = [],
+                  starBadge: Bool = false) {
         let on = { (id: String) in buttons && shown.contains(id) }
         dim.isHidden = !selected
         check.isHidden = !selected || on("select")
         heart.isHidden = !on("fav")
         pick.isHidden = !on("select")
-        stars.isHidden = !on("stars") || starCount <= 0
+        stars.isHidden = !(on("stars") || starBadge) || starCount <= 0
+        stars.text = "★ \(starCount)"
         let copyIds = ThumbCell.chipTitles.keys
         let wanted = buttons ? chipOrder.filter { shown.contains($0) && copyIds.contains($0) } : []
         rebuildChips(wanted)
@@ -279,6 +306,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     var pendingRestore: String?
     private(set) var restoreDone = false
     var groupByAlbum = false
+    var starBadges = false
 
     // sections: one per album run when groupByAlbum, else a single section
     private var starts: [Int] = [0]
@@ -299,6 +327,34 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         var lo = 0, hi = starts.count - 1
         while lo < hi { let m = (lo + hi + 1) / 2; if starts[m] <= i { lo = m } else { hi = m - 1 } }
         return IndexPath(item: i - starts[lo], section: lo)
+    }
+
+    // border colors (Settings > Grid borders): cached prefs + one prompt band per row
+    private var bands: [Int] = []
+    private var borderMode = BorderPrefs.mode
+    private var borderRules = BorderPrefs.rules
+    private var borderWidth = BorderPrefs.thickness
+    private var borderObs: NSObjectProtocol?
+    var showCaptions = false
+
+    deinit { if let o = borderObs { NotificationCenter.default.removeObserver(o) } }
+
+    private func refreshBorderPrefs() {
+        borderMode = BorderPrefs.mode
+        borderRules = BorderPrefs.rules
+        borderWidth = BorderPrefs.thickness
+    }
+
+    /// Alternate 0/1 every time the prompt id changes, so runs of the same prompt share a color.
+    private func computeBands() {
+        guard borderMode == "prompt" || borderMode == "both" else { bands = []; return }
+        var out = [Int](repeating: 0, count: rows.count)
+        var b = 0
+        for i in rows.indices {
+            if i > 0 && (rows[i].fz ?? rows[i].p) != (rows[i - 1].fz ?? rows[i - 1].p) { b ^= 1 }
+            out[i] = b
+        }
+        bands = out
     }
 
     private func count(_ s: Int) -> Int {
@@ -328,6 +384,14 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         cv.register(AlbumHeader.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
                     withReuseIdentifier: "h")
         refreshTileButtonPrefs()
+        borderObs = NotificationCenter.default.addObserver(forName: .borderPrefsChanged, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self else { return }
+            self.refreshBorderPrefs()
+            self.computeBands()
+            for case let cell as ThumbCell in self.cv.visibleCells {
+                if let p = self.cv.indexPath(for: cell) { self.decorate(cell, self.flat(p)) }
+            }
+        }
         cv.accessibilityIdentifier = "grid"
         view.addSubview(cv)
         cv.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
@@ -391,6 +455,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         let old = oldRows.count
         rows = new
         rebuildSections()
+        computeBands()
         guard isViewLoaded else { return }
         // only insert when the new list is the old one plus more at the end; any other change
         // (re-sort, replaced first page, same count but different images) needs a full reload,
@@ -435,7 +500,14 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
                       buttons: tileButtons,
                       fav: RatingsStore.shared.isFav(r.p, v3: isV3),
                       starCount: RatingsStore.shared.star(r.p, fallback: r.stars),
-                      shown: tileShown)
+                      shown: tileShown, starBadge: starBadges)
+        // labels never show together with the tile buttons (they would overlap)
+        cell.setCaption(showCaptions && !tileButtons
+                        ? r.labels.filter { !LabelCatalog.shared.isMeta($0) }.joined(separator: " · ") : nil)
+        cell.setBorder(borderMode == "off" ? nil
+                       : BorderPrefs.color(labels: r.labels, band: i < bands.count ? bands[i] : nil,
+                                           mode: borderMode, rules: borderRules),
+                       width: borderWidth)
     }
 
     /// Cached once per apply(), not read from UserDefaults for every cell.
