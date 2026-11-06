@@ -93,9 +93,17 @@ enum API {
     }
 
     /// Ordered, repeatable query items (the server reads repeated keys such as label/exclude/char).
+    /// V5 poses mode (web "Poses V5" tab): the /v3* routes asked with ver=5, /v3prompt -> /prompt.
+    static var v5 = false
+
     static func urlItems(_ path: String, _ items: [(String, String)]) -> URL? {
         let b = base
         guard !b.isEmpty, var c = URLComponents(string: b) else { return nil }
+        var path = path, items = items
+        if v5 && path.hasPrefix("/v3") {
+            if path == "/v3prompt" { path = "/prompt" }
+            else if !items.contains(where: { $0.0 == "ver" }) { items.append(("ver", "5")) }
+        }
         c.path = path
         if !items.isEmpty {
             c.percentEncodedQuery = items.map { enc($0.0) + "=" + enc($0.1) }.joined(separator: "&")

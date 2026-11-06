@@ -94,6 +94,7 @@ struct Source: Hashable, Codable {
     var name: String
     var pose: String? = nil      // label scoped to one album
     var v3 = false
+    var v5: Bool? = nil          // V5 poses (v3 routes + ver=5); v3 is true too
     var filter = FilterState()
     var paths: [String] = []     // kind == .paths: an explicit list of images (mix samples, wiki tag samples)
     var rated: String? = nil     // kind == .xalbum: unrated | rated | 5 | all (pose = the pose tag filter)
@@ -157,6 +158,7 @@ private func withPermaExclude(_ f: FilterState, keep: [String]) -> FilterState {
 }
 
 func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
+    API.v5 = s.v5 == true
     switch s.kind {
     case .album:
         var items: [(String, String)] = [("name", s.name), ("page", String(page)), ("per", "200")]
@@ -176,6 +178,10 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
         // /search answers from the server's search index (one page at a time, no scan of every album)
         var items: [(String, String)] = [("page", String(page)), ("per", "200")]
         items += withPermaExclude(s.filter, keep: []).items()
+        if s.v5 == true {
+            let r = try await API.get(RowsResponse.self, "/v3globalfilter", items: items)
+            return (r.rows, r.total ?? r.rows.count)
+        }
         if s.v3 { items.append(("ver", "v3")) }
         if !s.v3 && !s.filter.series.isEmpty {
             items.append(("group", "char"))      // a series search is grouped by character, like the web gallery
@@ -251,7 +257,7 @@ func fetchFacets(_ s: Source) async throws -> FacetsResponse {
         if let p = s.pose { items.append(("pose", p)) }
     case .global:
         // counting every album at once is only sensible once something narrows it
-        if !s.filter.isActive { return FacetsResponse() }
+        if !s.filter.isActive || s.v5 == true { return FacetsResponse() }
         items = s.v3 ? [("ver", "v3")] : []
     default:
         return FacetsResponse()
@@ -288,9 +294,10 @@ final class LabelCatalog: ObservableObject {
     @Published var names: [String] = []
     @Published var meta: Set<String> = []
     private var loadedV3: Bool? = nil
+    private var loadedV5 = false
 
     func load(v3: Bool) async {
-        if loadedV3 == v3 { return }
+        if loadedV3 == v3 && loadedV5 == API.v5 { return }
         do {
             let r = try await API.get(LabelsResponse.self, v3 ? "/v3labels" : "/labels", ["counts": "1"])
             var all = Set(r.all)
@@ -298,6 +305,7 @@ final class LabelCatalog: ObservableObject {
             names = all.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             meta = Set((r.meta ?? []).map { $0.lowercased() })
             loadedV3 = v3
+            loadedV5 = API.v5
         } catch {
             // keep whatever we had; the filter panel still works from facets
         }

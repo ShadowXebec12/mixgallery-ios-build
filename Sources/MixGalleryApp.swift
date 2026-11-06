@@ -278,6 +278,7 @@ struct SidebarView: View {
 
     @State private var seg = 0
     @State private var v3 = false
+    @State private var ver = 0      // 0 = 4.5, 1 = V5, 2 = V3
     @State private var albums: [SideItem] = []
     @State private var labels: [SideItem] = []
     @State private var mixes: [SideItem] = []
@@ -328,9 +329,10 @@ struct SidebarView: View {
             .padding(.horizontal, 14).padding(.top, 14)
 
             if seg != 2 {
-                Picker("Version", selection: $v3) {
-                    Text("4.5 / V5").tag(false)
-                    Text("V3").tag(true)
+                Picker("Version", selection: $ver) {
+                    Text("4.5").tag(0)
+                    Text("V5").tag(1)
+                    Text("V3").tag(2)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 14).padding(.top, 10)
@@ -363,7 +365,7 @@ struct SidebarView: View {
             } else {
                 List {
                     if seg == 0 {
-                        Button { onPick(Source(kind: .global, name: "", v3: v3)) } label: {
+                        Button { onPick(Source(kind: .global, name: "", v3: v3, v5: ver == 1 ? true : nil)) } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "globe").frame(width: 24)
                                 Text(v3 ? "All V3 albums" : "All albums")
@@ -405,7 +407,7 @@ struct SidebarView: View {
             .padding(.horizontal, 14).padding(.vertical, 10)
         }
         .task { await load() }
-        .onChange(of: v3) { _ in Task { await load() } }
+        .onChange(of: ver) { _ in v3 = ver != 0; Task { await load() } }
     }
 
     private func bottomButton(_ symbol: String, _ id: String, _ action: @escaping () -> Void) -> some View {
@@ -469,11 +471,11 @@ struct SidebarView: View {
     private func source(for it: SideItem) -> Source {
         switch seg {
         case 0:
-            return Source(kind: .album, name: it.name, v3: v3)
+            return Source(kind: .album, name: it.name, v3: v3, v5: ver == 1 ? true : nil)
         case 1:
             // a tag picked while an album of the same version is open is scoped to that album
-            let pose = (current?.v3 == v3) ? current?.albumName : nil
-            return Source(kind: .label, name: it.name, pose: pose, v3: v3)
+            let pose = (current?.v3 == v3 && (current?.v5 == true) == (ver == 1)) ? current?.albumName : nil
+            return Source(kind: .label, name: it.name, pose: pose, v3: v3, v5: ver == 1 ? true : nil)
         default:
             return Source(kind: .mix, name: it.name)
         }
@@ -482,7 +484,7 @@ struct SidebarView: View {
     private func isCurrent(_ it: SideItem) -> Bool {
         guard let c = current else { return false }
         switch (seg, c.kind) {
-        case (0, .album): return c.name == it.name && c.v3 == v3
+        case (0, .album): return c.name == it.name && c.v3 == v3 && (c.v5 == true) == (ver == 1)
         case (1, .label): return c.name == it.name
         case (2, .mix): return c.name == it.name
         default: return false
@@ -491,6 +493,7 @@ struct SidebarView: View {
 
     private func load() async {
         err = nil
+        API.v5 = ver == 1
         await catalog.load(v3: v3)
         do {
             let poses = try await API.get([Pose].self, v3 ? "/v3poses" : "/poses")
