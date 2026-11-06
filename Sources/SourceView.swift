@@ -524,6 +524,7 @@ struct GridScreen: View {
         // Instant sort: re-order the rows already on screen straight away, then ask the server for
         // the authoritative order without blanking the grid.
         .onChange(of: source.filter.sort) { newSort in
+            SessionState.saveSort(newSort, for: source)     // per-album sort, reused next time it opens
             model.resort(newSort)
             let src = source
             model.reload(fetch: { page in try await fetchPage(src, page) })

@@ -179,6 +179,8 @@ struct AlbumsTab: View {
         var next = s
         // "Keep filters when switching albums": carry the pinned filter set onto the new view
         if next.supportsFilters, !next.filter.isActive, let pinned = PinnedFilters.load() { next.filter = pinned }
+        // the sort you last used in this album
+        if next.filter.sort.isEmpty, let so = SessionState.sort(for: next), !so.isEmpty { next.filter.sort = so }
         path = []
         source = next
         setOpen(false)

@@ -345,6 +345,20 @@ enum SessionState {
         (UserDefaults.standard.dictionary(forKey: anchorKey) as? [String: String])?[key(source)]
     }
 
+    private static let sortKey = "album_sorts"
+
+    /// The last sort picked in each album / view ("" = default order), reused when it opens again.
+    static func saveSort(_ sort: String, for source: Source) {
+        var map = UserDefaults.standard.dictionary(forKey: sortKey) as? [String: String] ?? [:]
+        map[key(source)] = sort
+        if map.count > 200 { map = [key(source): sort] }
+        UserDefaults.standard.set(map, forKey: sortKey)
+    }
+
+    static func sort(for source: Source) -> String? {
+        (UserDefaults.standard.dictionary(forKey: sortKey) as? [String: String])?[key(source)]
+    }
+
     /// One spot per album / label / pose view, not per filter: adding or removing a filter (the x on
     /// a tag) keeps your place instead of jumping to the top. Global search keeps its filters, since
     /// there the filter is the whole view.
