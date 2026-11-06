@@ -200,20 +200,21 @@ struct SourceView: View {
         }
     }
 
-    /// A chip tapped in the viewer (pose label, mix id, character): filter this grid to it. A view that
-    /// cannot be filtered (a mix's samples, a fixed list of images) opens a search of every album instead.
+    /// A chip tapped in the viewer (pose label, mix id, character, prompt id): its images open in a
+    /// screen on top with Back (#70), so this grid keeps its filters and scroll position. A view that
+    /// cannot be filtered (a mix's samples, a fixed list of images) searches every album instead.
     private func applyViewerFilter(_ f: ViewerFilter) {
         if case .prompt(let fz) = f {
-            var p = Source(kind: .global, name: "", v3: source.v3)
+            var p = Source(kind: .global, name: "", v3: source.v3, v5: source.v5)
             p.filter.pids = [fz]
             promptRoute = PromptRoute(source: p)
             return
         }
         var s = source
         if case .label(let l) = f, s.kind == .label, s.pose == nil {
-            s = Source(kind: .label, name: l, v3: source.v3)     // a label view not tied to an album shows one label
+            s = Source(kind: .label, name: l, v3: source.v3, v5: source.v5)     // a label view not tied to an album shows one label
         } else {
-            if !s.supportsFilters { s = Source(kind: .global, name: "", v3: source.v3) }
+            if !s.supportsFilters { s = Source(kind: .global, name: "", v3: source.v3, v5: source.v5) }
             switch f {
             case .mix(let id):
                 s.filter.mixes = [id]
@@ -227,16 +228,7 @@ struct SourceView: View {
                 break
             }
         }
-        if source.supportsFilters {
-            source = s
-            if pinFilters { PinnedFilters.save(s.filter) }
-        } else {
-            let target = s
-            Task { @MainActor in
-                Router.shared.tab = 0
-                Router.shared.albumsSource = target
-            }
-        }
+        promptRoute = PromptRoute(source: s)
     }
 
     /// Sort has its own button on the left of the title (it is not part of the filter sheet).
@@ -417,6 +409,7 @@ struct GridScreen: View {
     @State private var selected: Set<Int> = []
     @State private var toast: String?
     @State private var showLabelPicker = false
+    @State private var showPosePicker = false
     @State private var showRemoveLabelPicker = false
     @State private var showAlbumPicker = false
     @State private var showGen = false
@@ -616,7 +609,9 @@ struct GridScreen: View {
                 group("rate", "star", rateMenu) { if let n = Int(last("rate")) { batchRate(n) } else { batchRate(5) } }
                 group("fav", "heart", favMenu) { batchFav(last("fav") != "off") }
                 group("fix", "wrench.adjustable", fixMenu) { repeatLabelish("fix") }
-                group("pose", "figure.stand", poseMenu) { repeatLabelish("pose") }
+                Button { showPosePicker = true } label: { pillIcon("figure.stand", "pose") }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("pill-pose")
                 group("body", "person.fill", bodyMenu) { repeatLabelish("body") }
                 group("gen", "wand.and.stars", genMenu) { repeatGen() }
                 group("more", "ellipsis", moreMenu) { showLabelPicker = true }
@@ -636,6 +631,13 @@ struct GridScreen: View {
         .task { await groups.load() }
         .sheet(isPresented: $showPresetPicker) {
             PresetPickerSheet { name in batchPreset(name) }
+        }
+        .sheet(isPresented: $showPosePicker) {
+            PosePickerSheet(v3: source.v3, recent: RecentLabels.list,
+                            poses: groups.tabs.first { $0.0 == "Pose" }?.1 ?? []) { l in
+                remember("pose", "label:" + l)
+                batchLabel(l, "add")
+            }
         }
     }
 
@@ -721,6 +723,14 @@ struct GridScreen: View {
     }
 
     @ViewBuilder private var moreMenu: some View {
+        if let u = undo.stack.last {
+            Button {
+                Task { @MainActor in show(await undo.undoLast()) }
+            } label: {
+                Label("Undo " + (u.op == "add" ? "label " : "unlabel ") + (u.labels.first ?? "")
+                      + " (\(u.paths.count))", systemImage: "arrow.uturn.backward")
+            }
+        }
         Button("Add label...") { showLabelPicker = true }
         Button("Remove label...") { showRemoveLabelPicker = true }
         Menu("Quick tag") {
@@ -1032,6 +1042,49 @@ struct LabelPickerSheet: View {
             .listStyle(.plain)
             .searchable(text: $query, prompt: "Filter labels")
             .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        .task { await catalog.load(v3: v3) }
+    }
+}
+
+/// Selection bar "pose": recent labels, the Pose group, then every label. A list (not a menu), so
+/// scrolling it never applies a label; a tap on a row does.
+struct PosePickerSheet: View {
+    let v3: Bool
+    let recent: [String]
+    let poses: [String]
+    let onPick: (String) -> Void
+    @ObservedObject private var catalog = LabelCatalog.shared
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private func keep(_ n: String) -> Bool { query.isEmpty || n.localizedCaseInsensitiveContains(query) }
+
+    private func row(_ n: String) -> some View {
+        Button { onPick(n); dismiss() } label: {
+            HStack { Text(n); Spacer() }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("pick-pose-" + n)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                let r = recent.filter(keep)
+                if !r.isEmpty { Section("Recent") { ForEach(r, id: \.self) { row($0) } } }
+                let p = poses.filter(keep)
+                if !p.isEmpty { Section("Pose") { ForEach(p, id: \.self) { row($0) } } }
+                let shown = Set(r + p)
+                Section("All labels") {
+                    ForEach(catalog.names.filter { keep($0) && !shown.contains($0) }, id: \.self) { row($0) }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .searchable(text: $query, prompt: "Filter labels")
+            .navigationTitle("Pose label")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }

@@ -88,7 +88,7 @@ final class ThumbCell: UICollectionViewCell {
     private let pick = UIButton(type: .system)
     private let stars = UILabel()
     private let caption = UILabel()
-    private var task: URLSessionDataTask?
+    private var token: ThumbToken?
     private var key = ""
     var onHeart: (() -> Void)?
     var onPick: (() -> Void)?
@@ -212,8 +212,8 @@ final class ThumbCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        task?.cancel()
-        task = nil
+        ImageLoader.shared.cancel(token)
+        token = nil
         key = ""
         iv.image = nil
         onHeart = nil
@@ -234,18 +234,13 @@ final class ThumbCell: UICollectionViewCell {
     @objc private func heartTapped() { onHeart?() }
     @objc private func pickTapped() { onPick?() }
 
-    func configure(url: URL?, fit: Bool) {
+    func configure(path: String, fit: Bool) {
         iv.contentMode = fit ? .scaleAspectFit : .scaleAspectFill
-        guard let url = url else { return }
-        if key == url.absoluteString, iv.image != nil { return }
-        key = url.absoluteString
-        if let hit = ImageLoader.shared.cached(url) {
-            iv.image = hit
-            return
-        }
-        let myKey = key
-        task = ImageLoader.shared.load(url) { [weak self] img in
-            guard let self = self, self.key == myKey else { return }
+        if key == path, iv.image != nil { return }
+        key = path
+        ImageLoader.shared.cancel(token)
+        token = ImageLoader.shared.thumb(path) { [weak self] img in
+            guard let self = self, self.key == path else { return }
             self.iv.image = img
         }
     }
@@ -284,8 +279,7 @@ final class ThumbCell: UICollectionViewCell {
 
 // MARK: - Grid controller
 
-final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout,
-                    UICollectionViewDataSourcePrefetching {
+final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     var rows: [Row] = []
     var shape: ThumbShape = .tall
     var columns = 3
@@ -379,7 +373,6 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         cv.alwaysBounceVertical = true
         cv.dataSource = self
         cv.delegate = self
-        cv.prefetchDataSource = self
         cv.register(ThumbCell.self, forCellWithReuseIdentifier: "c")
         cv.register(AlbumHeader.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
                     withReuseIdentifier: "h")
@@ -469,6 +462,8 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             cv.reloadData()
         }
         tryRestore()
+        lastLookFirst = -1
+        DispatchQueue.main.async { [weak self] in self?.updateLookahead(force: true) }
     }
 
     /// After every page, see whether the image the user was last looking at has arrived. If the
@@ -639,7 +634,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "c", for: indexPath) as! ThumbCell
         let i = flat(indexPath)
         if i < rows.count {
-            cell.configure(url: API.url("/thumb", ["p": rows[i].p]), fit: shape == .fit)
+            cell.configure(path: rows[i].p, fit: shape == .fit)
             decorate(cell, i)
             cell.onHeart = { [weak self] in self?.onFavToggle?(i) }
             cell.onPick = { [weak self] in
@@ -651,14 +646,39 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         return cell
     }
 
-    func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-        for p in indexPaths where flat(p) < rows.count {
-            if let u = API.url("/thumb", ["p": rows[flat(p)].p]) { ImageLoader.shared.prefetch(u) }
-        }
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        // ask for the next page a whole page early, so its rows (and thumbs) are there before you are
+        if flat(indexPath) >= rows.count - 200 { onNearEnd?() }
     }
 
-    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        if flat(indexPath) >= rows.count - 40 { onNearEnd?() }
+    // MARK: look-ahead (Immich-style: thumbs for the next screens load before you scroll to them)
+
+    private var lastLookFirst = -1
+    private var lastOffsetY: CGFloat = 0
+    private var scrollingDown = true
+
+    func scrollViewDidScroll(_ sv: UIScrollView) {
+        let y = sv.contentOffset.y
+        if abs(y - lastOffsetY) > 1 { scrollingDown = y > lastOffsetY; lastOffsetY = y }
+        updateLookahead(force: false)
+    }
+
+    /// About 6 screens ahead in the scroll direction and 2 behind, nearest first. Only recomputed
+    /// when the top row changes, so scrolling itself stays cheap.
+    private func updateLookahead(force: Bool) {
+        guard isViewLoaded, !rows.isEmpty else { return }
+        let vis = cv.indexPathsForVisibleItems
+        guard let lo = vis.min(), let hi = vis.max() else { return }
+        let first = flat(lo), last = min(flat(hi), rows.count - 1)
+        if !force && abs(first - lastLookFirst) < max(columns, 1) { return }
+        lastLookFirst = first
+        let screen = max(last - first + 1, columns * 4)
+        let fwd = Array(stride(from: last + 1, to: min(rows.count, last + 1 + screen * 6), by: 1))
+        let back = first > 0 ? Array(stride(from: first - 1, through: max(0, first - screen * 2), by: -1)) : []
+        let upFwd = first > 0 ? Array(stride(from: first - 1, through: max(0, first - screen * 6), by: -1)) : []
+        let upBack = Array(stride(from: last + 1, to: min(rows.count, last + 1 + screen * 2), by: 1))
+        let idx = scrollingDown ? fwd + back : upFwd + upBack
+        ImageLoader.shared.setLookahead(idx.map { rows[$0].p })
     }
 
     // MARK: layout

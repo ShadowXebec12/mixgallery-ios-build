@@ -1,5 +1,7 @@
 import Foundation
 import UIKit
+import ImageIO
+import CryptoKit
 
 // MARK: - Models
 
@@ -185,19 +187,48 @@ enum Clip {
 
 // MARK: - Image loading (memory + disk cache, off-main decode)
 
+/// Held by a grid cell while its thumb is wanted; cancelling it drops the request if it has not
+/// been sent yet (a fast fling no longer queues hundreds of thumbs nobody will see).
+final class ThumbToken {
+    let path: String
+    init(_ path: String) { self.path = path }
+}
+
 final class ImageLoader {
     static let shared = ImageLoader()
 
     private let mem = NSCache<NSString, UIImage>()
     private let session: URLSession
+    /// Decoding runs here, several at once. URLSession's own callback queue is serial, which made
+    /// every thumb wait for the one before it.
+    private let decodeQ: OperationQueue = {
+        let q = OperationQueue()
+        q.maxConcurrentOperationCount = 4
+        q.qualityOfService = .userInitiated
+        return q
+    }()
 
     private init() {
-        mem.totalCostLimit = 180 * 1024 * 1024
+        mem.totalCostLimit = 200 * 1024 * 1024
         let cfg = URLSessionConfiguration.default
-        cfg.urlCache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 1024 * 1024 * 1024)
+        cfg.urlCache = URLCache(memoryCapacity: 16 * 1024 * 1024, diskCapacity: 512 * 1024 * 1024)
         cfg.requestCachePolicy = .returnCacheDataElseLoad
         cfg.httpMaximumConnectionsPerHost = 8
         session = URLSession(configuration: cfg)
+        try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 20) { [weak self] in self?.trimDisk() }
+    }
+
+    static func decode(_ data: Data) -> UIImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let cg = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        else { return UIImage(data: data) }
+        return UIImage(cgImage: cg)
+    }
+
+    private func store(_ img: UIImage, _ key: NSString) {
+        let cost = Int(img.size.width * img.size.height * img.scale * img.scale * 4)
+        mem.setObject(img, forKey: key, cost: cost)
     }
 
     func cached(_ url: URL) -> UIImage? {
@@ -205,6 +236,7 @@ final class ImageLoader {
     }
 
     /// Completion is always called on the main thread. Returns the task so callers can cancel it.
+    /// /thumb URLs go through the batched thumb loader below (no task to cancel).
     @discardableResult
     func load(_ url: URL, completion: ((UIImage?) -> Void)?) -> URLSessionDataTask? {
         let key = url.absoluteString as NSString
@@ -212,16 +244,27 @@ final class ImageLoader {
             completion?(hit)
             return nil
         }
+        if url.path == "/thumb",
+           let p = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "p" })?.value {
+            thumb(p) { img in completion?(img) }
+            return nil
+        }
+        return loadDirect(url, completion: completion)
+    }
+
+    @discardableResult
+    private func loadDirect(_ url: URL, completion: ((UIImage?) -> Void)?) -> URLSessionDataTask? {
+        let key = url.absoluteString as NSString
         let task = session.dataTask(with: url) { [weak self] data, _, _ in
-            var img: UIImage? = nil
-            if let data = data, let raw = UIImage(data: data) {
-                img = raw.preparingForDisplay() ?? raw
-                if let i = img {
-                    let cost = Int(i.size.width * i.size.height * i.scale * i.scale * 4)
-                    self?.mem.setObject(i, forKey: key, cost: cost)
+            guard let self = self else { return }
+            self.decodeQ.addOperation {
+                var img: UIImage? = nil
+                if let data = data, let i = Self.decode(data) {
+                    img = i
+                    self.store(i, key)
                 }
+                DispatchQueue.main.async { completion?(img) }
             }
-            DispatchQueue.main.async { completion?(img) }
         }
         task.resume()
         return task
@@ -230,10 +273,195 @@ final class ImageLoader {
     func clearCache() {
         mem.removeAllObjects()
         session.configuration.urlCache?.removeAllCachedResponses()
+        let dir = diskDir
+        DispatchQueue.global(qos: .utility).async {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
     }
 
     func prefetch(_ url: URL) {
         if mem.object(forKey: url.absoluteString as NSString) != nil { return }
         load(url, completion: nil)
+    }
+
+    // MARK: thumbs: batched (POST /thumbs, 30 per round trip), look-ahead, disk cached
+    //
+    // One request per tile could not keep up over Wi-Fi/Tailscale (about 100-200 ms each, 8 at a
+    // time). Now the visible tiles and the next few screens are asked for in batches, decoded in
+    // parallel and kept on disk, so scrolling lands on thumbs that are already there.
+
+    private let q = DispatchQueue(label: "mixgallery.thumbs")
+    private var waiters: [String: [(id: ObjectIdentifier, cb: (UIImage?) -> Void)]] = [:]
+    private var high: [String] = []          // wanted by a visible cell, newest last (served first)
+    private var low: [String] = []           // look-ahead, nearest first
+    private var inFlight = Set<String>()
+    private var batches = 0
+    private let maxBatches = 4
+    private let batchSize = 30
+    private var batchOff = false             // server without /thumbs: one GET per thumb, as before
+
+    private let diskDir: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("thumbs", isDirectory: true)
+
+    private func diskURL(_ path: String) -> URL {
+        let h = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
+        return diskDir.appendingPathComponent(String(h.prefix(40)) + ".webp")
+    }
+
+    /// Same key the old /thumb URL used, so the viewer's placeholder lookup still hits.
+    func thumbKey(_ path: String) -> NSString {
+        (API.url("/thumb", ["p": path])?.absoluteString ?? path) as NSString
+    }
+
+    func cachedThumb(_ path: String) -> UIImage? { mem.object(forKey: thumbKey(path)) }
+
+    /// Completion on the main thread. Keep the token while the cell shows this path.
+    @discardableResult
+    func thumb(_ path: String, _ cb: @escaping (UIImage?) -> Void) -> ThumbToken? {
+        if let hit = cachedThumb(path) { cb(hit); return nil }
+        let t = ThumbToken(path)
+        let id = ObjectIdentifier(t)
+        q.async {
+            self.waiters[path, default: []].append((id: id, cb: cb))
+            guard !self.inFlight.contains(path) else { return }
+            if let i = self.high.firstIndex(of: path) { self.high.remove(at: i) }
+            self.high.append(path)
+            self.pump()
+        }
+        return t
+    }
+
+    func cancel(_ t: ThumbToken?) {
+        guard let t = t else { return }
+        let id = ObjectIdentifier(t), path = t.path
+        q.async {
+            self.waiters[path]?.removeAll { $0.id == id }
+            if self.waiters[path]?.isEmpty ?? true {
+                self.waiters[path] = nil
+                if let i = self.high.firstIndex(of: path) { self.high.remove(at: i) }
+            }
+        }
+    }
+
+    /// The grid's next screens in the scroll direction, nearest first. Replaces the previous list.
+    func setLookahead(_ paths: [String]) {
+        q.async {
+            self.low = paths.filter { !self.inFlight.contains($0) && self.mem.object(forKey: self.thumbKey($0)) == nil }
+            self.pump()
+        }
+    }
+
+    /// on q
+    private func pump() {
+        while batches < maxBatches, !(high.isEmpty && low.isEmpty) {
+            var take: [String] = []
+            while take.count < batchSize, let p = high.popLast() {
+                if !inFlight.contains(p) && !take.contains(p) { take.append(p) }
+            }
+            while take.count < batchSize, !low.isEmpty {
+                let p = low.removeFirst()
+                if !inFlight.contains(p) && !take.contains(p) && mem.object(forKey: thumbKey(p)) == nil { take.append(p) }
+            }
+            if take.isEmpty { break }
+            take.forEach { inFlight.insert($0) }
+            batches += 1
+            startBatch(take)
+        }
+    }
+
+    /// any thread
+    private func finish(_ path: String, _ img: UIImage?) {
+        if let img = img { store(img, thumbKey(path)) }
+        q.async {
+            self.inFlight.remove(path)
+            let cbs = self.waiters.removeValue(forKey: path) ?? []
+            if !cbs.isEmpty { DispatchQueue.main.async { cbs.forEach { $0.cb(img) } } }
+        }
+    }
+
+    private func batchDone() { q.async { self.batches -= 1; self.pump() } }
+
+    private func startBatch(_ paths: [String]) {
+        let off = batchOff
+        decodeQ.addOperation {
+            var need: [String] = []
+            for p in paths {
+                if let d = try? Data(contentsOf: self.diskURL(p)), let img = Self.decode(d) { self.finish(p, img) }
+                else { need.append(p) }
+            }
+            if need.isEmpty { self.batchDone(); return }
+            if off { self.fetchSingles(need) } else { self.fetchBatch(need) }
+        }
+    }
+
+    private func fetchSingles(_ paths: [String]) {
+        for p in paths {
+            guard let u = API.url("/thumb", ["p": p]) else { finish(p, nil); continue }
+            loadDirect(u) { img in self.finish(p, img) }
+        }
+        batchDone()
+    }
+
+    private func fetchBatch(_ paths: [String]) {
+        guard let u = API.url("/thumbs"), let body = try? JSONSerialization.data(withJSONObject: ["p": paths]) else {
+            paths.forEach { finish($0, nil) }
+            batchDone()
+            return
+        }
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = body
+        req.timeoutInterval = 30
+        session.dataTask(with: req) { data, resp, _ in
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 404 || code == 405 || code == 501 {
+                self.q.async { self.batchOff = true }
+                self.fetchSingles(paths)
+                return
+            }
+            guard code == 200, let data = data else {
+                paths.forEach { self.finish($0, nil) }
+                self.batchDone()
+                return
+            }
+            self.batchDone()     // free the slot now; decoding runs in parallel below
+            var off = data.startIndex
+            for p in paths {
+                guard off + 4 <= data.endIndex else { self.finish(p, nil); continue }
+                let n = data[off..<off + 4].reduce(0) { ($0 << 8) | Int($1) }
+                off += 4
+                guard n > 0, off + n <= data.endIndex else { self.finish(p, nil); continue }
+                let chunk = data.subdata(in: off..<off + n)
+                off += n
+                let file = self.diskURL(p)
+                self.decodeQ.addOperation {
+                    try? chunk.write(to: file)
+                    self.finish(p, Self.decode(chunk))
+                }
+            }
+        }.resume()
+    }
+
+    /// Keep the on-disk thumbs under about 1 GB (oldest go first).
+    private func trimDisk() {
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(at: diskDir, includingPropertiesForKeys: keys) else { return }
+        var items: [(URL, Int, Date)] = []
+        var total = 0
+        for f in files {
+            let v = try? f.resourceValues(forKeys: Set(keys))
+            let size = v?.fileSize ?? 0
+            total += size
+            items.append((f, size, v?.contentModificationDate ?? .distantPast))
+        }
+        guard total > 1_000_000_000 else { return }
+        items.sort { $0.2 < $1.2 }
+        for (f, size, _) in items {
+            if total < 700_000_000 { break }
+            try? FileManager.default.removeItem(at: f)
+            total -= size
+        }
     }
 }

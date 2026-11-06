@@ -12,7 +12,7 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Mix Gallery
-        CFBundleShortVersionString: "0.8"
+        CFBundleShortVersionString: "0.9"
         UILaunchScreen: {}
         CFBundleURLTypes:
           - CFBundleURLName: com.shadowxebec12.mixgallery

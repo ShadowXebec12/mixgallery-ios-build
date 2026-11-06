@@ -230,13 +230,13 @@ struct MixCardsScreen: View {
             }
         }
         .sheet(item: $detail) { m in
-            MixDetailSheet(mix: m, isV3: isV3) { s in
+            MixDetailSheet(mix: m, isV3: isV3, isV5: version == "v5") { s in
                 detail = nil
                 onOpen(s)
             }
         }
         .navigationDestination(isPresented: $showPager) {
-            MixPager(mixes: pagerMixes, start: pagerStart, isV3: isV3)
+            MixPager(mixes: pagerMixes, start: pagerStart, isV3: isV3, isV5: version == "v5")
         }
     }
 
@@ -360,17 +360,23 @@ struct MixCardsScreen: View {
 struct MixPager: View {
     let mixes: [MixCard]
     let isV3: Bool
+    var isV5 = false
     @State private var index: Int
 
-    init(mixes: [MixCard], start: Int, isV3: Bool) {
+    init(mixes: [MixCard], start: Int, isV3: Bool, isV5: Bool = false) {
         self.mixes = mixes
         self.isV3 = isV3
+        self.isV5 = isV5
         _index = State(initialValue: min(max(0, start), max(0, mixes.count - 1)))
     }
 
+    /// v4.5 cards: every image of the mix (/idsearch mix:<id>). V3 and V5 ids are not in that
+    /// index (it answered 0 images, the empty V5 cards), so those show the card's sample images,
+    /// the same set the web gallery opens.
     private func source(_ m: MixCard) -> Source {
-        m.id.isEmpty ? Source(kind: .paths, name: "#\(m.rank) samples", v3: isV3, paths: m.images)
-                     : Source(kind: .mix, name: m.id, v3: isV3)
+        if isV5 { return Source(kind: .paths, name: "#\(m.rank) samples", v3: true, v5: true, paths: m.images) }
+        return m.id.isEmpty || isV3 ? Source(kind: .paths, name: "#\(m.rank) samples", v3: isV3, paths: m.images)
+                                    : Source(kind: .mix, name: m.id, v3: isV3)
     }
 
     private func step(_ by: Int) {
@@ -499,6 +505,7 @@ struct MixStyleSheet: View {
 struct MixDetailSheet: View {
     let mix: MixCard
     let isV3: Bool
+    var isV5 = false
     let onOpen: (Source) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -518,11 +525,12 @@ struct MixDetailSheet: View {
                     Button("Copy mix id") { Clip.copy(mix.id) }
                 }
                 Section("Images") {
-                    Button { onOpen(Source(kind: .paths, name: "#\(mix.rank) samples", v3: isV3, paths: mix.images)) } label: {
+                    Button { onOpen(Source(kind: .paths, name: "#\(mix.rank) samples", v3: isV3 || isV5,
+                                           v5: isV5 ? true : nil, paths: mix.images)) } label: {
                         Label("Sample images (\(mix.images.count))", systemImage: "photo.on.rectangle")
                     }
                     .accessibilityIdentifier("mix-samples")
-                    if !mix.id.isEmpty {
+                    if !mix.id.isEmpty && !isV3 && !isV5 {      // /idsearch only knows v4.5 mix ids
                         Button { onOpen(Source(kind: .mix, name: mix.id)) } label: {
                             Label("Every image with this mix", systemImage: "square.grid.3x3")
                         }

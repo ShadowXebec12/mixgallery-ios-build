@@ -111,13 +111,13 @@ struct Source: Hashable, Codable {
 
     var title: String {
         switch kind {
-        case .album: return (v3 ? "V3 " : "") + name
+        case .album: return (v5 == true ? "V5 " : (v3 ? "V3 " : "")) + name
         case .label: return "# " + name + (pose.map { " in " + $0 } ?? "")
         case .mix: return "mix " + name
         case .query: return name
         case .global:
             let s = filter.summary
-            return s.isEmpty ? (v3 ? "All V3 albums" : "All albums") : s
+            return s.isEmpty ? (v5 == true ? "All V5 albums" : (v3 ? "All V3 albums" : "All albums")) : s
         case .paths: return name
         case .unlabeled: return "Unlabeled: " + name
         case .xalbum: return name
