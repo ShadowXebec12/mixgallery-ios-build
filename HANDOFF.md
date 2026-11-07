@@ -1,6 +1,22 @@
 # Mix Gallery iOS App: Handoff
 
-Last updated: 2026-11-06 (v0.9)
+Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
+
+## 2026-11-07 - sorts fixed, V3/V5 mix ids, chips narrow the current view (67264fc, NOT PHONE-TESTED)
+Plain summary: sorting no longer reshuffles and newest/oldest is right everywhere; the V5/V3 mix chip shows
+images; tapping any chip in the viewer narrows only the view you are in. Issues #73 and #69 closed.
+- App: removed `GridModel.resort` call (it sorted only the ~200 loaded rows, then the server page reshuffled
+  them); V5 global sorts send `flat=1` (`Source.swift` fetchPage); `applyViewerFilter` keeps album / label /
+  Poses drawer / Unlabeled album and adds the chip as a filter (prompt chip = `pids`); posetag + xalbum fetches
+  send mix/char/pid/label.
+- Server (gallery 5cf0fd6, 90bdbc9): exclude-preset quick-tag check is one set lookup per row (album pages
+  1.3 s -> ~0.2 s); `/v3globalfilter?flat=1` sorts across all albums; V3/V5 sorts now do mix, character,
+  pose/meta label, rating, prompt id; V3/V5 mix ids per image from `nai_gens_labels.sqlite` via
+  `backfill_mix_ids_v5.py` -> `mix_ids_v5.json` (V5 16,189/16,691; V3 via hash_db_v3 31,488/31,596).
+- Build: temp public repo `ShadowXebec12/mixgallery-ios-build` (made private again after), run 42399661919.
+  IPA `ios apps\MixGallery\MixGallery.ipa`; previous in `past versions\MixGallery 0.9 8b41a44.ipa`.
+- Open: 22 V5 mixes (341 imgs) not in `mix_ids.json`; V5 character sort has no data (no hashes);
+  4.5 album character/label sorts 0.6-0.8 s; `webapp-port` commits after 67264fc not pushed (GitHub unreachable).
 
 ## 2026-11-06 (evening) - v0.9 (branch `webapp-port`, bc38a66, CI run 42293173461, NOT PHONE-TESTED)
 Plain summary: thumbs load like Immich (batched, ahead of the scroll, cached on the phone), V5 mix cards
