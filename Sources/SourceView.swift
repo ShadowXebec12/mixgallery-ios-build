@@ -206,18 +206,22 @@ struct SourceView: View {
     /// A chip tapped in the viewer (pose label, mix id, character, prompt id): its images open in a
     /// screen on top with Back (#70), so this grid keeps its filters and scroll position. A view that
     /// cannot be filtered (a mix's samples, a fixed list of images) searches every album instead.
+    /// Chips only narrow the view you are in (album, label, Poses drawer, Unlabeled album), never
+    /// jump to every album. Only views with nothing to narrow (a mix's samples, a fixed list)
+    /// fall back to all albums.
     private func applyViewerFilter(_ f: ViewerFilter) {
-        if case .prompt(let fz) = f {
-            var p = Source(kind: .global, name: "", v3: source.v3, v5: source.v5)
-            p.filter.pids = [fz]
-            promptRoute = PromptRoute(source: p)
-            return
-        }
         var s = source
         if case .label(let l) = f, s.kind == .label, s.pose == nil {
             s = Source(kind: .label, name: l, v3: source.v3, v5: source.v5)     // a label view not tied to an album shows one label
+        } else if case .label(let l) = f, s.kind == .posetag {
+            var t = s.tags ?? []
+            if !t.contains(l) { t.append(l) }
+            s.tags = t
+            s.filter.labelOr = false                                             // pose tag AND the tapped label
         } else {
-            if !s.supportsFilters { s = Source(kind: .global, name: "", v3: source.v3, v5: source.v5) }
+            if !s.supportsFilters && s.kind != .posetag && s.kind != .xalbum {
+                s = Source(kind: .global, name: "", v3: source.v3, v5: source.v5)
+            }
             switch f {
             case .mix(let id):
                 s.filter.mixes = [id]
@@ -227,8 +231,8 @@ struct SourceView: View {
             case .label(let l):
                 s.filter.exclude.removeAll { $0 == l }
                 if !s.filter.include.contains(l) { s.filter.include.append(l) }
-            case .prompt:
-                break
+            case .prompt(let fz):
+                s.filter.pids = [fz]
             }
         }
         promptRoute = PromptRoute(source: s)
