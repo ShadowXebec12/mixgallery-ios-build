@@ -10,6 +10,8 @@ Plain summary: selection bar split done in code; everything else below is planne
 - Search rework: v0.7 plan below (facet chips, live grid on the spot, typed words as removable tokens, All/Any switch, suggestions above the grid while typing).
 - Character picker: new `GET /charlist` on 8899 = all ~30k names once (gzipped, version stamp), each with sources (mine + count, waifulist, danbooru + posts) and ready V3 and V5 strings (same formats as char gen settings page). Phone caches it, searches in memory. Sections: Favorites, Recent, My used chars, Waifulist, Danbooru; source chips on top; A-Z rail; search = one merged list with source badges. Long press: Copy name, Copy as V3, Copy as V5, Favorite, Show images.
 - Viewer chips scope: tap = current view (as now); long press = This view / Everywhere / Copy; Settings default per chip type (e.g. mix = Everywhere); This view / Everywhere switch on the filtered result.
+- DONE 071c2bf (+ server ceb6524, live): slideshows (selection More > Play / Save as slideshow -> `temp file lists\mix gallery slideshow txts\slideshow_<date>_<name>.txt`; Settings > Saved slideshows plays them) and grid long press menu customizable in Settings > Order (first 6 shown). Not compiled.
+- Album bar history (HashPhotos style): long press the title -> native iOS menu: All albums, Recent views > (expands in place: last ~10 views with icon per kind, reopen with filters/sort/scroll), More history... (full list sheet by day, search, swipe remove, keep 100), Settings.
 - Open issues to fold in: #74, #72, #71, #70.
 
 ## 2026-11-07 - sorts fixed, V3/V5 mix ids, chips narrow the current view (67264fc, NOT PHONE-TESTED)
