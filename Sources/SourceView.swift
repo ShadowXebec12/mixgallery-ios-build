@@ -521,11 +521,11 @@ struct GridScreen: View {
                     .allowsHitTesting(false)
             }
         }
-        // Instant sort: re-order the rows already on screen straight away, then ask the server for
-        // the authoritative order without blanking the grid.
+        // Sort change: the grid keeps showing the old order until the server's first page of the
+        // new order arrives, then swaps in one go. (Re-sorting the ~200 loaded rows first showed a
+        // wrong "newest" that then reshuffled when the real page landed - #73.)
         .onChange(of: source.filter.sort) { newSort in
             SessionState.saveSort(newSort, for: source)     // per-album sort, reused next time it opens
-            model.resort(newSort)
             let src = source
             model.reload(fetch: { page in try await fetchPage(src, page) })
         }

@@ -179,6 +179,8 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
         var items: [(String, String)] = [("page", String(page)), ("per", "200")]
         items += withPermaExclude(s.filter, keep: []).items()
         if s.v5 == true {
+            // a sort is one list across every album, not each album sorted on its own (#73)
+            if !s.filter.sort.isEmpty { items.append(("flat", "1")) }
             let r = try await API.get(RowsResponse.self, "/v3globalfilter", items: items)
             return (r.rows, r.total ?? r.rows.count)
         }
