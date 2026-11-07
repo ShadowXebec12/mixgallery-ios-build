@@ -46,6 +46,8 @@ struct GridRepresentable: UIViewControllerRepresentable {
     var groupByAlbum: Bool = false
     /// Star count badge on every rated tile (Unlabeled albums), even with tile buttons off.
     var starBadges: Bool = false
+    /// Long press menu entries the grid cannot run itself (fav, regen, ...): (id, index).
+    var onMenuAction: ((String, Int) -> Void)? = nil
 
     func makeUIViewController(context: Context) -> GridVC {
         let vc = GridVC()
@@ -64,6 +66,7 @@ struct GridRepresentable: UIViewControllerRepresentable {
         vc.onFavToggle = onFavToggle
         vc.onSelectionChanged = { s in self.selected = s }
         vc.onSwipeUp = onSwipeUp
+        vc.onMenuAction = onMenuAction
         vc.onCopied = onCopied
         vc.onTopChanged = onTopChanged
         vc.onNeedMoreForRestore = onNearEnd
@@ -290,6 +293,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     var onOpen: ((Int) -> Void)?
     var onNearEnd: (() -> Void)?
     var onBeginSelect: ((Int) -> Void)?
+    var onMenuAction: ((String, Int) -> Void)?
     var onFavToggle: ((Int) -> Void)?
     var onSelectionChanged: ((Set<Int>) -> Void)?
     var onSwipeUp: (() -> Void)?
@@ -704,16 +708,34 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         guard i < rows.count else { return nil }
         let r = rows[i]
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            var items: [UIAction] = [
-                UIAction(title: "Select", image: UIImage(systemName: "checkmark.circle")) { _ in self?.onBeginSelect?(i) },
-                UIAction(title: "Copy filename", image: UIImage(systemName: "doc.on.doc")) { _ in Clip.copy(r.n) },
-                UIAction(title: "Copy path", image: UIImage(systemName: "folder")) { _ in Clip.copy(r.p) },
-            ]
-            if let m = r.mid, !m.isEmpty {
-                items.append(UIAction(title: "Copy mix id " + m, image: UIImage(systemName: "number")) { _ in Clip.copy(m) })
-            }
-            if let p = r.pid, !p.isEmpty {
-                items.append(UIAction(title: "Copy prompt id " + p, image: UIImage(systemName: "number")) { _ in Clip.copy(p) })
+            // Settings > Order > Grid long press menu: the first 6 switched-on entries.
+            var items: [UIAction] = []
+            for id in OrderList.gridMenu.visible {
+                if items.count >= 6 { break }
+                let name = OrderList.gridMenu.name(id)
+                switch id {
+                case "select":
+                    items.append(UIAction(title: "Select", image: UIImage(systemName: "checkmark.circle")) { _ in self?.onBeginSelect?(i) })
+                case "copyName":
+                    items.append(UIAction(title: name, image: UIImage(systemName: "doc.on.doc")) { _ in Clip.copy(r.n) })
+                case "copyPath":
+                    items.append(UIAction(title: name, image: UIImage(systemName: "folder")) { _ in Clip.copy(r.p) })
+                case "copyHash":
+                    if let h = r.h, !h.isEmpty {
+                        items.append(UIAction(title: name, image: UIImage(systemName: "number")) { _ in Clip.copy(h) })
+                    }
+                case "copyMix":
+                    if let m = r.mid, !m.isEmpty {
+                        items.append(UIAction(title: "Copy mix id " + m, image: UIImage(systemName: "number")) { _ in Clip.copy(m) })
+                    }
+                case "copyPrompt":
+                    if let p = r.pid, !p.isEmpty {
+                        items.append(UIAction(title: "Copy prompt id " + p, image: UIImage(systemName: "number")) { _ in Clip.copy(p) })
+                    }
+                default:
+                    let icon = OrderList.gridMenuIcon(id)
+                    items.append(UIAction(title: name, image: UIImage(systemName: icon)) { _ in self?.onMenuAction?(id, i) })
+                }
             }
             return UIMenu(children: items)
         }

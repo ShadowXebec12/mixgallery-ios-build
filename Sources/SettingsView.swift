@@ -213,6 +213,11 @@ struct SettingsView: View {
                     Text("Bookmarks, recent searches, saved jobs, queued images, gestures, order and the other settings are saved on the PC through the gallery server, so they come back after deleting or downgrading the app.")
                 }
 
+                Section("Slideshows") {
+                    NavigationLink("Saved slideshows") { SlideshowsView() }
+                        .accessibilityIdentifier("settings-slideshows")
+                }
+
                 Section("Other") {
                     Toggle("Copies also go to the PC clipboard", isOn: $sendToPC)
                     Button("Clear image cache") {

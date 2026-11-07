@@ -140,7 +140,7 @@ enum Prefs {
 // MARK: - User-ordered lists (Settings > Order): what shows first
 
 enum OrderList: String, CaseIterable, Identifiable {
-    case promptSections, viewerMenu, batchActions, tagGroups, tileButtons
+    case promptSections, viewerMenu, batchActions, tagGroups, tileButtons, gridMenu
 
     var id: String { rawValue }
     private var key: String { "order_" + rawValue }
@@ -152,6 +152,7 @@ enum OrderList: String, CaseIterable, Identifiable {
         case .batchActions: return "Selection bar buttons"
         case .tagGroups: return "Tag groups in the sidebar"
         case .tileButtons: return "Buttons over each image"
+        case .gridMenu: return "Grid long press menu (first 6)"
         }
     }
 
@@ -182,6 +183,27 @@ enum OrderList: String, CaseIterable, Identifiable {
                     ("bodyPose", "B+ (body and pose)"), ("actual", "Act (actual prompt)"),
                     ("female", "F (female box)"), ("male", "M (male box)"),
                     ("name", "Filename"), ("path", "Path")]
+        case .gridMenu:
+            return [("select", "Select"), ("copyName", "Copy filename"), ("copyPath", "Copy path"),
+                    ("copyMix", "Copy mix id"), ("copyPrompt", "Copy prompt id"), ("copyHash", "Copy hash"),
+                    ("fav", "Favorite"), ("rate5", "Rate 5 stars"), ("regen", "Regen"), ("i2i", "i2i"),
+                    ("gen", "Generate with options"), ("addLabel", "Add label"), ("pcClip", "Copy image to PC"),
+                    ("queueJob", "Queue for job"), ("save", "Save to Photos"), ("slideshow", "Slideshow from here")]
+        }
+    }
+
+    static func gridMenuIcon(_ id: String) -> String {
+        switch id {
+        case "fav": return "heart"
+        case "rate5": return "star"
+        case "regen", "gen": return "wand.and.stars"
+        case "i2i": return "photo.on.rectangle"
+        case "addLabel": return "tag"
+        case "pcClip": return "doc.on.clipboard"
+        case "queueJob": return "tray.and.arrow.down"
+        case "save": return "square.and.arrow.down"
+        case "slideshow": return "play.rectangle"
+        default: return "circle"
         }
     }
 
@@ -199,6 +221,7 @@ enum OrderList: String, CaseIterable, Identifiable {
     private var defaultHidden: [String] {
         switch self {
         case .tileButtons: return ["prompt", "mix", "body", "bodyPose", "actual", "female", "male", "name", "path"]
+        case .gridMenu: return ["copyHash", "fav", "rate5", "regen", "i2i", "gen", "addLabel", "pcClip", "queueJob", "save", "slideshow"]
         default: return []
         }
     }

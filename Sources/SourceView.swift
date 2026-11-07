@@ -419,6 +419,9 @@ struct GridScreen: View {
     @State private var showPosePicker = false
     @State private var showRemoveLabelPicker = false
     @State private var showAlbumPicker = false
+    @State private var slidePlay: SlidePlay?
+    @State private var showSaveSlides = false
+    @State private var slideName = ""
     @State private var showGen = false
     @State private var pendingRemoval: Set<String> = []
     @State private var removedSinceBatch = 0
@@ -459,7 +462,8 @@ struct GridScreen: View {
                               restoreTo: SessionState.anchor(for: source),
                               groupByAlbum: source.kind == .global && !source.filter.pids.isEmpty
                                   && source.filter.sort.isEmpty,
-                              starBadges: source.kind == .xalbum)
+                              starBadges: source.kind == .xalbum,
+                              onMenuAction: { id, i in gridMenuAction(id, i) })
             if model.rows.isEmpty {
                 if let e = model.error {
                     Text(e).foregroundColor(.secondary).multilineTextAlignment(.center).padding()
@@ -561,6 +565,21 @@ struct GridScreen: View {
             if opened == nil { flushRemovals() }      // while the viewer is open, wait until it closes
         }
         .onChange(of: opened == nil) { closed in if closed { flushRemovals() } }
+        .fullScreenCover(item: $slidePlay) { p in
+            ViewerRepresentable(rows: p.rows, start: 0, isV3: p.v3, autoplay: true, onClose: { slidePlay = nil })
+                .ignoresSafeArea()
+        }
+        .alert("Save as slideshow", isPresented: $showSaveSlides) {
+            TextField("Name", text: $slideName)
+            Button("Save") {
+                let paths = selectedRows.map { $0.p }
+                let n = slideName
+                Task { @MainActor in show(await Slideshows.save(name: n, paths: paths)) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\(selected.count) images, saved to temp file lists, mix gallery slideshow txts")
+        }
         .fullScreenCover(item: $opened) { o in
             ViewerRepresentable(rows: model.rows, start: o.index, isV3: source.v3, autoplay: o.autoplay,
                                 pose: source.albumName ?? "", selected: selected,
@@ -749,6 +768,16 @@ struct GridScreen: View {
     }
 
     @ViewBuilder private var moreMenu: some View {
+        Button("Play as slideshow") {
+            let rs = selectedRows
+            if rs.isEmpty { show("Nothing selected") } else { slidePlay = SlidePlay(rows: rs, v3: source.v3) }
+        }
+        Button("Save as slideshow...") {
+            if selected.isEmpty { show("Nothing selected"); return }
+            let extra = source.kind != .global ? source.filter.summary : ""
+            slideName = (source.title + (extra.isEmpty ? "" : " " + extra)).replacingOccurrences(of: ":", with: "")
+            showSaveSlides = true
+        }
         Menu("Copy") {
             Button("Copy filenames") { copyJoined { $0.n } }
             Button("Copy paths") { copyJoined { $0.p } }
@@ -855,6 +884,34 @@ struct GridScreen: View {
     }
 
     // MARK: actions
+
+    /// Grid long press entries that act on one image: run the selection action on just that image.
+    private func gridMenuAction(_ id: String, _ i: Int) {
+        guard i < model.rows.count else { return }
+        if id == "slideshow" {
+            slidePlay = SlidePlay(rows: Array(model.rows[i...]), v3: source.v3)
+            return
+        }
+        let keep = selected
+        selected = [i]
+        switch id {
+        case "fav": batchFav(!RatingsStore.shared.isFav(model.rows[i].p, v3: source.v3))
+        case "rate5": batchRate(5)
+        case "regen": batchGen(.regen)
+        case "i2i": batchGen(.i2i)
+        case "pcClip": batchPcClip()
+        case "queueJob":
+            let n = JobQueue.shared.add([model.rows[i].p])
+            show(n > 0 ? "Queued for a job" : "Already queued")
+        case "save": batch("Save") { r in try await PhotoSaver.save(path: r.p) }
+        case "gen", "addLabel":
+            // these open a sheet that reads the selection, so the one image stays selected
+            if id == "gen" { showGen = true } else { showLabelPicker = true }
+            return
+        default: break
+        }
+        selected = keep
+    }
 
     private var selectedRows: [Row] {
         selected.sorted().compactMap { $0 < model.rows.count ? model.rows[$0] : nil }
