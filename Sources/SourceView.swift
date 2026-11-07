@@ -622,7 +622,9 @@ struct GridScreen: View {
                     .accessibilityIdentifier("pill-pose")
                 group("body", "person.fill", bodyMenu) { repeatLabelish("body") }
                 group("gen", "wand.and.stars", genMenu) { repeatGen() }
-                group("more", "ellipsis", moreMenu) { showLabelPicker = true }
+                group("labels", "tag", labelsMenu) { showLabelPicker = true }
+                Menu { moreMenu } label: { pillIcon("ellipsis", "more") }
+                    .accessibilityIdentifier("pill-more")
                 Button { batchPcClip() } label: { pillIcon("doc.on.clipboard", "clip") }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("pill-clip")
@@ -730,7 +732,7 @@ struct GridScreen: View {
         Button("Generate with options...") { if selected.isEmpty { show("Nothing selected") } else { showGen = true } }
     }
 
-    @ViewBuilder private var moreMenu: some View {
+    @ViewBuilder private var labelsMenu: some View {
         if let u = undo.stack.last {
             Button {
                 Task { @MainActor in show(await undo.undoLast()) }
@@ -744,6 +746,9 @@ struct GridScreen: View {
         Menu("Quick tag") {
             ForEach(QuickTags.all, id: \.key) { q in Button(q.title) { batchQuickTag(q.key) } }
         }
+    }
+
+    @ViewBuilder private var moreMenu: some View {
         Menu("Copy") {
             Button("Copy filenames") { copyJoined { $0.n } }
             Button("Copy paths") { copyJoined { $0.p } }
