@@ -2,6 +2,16 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-11-07 (late) - UI rework plans agreed in mockups (NOT BUILT, no IPA yet)
+Plain summary: selection bar split done in code; everything else below is planned, waiting for the owner's go. Build one IPA when the round is done.
+- DONE f81bdf1: selection bar old "more" renamed "labels" (undo, add/remove label, quick tag; tap = add label); new "more" = copy, queue for job, Immich album, save to Photos, clear selection. Not compiled.
+- Back button: chevron at far left of the grid header, before the sidebar button; drop the figure.stand icon from the header (pose drawer stays in the sidebar Tags tab). Shown only when there is somewhere to go back to. Breadcrumb trail under the title, tap a crumb to jump back levels.
+- Sidebar 4th tab: DOpus labels, mix ids, characters, prompt ids, grouped like Filters, counts for the open view, "In this view / All" switch. Tap = filter the open view (prompt id, album, Unlabeled), tick = multi.
+- Search rework: v0.7 plan below (facet chips, live grid on the spot, typed words as removable tokens, All/Any switch, suggestions above the grid while typing).
+- Character picker: new `GET /charlist` on 8899 = all ~30k names once (gzipped, version stamp), each with sources (mine + count, waifulist, danbooru + posts) and ready V3 and V5 strings (same formats as char gen settings page). Phone caches it, searches in memory. Sections: Favorites, Recent, My used chars, Waifulist, Danbooru; source chips on top; A-Z rail; search = one merged list with source badges. Long press: Copy name, Copy as V3, Copy as V5, Favorite, Show images.
+- Viewer chips scope: tap = current view (as now); long press = This view / Everywhere / Copy; Settings default per chip type (e.g. mix = Everywhere); This view / Everywhere switch on the filtered result.
+- Open issues to fold in: #74, #72, #71, #70.
+
 ## 2026-11-07 - sorts fixed, V3/V5 mix ids, chips narrow the current view (67264fc, NOT PHONE-TESTED)
 Plain summary: sorting no longer reshuffles and newest/oldest is right everywhere; the V5/V3 mix chip shows
 images; tapping any chip in the viewer narrows only the view you are in. Issues #73 and #69 closed.
