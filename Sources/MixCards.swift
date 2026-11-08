@@ -130,10 +130,10 @@ struct MosaicImage: View {
     @State private var img: UIImage?
 
     var body: some View {
-        ZStack {
-            Color.white.opacity(0.08)
-            if let img = img { Image(uiImage: img).resizable().scaledToFill() }
-        }
+        // the fill image sits in an overlay and is clipped, so it can't grow past its tile (#74 item 16)
+        Color.white.opacity(0.08)
+            .overlay { if let img = img { Image(uiImage: img).resizable().scaledToFill() } }
+            .clipped()
         .task(id: url) {
             guard let u = url else { img = nil; return }
             if let hit = ImageLoader.shared.cached(u) { img = hit; return }
@@ -149,12 +149,9 @@ struct PathThumb: View {
     @State private var img: UIImage?
 
     var body: some View {
-        ZStack {
-            Color.white.opacity(0.08)
-            if let img = img {
-                Image(uiImage: img).resizable().scaledToFill()
-            }
-        }
+        Color.white.opacity(0.08)
+            .overlay { if let img = img { Image(uiImage: img).resizable().scaledToFill() } }
+            .clipped()
         .onAppear {
             guard img == nil, let p = path, let u = API.url("/thumb", ["p": p]) else { return }
             ImageLoader.shared.load(u) { i in img = i }
