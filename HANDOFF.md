@@ -12,6 +12,23 @@ Plain summary: selection bar split done in code; everything else below is planne
 - Viewer chips scope: tap = current view (as now); long press = This view / Everywhere / Copy; Settings default per chip type (e.g. mix = Everywhere); This view / Everywhere switch on the filtered result.
 - DONE 071c2bf (+ server ceb6524, live): slideshows (selection More > Play / Save as slideshow -> `temp file lists\mix gallery slideshow txts\slideshow_<date>_<name>.txt`; Settings > Saved slideshows plays them) and grid long press menu customizable in Settings > Order (first 6 shown). Not compiled.
 - Album bar history (HashPhotos style): long press the title -> native iOS menu: All albums, Recent views > (expands in place: last ~10 views with icon per kind, reopen with filters/sort/scroll), More history... (full list sheet by day, search, swipe remove, keep 100), Settings.
+- #74 checklist (must be done before the next IPA):
+  1. Pose drawer view lost the Filters button: put Filters where the figure (pose drawer) icon is; drawer lives in the sidebar only.
+  2. "1 label change(s) stuck - retry" pill stays stuck on every view; fix the stuck queue.
+  3. Character chip (viewer) opens "No images" for every character (V5 tohsaka rin, v4.5 byleth): fix character match/detection.
+  4. Allow selection inside the Prompt sheet sections.
+  5. Unlabeled Album options lack Character and Impaint/body quick tag toggles (web has them).
+  6. Generate sheet: add "use this image as vibe" toggle next to char reference.
+  7. Save to Photos saves a generic name: keep the real filename.
+  8. Viewer More menu: add File info (filename, date, path on disk).
+  9. Viewer gesture action list: add Copy to PC clip.
+  10. Bookmarks: let me name them.
+  11. Sort button missing in the top bar for views opened from the pose drawer and from chips: sort always in the top row.
+  12. Mix card detail sheet: show the mix note.
+  13. Mix cards: sort by mix style tags / style labels.
+  14. Labeling in a prompt chip view jumps the viewer to another image; any tap (e.g. double tap -> Generate) also jumps to a random image.
+  15. Label menu buttons show wrong names (body shows "overweight" not the real label): only real DOpus labels, no made-up ones.
+  16. Title items: album thumbs in mix cards and Unlabeled, remove Cancel in label search, filmstrip stops showing thumbs after a point, grid scroll spot not restored after leaving the viewer (web does it).
 - Open issues to fold in: #74, #72, #71, #70.
 
 ## 2026-11-07 - sorts fixed, V3/V5 mix ids, chips narrow the current view (67264fc, NOT PHONE-TESTED)
