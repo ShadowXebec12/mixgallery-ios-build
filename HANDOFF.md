@@ -4,7 +4,7 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 ## 2026-11-07 (night) - #74 bug round, IPA f2d8452 (CI run 42435364891)
 Plain summary: stuck label pill, made-up Body labels, Save to Photos name, character chip, missing sort in drawer/chip views, viewer jumping, filmstrip blank thumbs and Cancel in label search are fixed. IPA `ios apps\MixGallery\MixGallery.ipa`; previous in `past versions\MixGallery 0.9 67264fc.ipa`.
-- App: 1544b3f retry drops server-refused label changes; 811e88f Body menu from /labels sections; e37fad8 originalFilename; 5x Sort for .posetag; viewer resumes by path if rebuilt (Opened.token, ViewerVC.resume); thumbs batch failure -> singles, 90 s timeout; Cancel removed from LabelPickerSheet / PosePickerSheet.
+- App: 1544b3f retry drops server-refused label changes; 811e88f Body menu from /labels sections; e37fad8 originalFilename; Sort button for .posetag views; viewer resumes by path if rebuilt (Opened.token, ViewerVC.resume); thumbs batch failure -> singles, 90 s timeout; Cancel removed from LabelPickerSheet / PosePickerSheet.
 - Server (gallery e4cb0d9, a249fbe, live 8899): V3/V5 char filter falls back to the v4.5 char logic (_resolve_char_query / _row_matches_resolved) for rows without hash chars; /xalbum char matches full chip names; /posetag_imgs takes sort=.
 - Item 14 fix is a best guess (could not reproduce without the phone). Item 16 "album thumbs in mix cards and Unlabeled" not done (unclear ask). Still open from #74: 1, 4, 5, 6, 8, 9, 10, 12, 13.
 
