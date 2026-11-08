@@ -2,6 +2,17 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## NEXT SESSION: START HERE (what is left, 2026-11-08)
+#74 is fully built (IPA 940b410). Build the plans in this order, one commit per feature on `webapp-port`,
+compile-only CI every 4-5 features, ONE IPA at the very end (not before everything below is done):
+1. Back button: chevron far left of the grid header (only when there is somewhere to go back), breadcrumb trail under the title. Spec in "2026-11-07 (late)" below.
+2. Sidebar 4th tab: DOpus labels, mix ids, characters, prompt ids, grouped like Filters, counts, "In this view / All".
+3. Search rework (v0.7 plan further down): facet chip row, live grid on the spot, typed words as removable tokens, All/Any switch, suggestions while typing. Server `/search` + `/searchfacets` already live.
+4. Character picker: new server `GET /charlist` (test live on 8899 first), cached on the phone, sections Favorites/Recent/My used/Waifulist/Danbooru, A-Z rail, long press Copy V3/V5.
+5. Viewer chip scope: long press = This view / Everywhere / Copy, Settings default per chip type.
+6. Album bar history (HashPhotos style): long press title -> Recent views, More history sheet.
+Also: fold in open issues #72, #71, #70. Verify on the phone: #74 item 14 (viewer jump) fix was a guess (viewer resumes by path if rebuilt), could not reproduce.
+
 ## 2026-11-08 - #74 done, IPA 940b410 (CI run 42436045072, NOT PHONE-TESTED)
 Plain summary: every #74 item is now in the IPA. Added since f2d8452: Filters button where the pose icon was (works in drawer views), File info (viewer More), Copy to PC clip gesture action, bookmark Rename, mix note + tags in the mix sheet, vibe toggle next to char ref, Unlabeled Album options Character + Impaint/body pickers, drag-select in the Prompt sheet (`SelectableText`), mix cards sort Most used / Name / Style, album/mix covers clipped (no overlap). Previous IPA in `past versions\MixGallery 0.9 f2d8452.ipa`.
 - Next per build order: the plans (back button, sidebar 4th tab, search rework v0.7, character picker, chip scope, album history).
