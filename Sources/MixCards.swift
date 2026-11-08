@@ -65,6 +65,8 @@ final class MixCardsStore: ObservableObject {
     /// your mix notes and style tags (GET /mix_tags), key "<version>|<mix name>"
     @Published var notes: [String: MixNote] = [:]
     private var cache: [String: MixCardsFile] = [:]
+    /// version the screen asked for last; a slower load for another version is dropped (issue 55)
+    private var want = ""
 
     func resetCovers() { coversReady = false }
 
@@ -98,6 +100,7 @@ final class MixCardsStore: ObservableObject {
     }
 
     func load(_ version: String) async {
+        want = version
         if let hit = cache[version] {
             mixes = hit.mixes
             families = hit.families ?? []
@@ -113,10 +116,12 @@ final class MixCardsStore: ObservableObject {
             let parsed = try await Task.detached(priority: .userInitiated) {
                 try JSONDecoder().decode(MixCardsFile.self, from: data)
             }.value
+            guard want == version else { return }   // picker moved on: don't show this version's mixes
             cache = [version: parsed]      // keep only the version on screen in memory
             mixes = parsed.mixes
             families = parsed.families ?? []
         } catch {
+            guard want == version else { return }
             self.error = error.localizedDescription
             mixes = []
             families = []
