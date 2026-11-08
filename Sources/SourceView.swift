@@ -620,9 +620,6 @@ struct GridScreen: View {
     // MARK: HashPhotos-style selection bar: "N selected" on top, one icon pill at the bottom.
     // Tap a group = repeat its last choice; hold = its menu.
 
-    static let bodyLabels = ["overweight", "hyper thick", "regular thick", "pear-shaped", "normal",
-                             "bimbo lips", "qos/spades", "milfed up", "glasses girl"]
-
     private func last(_ group: String) -> String { UserDefaults.standard.string(forKey: "selLast_" + group) ?? "" }
     private func remember(_ group: String, _ v: String) { UserDefaults.standard.set(v, forKey: "selLast_" + group) }
 
@@ -696,7 +693,9 @@ struct GridScreen: View {
     private func repeatLabelish(_ g: String) {
         let v = last(g)
         if v.hasPrefix("qt:") { batchQuickTag(String(v.dropFirst(3))) }
-        else if v.hasPrefix("label:") { batchLabel(String(v.dropFirst(6)), "add") }
+        else if v.hasPrefix("label:"), LabelCatalog.shared.names.isEmpty || LabelCatalog.shared.names.contains(String(v.dropFirst(6))) {
+            batchLabel(String(v.dropFirst(6)), "add")
+        }
         else { show("Hold \(g) to pick one first") }
     }
 
@@ -738,7 +737,8 @@ struct GridScreen: View {
     }
 
     @ViewBuilder private var bodyMenu: some View {
-        ForEach(Self.bodyLabels, id: \.self) { l in labelButton("body", l) }
+        // real DOpus Body labels from /labels sections, never a made-up list (#74 item 15)
+        ForEach(groups.tabs.first { $0.0 == "Body" }?.1 ?? [], id: \.self) { l in labelButton("body", l) }
     }
 
     private func repeatGen() {
