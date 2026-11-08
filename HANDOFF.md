@@ -2,6 +2,10 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-11-08 - #74 done, IPA 940b410 (CI run 42436045072, NOT PHONE-TESTED)
+Plain summary: every #74 item is now in the IPA. Added since f2d8452: Filters button where the pose icon was (works in drawer views), File info (viewer More), Copy to PC clip gesture action, bookmark Rename, mix note + tags in the mix sheet, vibe toggle next to char ref, Unlabeled Album options Character + Impaint/body pickers, drag-select in the Prompt sheet (`SelectableText`), mix cards sort Most used / Name / Style, album/mix covers clipped (no overlap). Previous IPA in `past versions\MixGallery 0.9 f2d8452.ipa`.
+- Next per build order: the plans (back button, sidebar 4th tab, search rework v0.7, character picker, chip scope, album history).
+
 ## 2026-11-07 (night) - #74 bug round, IPA f2d8452 (CI run 42435364891)
 Plain summary: stuck label pill, made-up Body labels, Save to Photos name, character chip, missing sort in drawer/chip views, viewer jumping, filmstrip blank thumbs and Cancel in label search are fixed. IPA `ios apps\MixGallery\MixGallery.ipa`; previous in `past versions\MixGallery 0.9 67264fc.ipa`.
 - App: 1544b3f retry drops server-refused label changes; 811e88f Body menu from /labels sections; e37fad8 originalFilename; Sort button for .posetag views; viewer resumes by path if rebuilt (Opened.token, ViewerVC.resume); thumbs batch failure -> singles, 90 s timeout; Cancel removed from LabelPickerSheet / PosePickerSheet.
