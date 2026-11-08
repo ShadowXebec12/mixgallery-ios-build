@@ -13,7 +13,8 @@ compile-only CI every 4-5 features, ONE IPA at the very end (not before everythi
 6. Album bar history (HashPhotos style): long press title -> Recent views, More history sheet.
 Also: fold in open issues #72, #71, #70. Verify on the phone: #74 item 14 (viewer jump) fix was a guess (viewer resumes by path if rebuilt), could not reproduce.
 
-## 2026-11-08 (night) - back button, chip scope, history, V5 in search index, #72 (COMPILED run 42527610300, no IPA)
+## 2026-11-08 (night) - back button, chip scope, history, V5 in search index, #72 (IPA e672152, run 42527610300, NOT PHONE-TESTED)
+- IPA `ios apps\MixGallery\MixGallery.ipa` = e672152; previous in `past versions\MixGallery 0.9 940b410.ipa`.
 Plain summary: back button + trail, viewer chips hold menu (This view / Everywhere / Copy) with Settings defaults, title menu history, V5 all-albums search on the index, one chip per character.
 - 737e96a back button (tap = previous view, hold = trail; filter/chip changes are steps, sort is not).
 - 262d36d chip scope; e672152 `AlbumHistory.swift` (title menu: All albums, Recent views, More history..., Settings; 100 kept).
