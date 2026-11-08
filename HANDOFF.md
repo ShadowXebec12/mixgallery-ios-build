@@ -13,6 +13,14 @@ compile-only CI every 4-5 features, ONE IPA at the very end (not before everythi
 6. Album bar history (HashPhotos style): long press title -> Recent views, More history sheet.
 Also: fold in open issues #72, #71, #70. Verify on the phone: #74 item 14 (viewer jump) fix was a guess (viewer resumes by path if rebuilt), could not reproduce.
 
+## 2026-11-08 (late) - Drawer All filters + search rework (COMPILED in CI run 42523344784, no IPA, NOT PHONE-TESTED)
+Plain summary: the Tags drawer has a Poses / All filters switch; Search has AND/OR/NOT terms, suggestions, a live grid and saved/pinned searches.
+- 3b30330 `DrawerFilters.swift` (new) + `MixGalleryApp.swift`: All filters mode = every Filters group for the open view (album, label, All albums), tick = include, X = exclude, collapsible groups, Text/Dates boxes. Other views (pose picks, mixes) show a note: no facets route for them (follow-up if wanted).
+- 3b30330 `Prefs.swift`: Settings > Order > "Drawer filter groups" (drawer only). Not added to LaptopSync keys.
+- 778a2a5 `SearchTab.swift` + `Source.swift`: terms with op badges (tap cycles AND/OR/NOT, type `-x` NOT, `|x` OR), suggestions from memory, facet chips (version, Character, Series, Pose, Mix, Favorites, pinned), grid in place, Save / Pin, Saved sheet (pinned, saved, bookmarks). `FilterState.expr/exprText` are Optional so old bookmarks decode unchanged.
+- Server gallery 46e8b91: `/search` + `/searchfacets` take `expr` JSON, runs on the index (39-133 ms live). Not on V5 (`/v3globalfilter`): operators are 4.5/V3.
+- Build order left: 4. Character picker, 5. Viewer chip scope, 6. Album history; back button + sidebar 4th tab (now partly covered by All filters). ONE IPA at the end.
+
 ## 2026-11-08 - #74 done, IPA 940b410 (CI run 42436045072, NOT PHONE-TESTED)
 Plain summary: every #74 item is now in the IPA. Added since f2d8452: Filters button where the pose icon was (works in drawer views), File info (viewer More), Copy to PC clip gesture action, bookmark Rename, mix note + tags in the mix sheet, vibe toggle next to char ref, Unlabeled Album options Character + Impaint/body pickers, drag-select in the Prompt sheet (`SelectableText`), mix cards sort Most used / Name / Style, album/mix covers clipped (no overlap). Previous IPA in `past versions\MixGallery 0.9 f2d8452.ipa`.
 - Next per build order: the plans (back button, sidebar 4th tab, search rework v0.7, character picker, chip scope, album history).
