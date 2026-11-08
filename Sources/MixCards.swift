@@ -275,7 +275,7 @@ struct MixCardsScreen: View {
             }
         }
         .sheet(item: $detail) { m in
-            MixDetailSheet(mix: m, isV3: isV3, isV5: version == "v5") { s in
+            MixDetailSheet(mix: m, isV3: isV3, isV5: version == "v5", note: store.note(noteVer, m.name)) { s in
                 detail = nil
                 onOpen(s)
             }
@@ -672,6 +672,7 @@ struct MixDetailSheet: View {
     let mix: MixCard
     let isV3: Bool
     var isV5 = false
+    var note: MixNote? = nil
     let onOpen: (Source) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -682,6 +683,13 @@ struct MixDetailSheet: View {
                     Text("#\(mix.rank)  " + mix.name).font(.subheadline)
                     Text("\(mix.count.formatted()) images, \(mix.images.count) samples · id \(mix.id)")
                         .font(.caption).foregroundColor(.secondary)
+                }
+                // your mix note and style tags (#74 item 12)
+                if let n = note, !(n.note.isEmpty && n.tags.isEmpty) {
+                    Section("Note") {
+                        if !n.note.isEmpty { Text(n.note).font(.footnote).textSelection(.enabled) }
+                        if !n.tags.isEmpty { Text(n.tags.joined(separator: ", ")).font(.caption).foregroundColor(.secondary) }
+                    }
                 }
                 Section("Mix text") {
                     Text(mix.block).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
