@@ -368,9 +368,21 @@ struct GenSheet: View {
                     }
                 }
 
-                if opts.preset == .i2iRef {
-                    Section("Character reference") {
-                        Toggle("Use the base image as character reference", isOn: $opts.cref)
+                // char reference and vibe side by side (#74 item 6)
+                if opts.preset == .i2iRef || !v3 {
+                    Section("Reference") {
+                        if opts.preset == .i2iRef {
+                            Toggle("Use the base image as character reference", isOn: $opts.cref)
+                        }
+                        if !v3 {
+                            Toggle("Use this image as vibe", isOn: $opts.vibe)
+                            if opts.vibe {
+                                VStack(alignment: .leading) {
+                                    Text("Vibe strength " + String(format: "%.2f", opts.vibeStrength)).font(.footnote)
+                                    Slider(value: $opts.vibeStrength, in: 0...1, step: 0.05)
+                                }
+                            }
+                        }
                     }
                 }
                 Section {
@@ -378,15 +390,6 @@ struct GenSheet: View {
                         Text("Same as source").tag("source")
                         Text("v4.5").tag("v4.5")
                         Text("v5").tag("v5")
-                    }
-                    if !v3 {
-                        Toggle("This image as vibe", isOn: $opts.vibe)
-                        if opts.vibe {
-                            VStack(alignment: .leading) {
-                                Text("Vibe strength " + String(format: "%.2f", opts.vibeStrength)).font(.footnote)
-                                Slider(value: $opts.vibeStrength, in: 0...1, step: 0.05)
-                            }
-                        }
                     }
                     Toggle("Minimal (only character and mix change)", isOn: $opts.minimal)
                     Stepper("Repeat: \(opts.count)", value: $opts.count, in: 1...10)
