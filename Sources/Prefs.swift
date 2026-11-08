@@ -141,7 +141,7 @@ enum Prefs {
 // MARK: - User-ordered lists (Settings > Order): what shows first
 
 enum OrderList: String, CaseIterable, Identifiable {
-    case promptSections, viewerMenu, batchActions, tagGroups, tileButtons, gridMenu
+    case promptSections, viewerMenu, batchActions, tagGroups, tileButtons, gridMenu, drawerGroups
 
     var id: String { rawValue }
     private var key: String { "order_" + rawValue }
@@ -154,6 +154,7 @@ enum OrderList: String, CaseIterable, Identifiable {
         case .tagGroups: return "Tag groups in the sidebar"
         case .tileButtons: return "Buttons over each image"
         case .gridMenu: return "Grid long press menu (first 6)"
+        case .drawerGroups: return "Drawer filter groups (All filters)"
         }
     }
 
@@ -191,6 +192,11 @@ enum OrderList: String, CaseIterable, Identifiable {
                     ("fav", "Favorite"), ("rate5", "Rate 5 stars"), ("regen", "Regen"), ("i2i", "i2i"),
                     ("gen", "Generate with options"), ("addLabel", "Add label"), ("pcClip", "Copy image to PC"),
                     ("queueJob", "Queue for job"), ("save", "Save to Photos"), ("slideshow", "Slideshow from here")]
+        case .drawerGroups:
+            // same names as the Filters sheet tabs
+            return [("Chars", "Chars"), ("Series", "Series"), ("Mixes", "Mixes"), ("Pose", "Pose"), ("Meta", "Meta"),
+                    ("Inpaint", "Inpaint"), ("Frame", "Frame"), ("Male", "Male"), ("Body", "Body"), ("Scene", "Scene"),
+                    ("Style", "Style"), ("Chunks", "Chunks"), ("Quick", "Quick"), ("Text", "Text"), ("Dates", "Dates")]
         }
     }
 

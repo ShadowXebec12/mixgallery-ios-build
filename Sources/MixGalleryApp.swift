@@ -128,7 +128,12 @@ struct AlbumsTab: View {
                             onExclude: { tag, v3 in exclude(tag, v3: v3) },
                             onSettings: { showSettings = true },
                             onBookmarks: { showBookmarks = true },
-                            onMixCards: { path = [.mixCards]; setOpen(false) })
+                            onMixCards: { path = [.mixCards]; setOpen(false) },
+                            onFilter: { s in
+                                path = []
+                                source = s
+                                if PinnedFilters.isOn { PinnedFilters.save(s.filter) }
+                            })
                     .frame(width: w)
                     .background(.ultraThinMaterial)
                     .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
@@ -302,8 +307,11 @@ struct SidebarView: View {
     let onSettings: () -> Void
     let onBookmarks: () -> Void
     let onMixCards: () -> Void
+    /// Tags tab "All filters" mode: change the open view's filters (sidebar stays open)
+    var onFilter: (Source) -> Void = { _ in }
 
     @State private var seg = 0
+    @AppStorage("drawerAllFilters") private var drawerAll = false
     @State private var v3 = false
     @State private var ver = 0      // 0 = 4.5, 1 = V5, 2 = V3
     @State private var albums: [SideItem] = []
@@ -362,19 +370,41 @@ struct SidebarView: View {
 
             if seg == 1 {
                 HStack {
-                    Text("Pose labels").font(.headline)
+                    Text(drawerAll ? "All filters" : "Pose labels").font(.headline)
                     Spacer()
-                    Button("Clear") { pick.clear() }
-                        .font(.footnote).disabled(pick.tags.isEmpty)
-                        .accessibilityIdentifier("side-poses-clear")
+                    if drawerAll {
+                        Button("Clear") {
+                            if var s = current, s.supportsFilters {
+                                let sort = s.filter.sort
+                                s.filter = FilterState()
+                                s.filter.sort = sort
+                                onFilter(s)
+                            }
+                        }
+                        .font(.footnote).disabled(!(current?.supportsFilters ?? false) || (current?.filter.activeCount ?? 0) == 0)
+                        .accessibilityIdentifier("side-all-clear")
+                    } else {
+                        Button("Clear") { pick.clear() }
+                            .font(.footnote).disabled(pick.tags.isEmpty)
+                            .accessibilityIdentifier("side-poses-clear")
+                    }
                 }
                 .padding(.horizontal, 16).padding(.top, 10)
-                Picker("Scope", selection: $pick.scope) {
-                    ForEach(PosePick.scopes.indices, id: \.self) { i in Text(PosePick.scopes[i].1).tag(PosePick.scopes[i].0) }
+                Picker("Drawer mode", selection: $drawerAll) {
+                    Text("Poses").tag(false)
+                    Text("All filters").tag(true)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 14).padding(.top, 6)
-                .accessibilityIdentifier("side-poses-scope")
+                .accessibilityIdentifier("side-drawer-mode")
+                if !drawerAll {
+                    Picker("Scope", selection: $pick.scope) {
+                        ForEach(PosePick.scopes.indices, id: \.self) { i in Text(PosePick.scopes[i].1).tag(PosePick.scopes[i].0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 14).padding(.top, 6)
+                    .accessibilityIdentifier("side-poses-scope")
+                }
             }
             if seg == 0 {
                 Picker("Version", selection: $ver) {
@@ -389,7 +419,7 @@ struct SidebarView: View {
 
             HStack {
                 Image(systemName: "magnifyingglass").foregroundColor(.secondary)
-                TextField(seg == 1 ? "Search poses" : "Filter", text: $filter)
+                TextField(seg == 1 ? (drawerAll ? "Search all filters" : "Search poses") : "Filter", text: $filter)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled(true)
                     .accessibilityIdentifier("side-filter")
@@ -401,7 +431,7 @@ struct SidebarView: View {
             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
             .padding(.horizontal, 14).padding(.top, 10)
 
-            if seg == 1 {
+            if seg == 1 && !drawerAll {
                 Picker("Match", selection: $pick.matchAll) {
                     Text("Match any").tag(false)
                     Text("Match all").tag(true)
@@ -417,7 +447,9 @@ struct SidebarView: View {
                     .padding(.horizontal, 14).padding(.top, 8)
             }
 
-            if let e = err, albums.isEmpty, labels.isEmpty {
+            if seg == 1 && drawerAll {
+                DrawerAllFilters(current: current, query: filter, onFilter: onFilter)
+            } else if let e = err, albums.isEmpty, labels.isEmpty {
                 Text(e).font(.footnote).foregroundColor(.secondary).padding()
                 Spacer()
             } else {
