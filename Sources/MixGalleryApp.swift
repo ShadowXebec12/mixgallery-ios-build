@@ -74,6 +74,10 @@ struct AlbumsTab: View {
     @State private var showSettings = false
     @State private var showBookmarks = false
     @State private var posePrev: Source?
+    /// Back button: every view you left (sort-only changes are not steps), newest last
+    @State private var backStack: [Source] = []
+    @State private var lastSource: Source?
+    @State private var goingBack = false
     @ObservedObject private var router = Router.shared
 
     var body: some View {
@@ -104,6 +108,19 @@ struct AlbumsTab: View {
                         }
                     }
                     .toolbar {
+                        ToolbarItem(placement: .navigationBarLeading) {
+                            // tap = one step back; hold = the trail, jump back several steps
+                            if !backStack.isEmpty {
+                                Menu {
+                                    ForEach(Array(backStack.enumerated().reversed().prefix(12)), id: \.offset) { i, s in
+                                        Button(s.title) { goBack(to: i) }
+                                    }
+                                } label: {
+                                    Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                                } primaryAction: { goBack(to: backStack.count - 1) }
+                                .accessibilityIdentifier("toolbar-back")
+                            }
+                        }
                         ToolbarItem(placement: .navigationBarLeading) {
                             Button { setOpen(true) } label: { Image(systemName: "sidebar.left") }
                                 .accessibilityIdentifier("toolbar-sidebar")
@@ -174,7 +191,17 @@ struct AlbumsTab: View {
             }
         }
         // Remember the open album for the next launch.
-        .onChange(of: source) { s in SessionState.saveSource(s) }
+        .onChange(of: source) { s in
+            SessionState.saveSource(s)
+            if goingBack {
+                goingBack = false
+            } else if let old = lastSource, old.identityIgnoringSort != s?.identityIgnoringSort {
+                backStack.append(old)
+                if backStack.count > 30 { backStack.removeFirst(backStack.count - 30) }
+            }
+            lastSource = s
+        }
+        .onAppear { if lastSource == nil { lastSource = source } }
         // pose labels drawer (sidebar Tags tab): every pick shows at once, no labels left = back
         .onAppear { PosePick.shared.onApply = { s in posePicked(s) } }
         .onReceive(NotificationCenter.default.publisher(for: .openPosesSidebar)) { _ in setOpen(true) }
@@ -218,6 +245,16 @@ struct AlbumsTab: View {
             if let p = posePrev { source = p }      // its grid restores its own scroll spot
             posePrev = nil
         }
+    }
+
+    /// Back to backStack[i] (its grid restores its own scroll spot); later steps are dropped.
+    private func goBack(to i: Int) {
+        guard i >= 0, i < backStack.count else { return }
+        let target = backStack[i]
+        backStack.removeSubrange(i...)
+        goingBack = target.identityIgnoringSort != source?.identityIgnoringSort
+        path = []
+        source = target
     }
 
     private func setOpen(_ v: Bool) {
