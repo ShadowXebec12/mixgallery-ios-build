@@ -78,6 +78,8 @@ struct AlbumsTab: View {
     @State private var backStack: [Source] = []
     @State private var lastSource: Source?
     @State private var goingBack = false
+    @State private var showHistory = false
+    @ObservedObject private var history = AlbumHistory.shared
     @ObservedObject private var router = Router.shared
 
     var body: some View {
@@ -125,6 +127,17 @@ struct AlbumsTab: View {
                             Button { setOpen(true) } label: { Image(systemName: "sidebar.left") }
                                 .accessibilityIdentifier("toolbar-sidebar")
                         }
+                    }
+                    // tap the title: HashPhotos style history (recent views, full history, settings)
+                    .toolbarTitleMenu {
+                        Button { pick(Source(kind: .global, name: "")) } label: { Label("All albums", systemImage: "globe") }
+                        Menu {
+                            ForEach(Array(history.items.prefix(10))) { e in
+                                Button { goHistory(e.source) } label: { Label(e.source.title, systemImage: AlbumHistory.icon(e.source)) }
+                            }
+                        } label: { Label("Recent views", systemImage: "clock") }
+                        Button { showHistory = true } label: { Label("More history...", systemImage: "clock.arrow.circlepath") }
+                        Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                     }
                     .navigationDestination(for: AlbumsRoute.self) { r in
                         switch r {
@@ -200,7 +213,9 @@ struct AlbumsTab: View {
                 if backStack.count > 30 { backStack.removeFirst(backStack.count - 30) }
             }
             lastSource = s
+            if let s = s { history.add(s) }
         }
+        .sheet(isPresented: $showHistory) { HistorySheet { s in goHistory(s) } }
         .onAppear { if lastSource == nil { lastSource = source } }
         // pose labels drawer (sidebar Tags tab): every pick shows at once, no labels left = back
         .onAppear { PosePick.shared.onApply = { s in posePicked(s) } }
@@ -245,6 +260,13 @@ struct AlbumsTab: View {
             if let p = posePrev { source = p }      // its grid restores its own scroll spot
             posePrev = nil
         }
+    }
+
+    /// Reopen a history view as it was (filters and sort kept; its grid restores its scroll spot).
+    private func goHistory(_ s: Source) {
+        path = []
+        source = s
+        setOpen(false)
     }
 
     /// Back to backStack[i] (its grid restores its own scroll spot); later steps are dropped.
