@@ -890,7 +890,24 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         case .labels: showLabels()
         case .zoom: currentPage?.toggleZoom()
         case .close: closeTapped()
+        case .copyPC: run("Copy to PC") { try await API.postJSON("/copyimage", ["path": r.p]); return "Image copied on the PC" }
         }
+    }
+
+    private func showFileInfo() {
+        guard let r = currentRow else { return }
+        var date = "unknown"
+        if let d = r.d {
+            let f = DateFormatter()
+            f.dateStyle = .medium
+            f.timeStyle = .short
+            date = f.string(from: Date(timeIntervalSince1970: d))
+        }
+        let msg = "Name\n\(r.n)\n\nDate\n\(date)\n\nPath\n\(r.p)"
+        let a = UIAlertController(title: "File info", message: msg, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "Copy path", style: .default) { _ in Clip.copy(r.p) })
+        a.addAction(UIAlertAction(title: "OK", style: .cancel))
+        present(a, animated: true)
     }
 
     private func run(_ label: String, _ op: @escaping () async throws -> String) {
@@ -949,6 +966,11 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                 elements.append(UIAction(title: "Save to Photos", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
                     guard let r = self?.currentRow else { return }
                     self?.run("Save") { try await PhotoSaver.save(path: r.p); return "Saved to Photos" }
+                })
+            case "fileInfo":
+                // #74 item 8: filename, date, path on disk
+                elements.append(UIAction(title: "File info", image: UIImage(systemName: "info.circle")) { [weak self] _ in
+                    self?.showFileInfo()
                 })
             case "copyPC":
                 elements.append(UIAction(title: "Copy image to PC", image: UIImage(systemName: "desktopcomputer")) { [weak self] _ in

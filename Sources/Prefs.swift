@@ -9,7 +9,7 @@ extension Notification.Name {
 
 enum GestureAction: String, CaseIterable, Identifiable {
     case none, share, regen, regenActual, i2i, genSheet, favorite, select, copyName,
-         registerCref, registerVibe, queueJob, promptInfo, labels, zoom, close
+         registerCref, registerVibe, queueJob, promptInfo, labels, zoom, close, copyPC
 
     var id: String { rawValue }
 
@@ -31,6 +31,7 @@ enum GestureAction: String, CaseIterable, Identifiable {
         case .labels: return "Labels and quick tags"
         case .zoom: return "Zoom in / out"
         case .close: return "Close viewer"
+        case .copyPC: return "Copy to PC clip"
         }
     }
 }
@@ -168,7 +169,8 @@ enum OrderList: String, CaseIterable, Identifiable {
             return [("promptInfo", "Prompt info"), ("labels", "Labels and quick tags"), ("poseList", "Add to pose list"),
                     ("share", "Share image"), ("save", "Save to Photos"), ("copyPC", "Copy image to PC"),
                     ("copy", "Copy (name, path, hash)"), ("cref", "Register as char ref"),
-                    ("vibe", "Register as vibe"), ("queueJob", "Queue for job"), ("slideshowSpeed", "Slideshow speed")]
+                    ("vibe", "Register as vibe"), ("queueJob", "Queue for job"), ("slideshowSpeed", "Slideshow speed"),
+                    ("fileInfo", "File info")]
         case .batchActions:
             return [("selectAll", "Select all"), ("clear", "Clear"), ("copy", "Copy"), ("fav", "Fav"), ("rate", "Rate"),
                     ("quickTag", "Quick tag"), ("label", "Add label"), ("removeLabel", "Remove label"),
