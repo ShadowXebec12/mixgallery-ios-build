@@ -37,7 +37,11 @@ enum PhotoSaver {
         }
         try await PHPhotoLibrary.shared().performChanges {
             let req = PHAssetCreationRequest.forAsset()
-            req.addResource(with: .photo, data: data, options: nil)
+            // keep the real filename in Photos, not a generic IMG_xxxx (#74 item 7)
+            let opts = PHAssetResourceCreationOptions()
+            let name = path.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map(String.init) ?? ""
+            if !name.isEmpty { opts.originalFilename = name }
+            req.addResource(with: .photo, data: data, options: opts)
         }
     }
 }
