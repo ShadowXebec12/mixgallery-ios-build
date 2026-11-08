@@ -413,7 +413,7 @@ final class ImageLoader {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
-        req.timeoutInterval = 30
+        req.timeoutInterval = 90      // 30 cold thumbs (past the prewarmed pages) can take longer than 30 s
         session.dataTask(with: req) { data, resp, _ in
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if code == 404 || code == 405 || code == 501 {
@@ -422,8 +422,9 @@ final class ImageLoader {
                 return
             }
             guard code == 200, let data = data else {
-                paths.forEach { self.finish($0, nil) }
-                self.batchDone()
+                // a timed-out / failed batch used to leave all 30 thumbs blank for good
+                // (filmstrip "stops showing thumbs", #74 item 16): load them one by one instead
+                self.fetchSingles(paths)
                 return
             }
             self.batchDone()     // free the slot now; decoding runs in parallel below
