@@ -210,6 +210,19 @@ struct SourceView: View {
     /// jump to every album. Only views with nothing to narrow (a mix's samples, a fixed list)
     /// fall back to all albums.
     private func applyViewerFilter(_ f: ViewerFilter) {
+        if case .everywhere(let inner) = f {
+            // chip > Everywhere: the same pick across every album of this version
+            var g = Source(kind: .global, name: "", v3: source.v3, v5: source.v5)
+            switch inner {
+            case .mix(let id): g.filter.mixes = [id]
+            case .char(let c): g.filter.chars = [c]
+            case .label(let l): g.filter.include = [l]
+            case .prompt(let fz): g.filter.pids = [fz]
+            case .everywhere: break
+            }
+            promptRoute = PromptRoute(source: g)
+            return
+        }
         var s = source
         if case .label(let l) = f, s.kind == .label, s.pose == nil {
             s = Source(kind: .label, name: l, v3: source.v3, v5: source.v5)     // a label view not tied to an album shows one label
@@ -233,6 +246,8 @@ struct SourceView: View {
                 if !s.filter.include.contains(l) { s.filter.include.append(l) }
             case .prompt(let fz):
                 s.filter.pids = [fz]
+            case .everywhere:
+                break               // handled at the top
             }
         }
         promptRoute = PromptRoute(source: s)

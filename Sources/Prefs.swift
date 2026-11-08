@@ -90,6 +90,8 @@ enum Prefs {
     static var chipMix: Bool { bool("viewerChipMix", true) }
     static var chipChar: Bool { bool("viewerChipChar", true) }
     static var chipStyle: Bool { bool("viewerChipStyle", true) }
+    /// Viewer chip tap: true = every album, false = narrow this view (Settings > Viewer chips)
+    static func chipEverywhere(_ kind: String) -> Bool { bool("chipScope_" + kind, false) }
     static var viewerQuickTags: Bool { bool("viewerQuickTags", true) }
     // step to the next image by itself after one of these is added in the viewer
     static var advanceRate: Bool { bool("viewerAdvanceRate", false) }

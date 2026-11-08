@@ -10,6 +10,8 @@ final class FlowView: UIView {
         var on = false
         var tint: UIColor? = nil
         var action: () -> Void
+        /// long press menu (tap still runs `action`)
+        var menu: UIMenu? = nil
     }
 
     var maxRows = 2
@@ -41,6 +43,7 @@ final class FlowView: UIView {
             b.titleLabel?.lineBreakMode = .byTruncatingTail
             b.tag = i
             b.addTarget(self, action: #selector(tapped(_:)), for: .touchUpInside)
+            if let m = it.menu { b.menu = m; b.showsMenuAsPrimaryAction = false }
             addSubview(b)
             return b
         }

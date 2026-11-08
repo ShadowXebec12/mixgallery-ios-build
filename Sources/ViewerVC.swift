@@ -2,11 +2,12 @@ import SwiftUI
 import UIKit
 
 /// A chip tapped in the viewer: the grid behind it is filtered to this value.
-enum ViewerFilter {
+indirect enum ViewerFilter {
     case mix(String)
     case char(String)
     case label(String)
     case prompt(String)   // fuzzy prompt id: open every image with the same prompt, grouped by album
+    case everywhere(ViewerFilter)   // chip long press > Everywhere: every album, not just this view
 }
 
 // MARK: - SwiftUI wrapper
@@ -628,10 +629,32 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         let m = meta(for: r)
         var chips: [FlowView.Item] = []
         func chip(_ title: String, _ id: String, _ f: ViewerFilter, on: Bool = false) {
-            chips.append(FlowView.Item(title: title, id: id, on: on) { [weak self] in
+            // tap = the Settings default for this chip type; hold = This view / Everywhere / Copy
+            let kind: String, value: String
+            switch f {
+            case .mix(let v): kind = "mix"; value = v
+            case .char(let v): kind = "char"; value = v
+            case .label(let v): kind = "label"; value = v
+            case .prompt(let v): kind = "prompt"; value = v
+            case .everywhere: kind = "prompt"; value = title
+            }
+            let tapF: ViewerFilter = kind != "prompt" && Prefs.chipEverywhere(kind) ? .everywhere(f) : f
+            var menu: UIMenu? = nil
+            if kind != "prompt" {
+                menu = UIMenu(children: [
+                    UIAction(title: "This view", image: UIImage(systemName: "rectangle.stack")) { [weak self] _ in
+                        self?.setPlaying(false); self?.onFilter?(f)
+                    },
+                    UIAction(title: "Everywhere", image: UIImage(systemName: "globe")) { [weak self] _ in
+                        self?.setPlaying(false); self?.onFilter?(.everywhere(f))
+                    },
+                    UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in Clip.copy(value) },
+                ])
+            }
+            chips.append(FlowView.Item(title: title, id: id, on: on, action: { [weak self] in
                 self?.setPlaying(false)
-                self?.onFilter?(f)
-            })
+                self?.onFilter?(tapF)
+            }, menu: menu))
         }
         if !m.fz.isEmpty { chip("Prompt " + m.fz + " ›", "viewer-chip-prompt", .prompt(m.fz), on: true) }
         let catalog = LabelCatalog.shared

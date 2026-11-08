@@ -15,6 +15,9 @@ struct SettingsView: View {
     @AppStorage("viewerChipPose") private var chipPose = true
     @AppStorage("viewerChipMix") private var chipMix = true
     @AppStorage("viewerChipChar") private var chipChar = true
+    @AppStorage("chipScope_label") private var scopeLabel = false
+    @AppStorage("chipScope_mix") private var scopeMix = false
+    @AppStorage("chipScope_char") private var scopeChar = false
     @AppStorage("viewerChipStyle") private var chipStyle = true
     @AppStorage("viewerQuickTags") private var viewerQuickTags = true
     @AppStorage("viewerQuickTagKeys") private var quickTagKeys = Prefs.defaultQuickTagKeys
@@ -109,10 +112,13 @@ struct SettingsView: View {
                     Toggle("Mix id", isOn: $chipMix)
                     Toggle("Character", isOn: $chipChar)
                     Toggle("Style labels", isOn: $chipStyle)
+                    Toggle("Label chip opens every album", isOn: $scopeLabel)
+                    Toggle("Mix chip opens every album", isOn: $scopeMix)
+                    Toggle("Character chip opens every album", isOn: $scopeChar)
                 } header: {
                     Text("Viewer chips")
                 } footer: {
-                    Text("Shown at the top of the viewer. Tap a chip to filter the grid to it.")
+                    Text("Shown at the top of the viewer. Tap a chip to filter the grid to it (this view, or every album when switched on above). Hold a chip for This view / Everywhere / Copy.")
                 }
 
                 Section {
