@@ -21,6 +21,8 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
     var onSelectionChanged: (Set<Int>) -> Void = { _ in }
     var onFilter: (ViewerFilter) -> Void = { _ in }
     let onClose: () -> Void
+    /// Called just before onClose with the image the viewer was on, so the grid can scroll to it.
+    var onCloseAt: ((Int) -> Void)? = nil
 
     func makeUIViewController(context: Context) -> ViewerVC {
         let vc = ViewerVC()
@@ -32,14 +34,20 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
         vc.selected = selected
         vc.onSelectionChanged = onSelectionChanged
         vc.onFilter = onFilter
-        vc.onClose = onClose
+        vc.onClose = { [weak vc] in
+            if let vc = vc { onCloseAt?(vc.index) }
+            onClose()
+        }
         return vc
     }
 
     func updateUIViewController(_ vc: ViewerVC, context: Context) {
         vc.onSelectionChanged = onSelectionChanged
         vc.onFilter = onFilter
-        vc.onClose = onClose
+        vc.onClose = { [weak vc] in
+            if let vc = vc { onCloseAt?(vc.index) }
+            onClose()
+        }
     }
 }
 

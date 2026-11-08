@@ -420,6 +420,8 @@ struct GridScreen: View {
     @State private var showRemoveLabelPicker = false
     @State private var showAlbumPicker = false
     @State private var slidePlay: SlidePlay?
+    @State private var revealPath: String?
+    @State private var revealToken = 0
     @State private var showSaveSlides = false
     @State private var slideName = ""
     @State private var showGen = false
@@ -463,7 +465,9 @@ struct GridScreen: View {
                               groupByAlbum: source.kind == .global && !source.filter.pids.isEmpty
                                   && source.filter.sort.isEmpty,
                               starBadges: source.kind == .xalbum,
-                              onMenuAction: { id, i in gridMenuAction(id, i) })
+                              onMenuAction: { id, i in gridMenuAction(id, i) },
+                              revealPath: revealPath,
+                              revealToken: revealToken)
             if model.rows.isEmpty {
                 if let e = model.error {
                     Text(e).foregroundColor(.secondary).multilineTextAlignment(.center).padding()
@@ -592,7 +596,10 @@ struct GridScreen: View {
                                     // let the viewer finish closing before the grid behind it is replaced
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onViewerFilter(f) }
                                 },
-                                onClose: { opened = nil })
+                                onClose: { opened = nil },
+                                onCloseAt: { i in
+                                    if i < model.rows.count { revealPath = model.rows[i].p; revealToken += 1 }
+                                })
                 .ignoresSafeArea()
                 .background(ClearCoverBackground())   // the grid shows through while swiping to close
         }

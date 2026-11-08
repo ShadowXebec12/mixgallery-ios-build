@@ -48,6 +48,9 @@ struct GridRepresentable: UIViewControllerRepresentable {
     var starBadges: Bool = false
     /// Long press menu entries the grid cannot run itself (fav, regen, ...): (id, index).
     var onMenuAction: ((String, Int) -> Void)? = nil
+    /// After the viewer closes: bring this image into view once per new token.
+    var revealPath: String? = nil
+    var revealToken: Int = 0
 
     func makeUIViewController(context: Context) -> GridVC {
         let vc = GridVC()
@@ -78,6 +81,10 @@ struct GridRepresentable: UIViewControllerRepresentable {
         vc.setMode(shape: shape, columns: columns, tileButtons: tileButtons, ratingsVersion: ratingsVersion,
                    selecting: selecting, selected: selected)
         vc.apply(rows)
+        if let p = revealPath, revealToken != vc.revealToken {
+            vc.revealToken = revealToken
+            DispatchQueue.main.async { vc.reveal(path: p) }
+        }
     }
 }
 
@@ -294,6 +301,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     var onNearEnd: (() -> Void)?
     var onBeginSelect: ((Int) -> Void)?
     var onMenuAction: ((String, Int) -> Void)?
+    var revealToken = 0
     var onFavToggle: ((Int) -> Void)?
     var onSelectionChanged: ((Set<Int>) -> Void)?
     var onSwipeUp: (() -> Void)?
@@ -585,6 +593,18 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         guard target.section < cv.numberOfSections, target.item < cv.numberOfItems(inSection: target.section) else { return false }
         cv.scrollToItem(at: target, at: .top, animated: false)
         return true
+    }
+
+    /// Viewer closed on this image: scroll so it is on screen (centered) unless it already is.
+    func reveal(path: String) {
+        guard isViewLoaded, let i = rows.firstIndex(where: { $0.p == path }) else { return }
+        cv.layoutIfNeeded()
+        let target = ip(i)
+        guard target.section < cv.numberOfSections, target.item < cv.numberOfItems(inSection: target.section) else { return }
+        if let a = cv.layoutAttributesForItem(at: target),
+           cv.bounds.inset(by: cv.adjustedContentInset).contains(a.frame) { return }
+        cv.scrollToItem(at: target, at: .centeredVertically, animated: false)
+        reportTop()
     }
 
     private func reportTop() {
