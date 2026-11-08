@@ -57,7 +57,7 @@ struct PromptSheet: View {
                                     Spacer()
                                     Button("Copy") { Clip.copy(b.text) }.buttonStyle(.borderless)
                                 }
-                                Text(b.text).font(.footnote).textSelection(.enabled)
+                                SelectableText(text: b.text)     // drag-select part of a section (#74 item 4)
                                 if let s = b.sub, !s.isEmpty {
                                     Text(s).font(.caption2).foregroundColor(.secondary)
                                 }
@@ -221,5 +221,34 @@ struct PromptSheet: View {
         if let n = v as? NSNumber { return n.stringValue }
         if let a = v as? [Any] { return a.map { str($0) }.filter { !$0.isEmpty }.joined(separator: ", ") }
         return ""
+    }
+}
+
+
+/// Read-only text you can drag-select part of (SwiftUI's textSelection only copies the whole block).
+struct SelectableText: UIViewRepresentable {
+    let text: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let v = UITextView()
+        v.isEditable = false
+        v.isSelectable = true
+        v.isScrollEnabled = false
+        v.backgroundColor = .clear
+        v.textContainerInset = .zero
+        v.textContainer.lineFragmentPadding = 0
+        v.font = .preferredFont(forTextStyle: .footnote)
+        v.textColor = .label
+        v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return v
+    }
+
+    func updateUIView(_ v: UITextView, context: Context) {
+        if v.text != text { v.text = text }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        let w = proposal.width ?? UIScreen.main.bounds.width
+        return CGSize(width: w, height: uiView.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude)).height)
     }
 }
