@@ -12,6 +12,14 @@ Plain summary: selection bar split done in code; everything else below is planne
 - Viewer chips scope: tap = current view (as now); long press = This view / Everywhere / Copy; Settings default per chip type (e.g. mix = Everywhere); This view / Everywhere switch on the filtered result.
 - DONE 071c2bf (+ server ceb6524, live): slideshows (selection More > Play / Save as slideshow -> `temp file lists\mix gallery slideshow txts\slideshow_<date>_<name>.txt`; Settings > Saved slideshows plays them) and grid long press menu customizable in Settings > Order (first 6 shown). Not compiled.
 - Album bar history (HashPhotos style): long press the title -> native iOS menu: All albums, Recent views > (expands in place: last ~10 views with icon per kind, reopen with filters/sort/scroll), More history... (full list sheet by day, search, swipe remove, keep 100), Settings.
+- BUILD ORDER for the next session (owner approved 2026-11-07):
+  1. Bugs first (#74 items 2, 3, 7, 11, 14, 15, 16 filmstrip/thumbs), then features, then the plans above (back button, sidebar tab, search, char picker, chip scope, album history).
+  2. One commit per feature, only that feature's files, pushed to `webapp-port`.
+  3. Compile-only CI check every 4-5 features (no IPA), so a break is pinned to a few commits.
+  4. Server routes tested live on 8899 with real calls before the app uses them.
+  5. Before each commit: diff against the CLAUDE.md iOS self-check (real type names, switches complete, new files in the build).
+  6. One full IPA build at the very end.
+- DONE since: d9746bf grid centers the image the viewer closed on (matches web `closeModal`), not compiled. #74 item 16 scroll part is covered by this.
 - #74 checklist (must be done before the next IPA):
   1. Pose drawer view lost the Filters button: put Filters where the figure (pose drawer) icon is; drawer lives in the sidebar only.
   2. "1 label change(s) stuck - retry" pill stays stuck on every view; fix the stuck queue.
