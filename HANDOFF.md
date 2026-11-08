@@ -13,6 +13,15 @@ compile-only CI every 4-5 features, ONE IPA at the very end (not before everythi
 6. Album bar history (HashPhotos style): long press title -> Recent views, More history sheet.
 Also: fold in open issues #72, #71, #70. Verify on the phone: #74 item 14 (viewer jump) fix was a guess (viewer resumes by path if rebuilt), could not reproduce.
 
+## 2026-11-08 (night) - back button, chip scope, history, V5 in search index, #72 (COMPILED run 42527610300, no IPA)
+Plain summary: back button + trail, viewer chips hold menu (This view / Everywhere / Copy) with Settings defaults, title menu history, V5 all-albums search on the index, one chip per character.
+- 737e96a back button (tap = previous view, hold = trail; filter/chip changes are steps, sort is not).
+- 262d36d chip scope; e672152 `AlbumHistory.swift` (title menu: All albums, Recent views, More history..., Settings; 100 kept).
+- d584ac5 + gallery f385a2d: V5 is ver=v5 in search_index (16,691 imgs), /search applies ON hide-everywhere presets (was missing for every version); counts within ~1% of old routes.
+- 5767b39 + gallery e615c2d: chips from char gen `detectchar` per v4 char box (one call on V3 captions), names gated by `_is_trusted_char_name` which now also trusts `character_tag_db_names.json` (36,545 tags from character-tag-database.html). Char gen down -> old single name; server skips char gen 60 s after a refused call. NOT verified with char gen running.
+- gallery eed5fd9: web mosaic covers `minmax(0,1fr)` rows (#71), sw cache v61. Not checked on iPhone Safari.
+- Left: character picker (needs waifulist source + V3/V5 string format), V3 char filter backfill with detectchar (heavy, ask first), then ONE IPA.
+
 ## 2026-11-08 (late) - Drawer All filters + search rework (COMPILED in CI run 42523344784, no IPA, NOT PHONE-TESTED)
 Plain summary: the Tags drawer has a Poses / All filters switch; Search has AND/OR/NOT terms, suggestions, a live grid and saved/pinned searches.
 - 3b30330 `DrawerFilters.swift` (new) + `MixGalleryApp.swift`: All filters mode = every Filters group for the open view (album, label, All albums), tick = include, X = exclude, collapsible groups, Text/Dates boxes. Other views (pose picks, mixes) show a note: no facets route for them (follow-up if wanted).
