@@ -19,6 +19,7 @@ Plain summary: selection bar split done in code; everything else below is planne
   4. Server routes tested live on 8899 with real calls before the app uses them.
   5. Before each commit: diff against the CLAUDE.md iOS self-check (real type names, switches complete, new files in the build).
   6. One full IPA build at the very end.
+- DONE 2026-11-07 (night), not compiled: #74 item 2 (1544b3f, retry queue drops changes the server refused, ok:false), item 15 (811e88f, Body menu = real DOpus Body labels), item 7 (e37fad8, Save to Photos keeps filename), item 3 server-side (gallery e4cb0d9, live on 8899: V5 char filter uses the v4.5 char logic, Unlabeled albums match full chip names). Next: compile-only CI check (8 commits uncompiled), then items 11, 14, 16.
 - DONE since: d9746bf grid centers the image the viewer closed on (matches web `closeModal`), not compiled. #74 item 16 scroll part is covered by this.
 - #74 checklist (must be done before the next IPA):
   1. Pose drawer view lost the Filters button: put Filters where the figure (pose drawer) icon is; drawer lives in the sidebar only.
