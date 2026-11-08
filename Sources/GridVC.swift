@@ -595,14 +595,12 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         return true
     }
 
-    /// Viewer closed on this image: scroll so it is on screen (centered) unless it already is.
+    /// Viewer closed on this image: always center its row (same as the web app closeModal).
     func reveal(path: String) {
         guard isViewLoaded, let i = rows.firstIndex(where: { $0.p == path }) else { return }
         cv.layoutIfNeeded()
         let target = ip(i)
         guard target.section < cv.numberOfSections, target.item < cv.numberOfItems(inSection: target.section) else { return }
-        if let a = cv.layoutAttributesForItem(at: target),
-           cv.bounds.inset(by: cv.adjustedContentInset).contains(a.frame) { return }
         cv.scrollToItem(at: target, at: .centeredVertically, animated: false)
         reportTop()
     }
