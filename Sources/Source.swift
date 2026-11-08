@@ -21,6 +21,10 @@ struct FilterState: Hashable, Codable {
     var dateFrom = ""
     var dateTo = ""
     var sort = ""
+    /// Search tab AND / OR / NOT terms (JSON for /search expr=) and their readable text.
+    /// Optional on purpose: old bookmarks / recents decode unchanged and encode the same.
+    var expr: String? = nil
+    var exprText: String? = nil
 
     var activeCount: Int {
         include.count + exclude.count + chars.count + series.count + styles.count + mixes.count
@@ -29,7 +33,7 @@ struct FilterState: Hashable, Codable {
             + (fav ? 1 : 0) + (untagged ? 1 : 0) + (dateFrom.isEmpty ? 0 : 1) + (dateTo.isEmpty ? 0 : 1)
     }
 
-    var isActive: Bool { activeCount > 0 || !sort.isEmpty }
+    var isActive: Bool { activeCount > 0 || !sort.isEmpty || expr != nil }
 
     func items() -> [(String, String)] {
         var o: [(String, String)] = []
@@ -57,6 +61,7 @@ struct FilterState: Hashable, Codable {
     /// Short human summary for bookmarks and the title bar.
     var summary: String {
         var parts: [String] = []
+        if let t = exprText, !t.isEmpty { parts.append(t) }
         if !nameq.isEmpty { parts.append("name: " + nameq) }
         if !hashq.isEmpty { parts.append("hash: " + hashq) }
         if !pids.isEmpty { parts.append("prompt " + pids.joined(separator: ",")) }
@@ -185,6 +190,7 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
             return (r.rows, r.total ?? r.rows.count)
         }
         if s.v3 { items.append(("ver", "v3")) }
+        if let e = s.filter.expr { items.append(("expr", e)) }
         if !s.v3 && !s.filter.series.isEmpty {
             items.append(("group", "char"))      // a series search is grouped by character, like the web gallery
         } else if !s.filter.sort.isEmpty {
@@ -275,6 +281,7 @@ func fetchFacets(_ s: Source) async throws -> FacetsResponse {
     var f = s.filter
     if s.kind == .label && s.pose == nil { f.include = [] }
     items += f.items()
+    if s.kind == .global, let e = s.filter.expr { items.append(("expr", e)) }
     let path = s.kind == .global ? "/searchfacets" : (s.v3 ? "/v3facets" : "/facets")
     return try await API.get(FacetsResponse.self, path, items: items)
 }

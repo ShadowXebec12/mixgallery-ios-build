@@ -83,119 +83,343 @@ final class RecentSearches: ObservableObject {
     }
 }
 
-// MARK: - The Search tab: one box that searches every album
+// MARK: - Search terms with AND / OR / NOT (sent to /search as expr=)
+
+struct SearchTerm: Codable, Hashable, Identifiable {
+    var kind: String        // label | char | series | mix | chunk | name
+    var value: String
+    var op: String          // how it joins the term before it: and | or | not (first term: and | not)
+    var title: String? = nil
+    var id: String { kind + ":" + value }
+
+    var display: String { title ?? value }
+
+    static func exprJSON(_ terms: [SearchTerm]) -> String? {
+        var groups: [[[String]]] = []
+        var nots: [[String]] = []
+        for t in terms {
+            let pair = [t.kind, t.value]
+            switch t.op {
+            case "not": nots.append(pair)
+            case "or" where !groups.isEmpty: groups[groups.count - 1].append(pair)
+            default: groups.append([pair])
+            }
+        }
+        if groups.isEmpty && nots.isEmpty { return nil }
+        let d: [String: Any] = ["all": groups, "not": nots]
+        guard let data = try? JSONSerialization.data(withJSONObject: d) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func text(_ terms: [SearchTerm]) -> String {
+        var out = ""
+        for (i, t) in terms.enumerated() {
+            if i > 0 { out += t.op == "or" ? " OR " : (t.op == "not" ? " NOT " : " AND ") }
+            else if t.op == "not" { out += "NOT " }
+            out += t.display
+        }
+        return out
+    }
+}
+
+// MARK: - Saved and pinned searches (on the phone, like bookmarks)
+
+struct SavedSearch: Codable, Hashable, Identifiable {
+    var id = UUID().uuidString
+    var name: String
+    var terms: [SearchTerm]
+    var v3: Bool
+    var fav: Bool
+    var pinned: Bool
+}
+
+@MainActor
+final class SavedSearchStore: ObservableObject {
+    static let shared = SavedSearchStore()
+    private static let key = "saved_searches"
+    @Published private(set) var items: [SavedSearch] = []
+
+    init() {
+        if let d = UserDefaults.standard.data(forKey: Self.key), let a = try? JSONDecoder().decode([SavedSearch].self, from: d) {
+            items = a
+        }
+    }
+
+    var pinned: [SavedSearch] { items.filter { $0.pinned } }
+
+    private func save() {
+        if let d = try? JSONEncoder().encode(items) { UserDefaults.standard.set(d, forKey: Self.key) }
+    }
+
+    func add(_ s: SavedSearch) { items.insert(s, at: 0); items = Array(items.prefix(100)); save() }
+    func remove(_ id: String) { items.removeAll { $0.id == id }; save() }
+    func togglePin(_ id: String) { if let i = items.firstIndex(where: { $0.id == id }) { items[i].pinned.toggle(); save() } }
+    func rename(_ id: String, _ n: String) {
+        let t = n.trimmingCharacters(in: .whitespaces)
+        if !t.isEmpty, let i = items.firstIndex(where: { $0.id == id }) { items[i].name = t; save() }
+    }
+}
+
+// MARK: - The Search tab: terms, suggestions while typing, live grid on the spot
 
 struct SearchTab: View {
     @State private var query = ""
     @State private var v3 = false
+    @State private var fav = false
+    @State private var terms: [SearchTerm] = []
+    @State private var live: Source = Source(kind: .global, name: "")
     @State private var path: [Source] = []
     @State private var promptHits: [String] = []
     @State private var promptBusy = false
+    @State private var showSaved = false
+    @State private var naming = false
+    @State private var newName = ""
+    @State private var pinOnSave = false
     @ObservedObject private var catalog = SearchCatalog.shared
     @ObservedObject private var mixStore = MixStore.shared
     @ObservedObject private var recents = RecentSearches.shared
     @ObservedObject private var bookmarks = BookmarkStore.shared
+    @ObservedObject private var saved = SavedSearchStore.shared
     @FocusState private var focused: Bool
 
-    private var q: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    private func top(_ list: [CountedName], _ n: Int = 8) -> [CountedName] {
-        guard !q.isEmpty else { return [] }
-        return Array(list.filter { $0.name.localizedCaseInsensitiveContains(q) }.prefix(n))
+    /// typed text without a leading - (NOT) or | (OR)
+    private var q: String {
+        var t = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.hasPrefix("-") || t.hasPrefix("|") { t = String(t.dropFirst()).trimmingCharacters(in: .whitespaces) }
+        return t
     }
-
-    private var mixHits: [MixItem] {
-        guard !q.isEmpty else { return [] }
-        return Array(mixStore.items.filter {
-            $0.id.localizedCaseInsensitiveContains(q) || ($0.name ?? "").localizedCaseInsensitiveContains(q)
-        }.prefix(8))
+    private var typedOp: String {
+        let t = query.trimmingCharacters(in: .whitespaces)
+        return t.hasPrefix("-") ? "not" : (t.hasPrefix("|") ? "or" : "and")
     }
-
-    /// A bare id like PHXXC0 / U0UGJK: offer prompt-id and mix-id searches.
-    private var looksLikeId: Bool {
-        let t = q.uppercased()
-        return t.count == 6 && t.allSatisfy { $0.isLetter || $0.isNumber } && t.contains(where: { $0.isNumber })
-    }
+    private var hasSearch: Bool { !terms.isEmpty || fav }
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
-                Section {
-                    HStack {
-                        Image(systemName: "magnifyingglass").foregroundColor(.secondary)
-                        TextField("Search all albums", text: $query)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled(true)
-                            .focused($focused)
-                            .submitLabel(.search)
-                            .onSubmit { if !q.isEmpty { open(global { $0.nameq = q }) } }
-                            .accessibilityIdentifier("search-field")
-                        if !query.isEmpty {
-                            Button { query = ""; promptHits = [] } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
-                    Picker("Version", selection: $v3) {
-                        Text("4.5 / V5").tag(false)
-                        Text("V3").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                }
-
-                if q.isEmpty {
-                    emptyState
+            VStack(spacing: 0) {
+                termBar
+                facetRow
+                if !q.isEmpty {
+                    List { suggestions }.listStyle(.plain)
+                } else if hasSearch {
+                    resultBar
+                    SourceView(source: $live)
+                        .id(live.identityIgnoringSort)
                 } else {
-                    results
+                    List { emptyState }.listStyle(.insetGrouped)
                 }
             }
             .navigationTitle("Search")
+            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: Source.self) { s in PushedSource(source: s) }
+        }
+        .sheet(isPresented: $showSaved) {
+            SavedSheet(onSearch: { s in load(s); showSaved = false },
+                       onBookmark: { b in showSaved = false; path.append(b) })
+        }
+        .alert("Name this search", isPresented: $naming) {
+            TextField("Name", text: $newName)
+            Button("Save") {
+                saved.add(SavedSearch(name: newName.isEmpty ? SearchTerm.text(terms) : newName,
+                                      terms: terms, v3: v3, fav: fav, pinned: pinOnSave))
+            }
+            Button("Cancel", role: .cancel) {}
         }
         .task {
             await catalog.load(v3: v3)
             await mixStore.load()
         }
-        .onChange(of: v3) { now in Task { await catalog.load(v3: now) } }
+        .onChange(of: v3) { now in Task { await catalog.load(v3: now) }; rebuild() }
+        .onChange(of: fav) { _ in rebuild() }
     }
 
-    // MARK: sections
+    // MARK: top: term chips with operator badges + the text box + Saved button
+
+    private var termBar: some View {
+        HStack(alignment: .top, spacing: 8) {
+            WrapLayout(spacing: 5) {
+                ForEach(Array(terms.enumerated()), id: \.element.id) { i, t in
+                    if i > 0 || t.op == "not" {
+                        Button { cycleOp(i) } label: {
+                            Text(t.op.uppercased()).font(.system(size: 10, weight: .bold))
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.6), lineWidth: 0.5))
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("search-op-\(i)")
+                    }
+                    Button { terms.remove(at: i); fixFirst(); rebuild() } label: {
+                        HStack(spacing: 4) {
+                            Text(t.display).lineLimit(1).strikethrough(t.op == "not")
+                            Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                        }
+                        .font(.footnote)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(chipColor(t).opacity(0.25), in: Capsule())
+                        .foregroundColor(chipColor(t))
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        if i > 0 { Button("AND") { setOp(i, "and") }; Button("OR") { setOp(i, "or") } }
+                        Button("NOT") { setOp(i, "not") }
+                    }
+                }
+                TextField(terms.isEmpty ? "Search all albums" : "Add...", text: $query)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                    .focused($focused)
+                    .submitLabel(.search)
+                    .onSubmit { if !q.isEmpty { addTerm(SearchTerm(kind: "name", value: q, op: typedOp, title: "name: " + q)) } }
+                    .frame(minWidth: 90)
+                    .accessibilityIdentifier("search-field")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            Button { showSaved = true } label: {
+                Image(systemName: "bookmark.square").font(.system(size: 18))
+                    .frame(width: 38, height: 38)
+                    .background(Color.white.opacity(0.08), in: Circle())
+            }
+            .accessibilityIdentifier("search-saved")
+        }
+        .padding(.horizontal, 12).padding(.top, 6)
+    }
+
+    // MARK: facet chips: version, quick pickers, favorites, pinned searches
+
+    private var facetRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Menu {
+                    Button("4.5 / V5") { v3 = false }
+                    Button("V3") { v3 = true }
+                } label: { facet(v3 ? "V3 ▾" : "4.5 ▾", on: true) }
+                pickerMenu("Character", catalog.chars, "char")
+                pickerMenu("Series", catalog.series, "series")
+                pickerMenu("Pose", catalog.labels, "label")
+                Menu {
+                    ForEach(Array(mixStore.items.sorted { $0.count > $1.count }.prefix(40))) { m in
+                        Button("\(m.name ?? m.id)  \(m.count)") { addTerm(SearchTerm(kind: "mix", value: m.id, op: "and", title: m.name ?? m.id)) }
+                    }
+                } label: { facet("Mix ▾", on: terms.contains { $0.kind == "mix" }) }
+                Button { fav.toggle() } label: { facet(fav ? "♥ Favorites" : "♡ Favorites", on: fav) }
+                    .buttonStyle(.plain)
+                ForEach(saved.pinned) { p in
+                    Button { load(p) } label: {
+                        Label(p.name, systemImage: "pin.fill").font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(Color.orange.opacity(0.22), in: Capsule())
+                            .foregroundColor(.orange)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+        }
+    }
+
+    private func pickerMenu(_ title: String, _ list: [CountedName], _ kind: String) -> some View {
+        Menu {
+            ForEach(Array(list.prefix(40))) { c in
+                Button("\(c.name)  \(c.count)") {
+                    addTerm(SearchTerm(kind: kind, value: kind == "series" ? (c.key.isEmpty ? c.name : c.key) : c.name,
+                                       op: "and", title: c.name))
+                }
+            }
+        } label: { facet(title + " ▾", on: terms.contains { $0.kind == kind }) }
+    }
+
+    private func facet(_ t: String, on: Bool) -> some View {
+        Text(t).font(.caption.weight(.semibold))
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(on ? Color.accentColor : Color.white.opacity(0.1), in: Capsule())
+            .foregroundColor(on ? .white : .primary)
+    }
+
+    private var resultBar: some View {
+        HStack(spacing: 14) {
+            Text(SearchTerm.text(terms).isEmpty ? "Favorites" : SearchTerm.text(terms))
+                .font(.caption).foregroundColor(.secondary).lineLimit(1)
+            Spacer()
+            Button { pinOnSave = false; newName = ""; naming = true } label: { Label("Save", systemImage: "square.and.arrow.down") }
+                .accessibilityIdentifier("search-save")
+            Button { pinOnSave = true; newName = ""; naming = true } label: { Label("Pin", systemImage: "pin") }
+                .accessibilityIdentifier("search-pin")
+        }
+        .font(.caption)
+        .padding(.horizontal, 14).padding(.bottom, 4)
+    }
+
+    // MARK: suggestions while typing (all from memory, no server call per key)
+
+    private func top(_ list: [CountedName], _ n: Int = 6) -> [CountedName] {
+        Array(list.filter { $0.name.localizedCaseInsensitiveContains(q) }.prefix(n))
+    }
+
+    private var mixHits: [MixItem] {
+        Array(mixStore.items.filter {
+            $0.id.localizedCaseInsensitiveContains(q) || ($0.name ?? "").localizedCaseInsensitiveContains(q)
+        }.prefix(6))
+    }
+
+    private var looksLikeId: Bool {
+        let t = q.uppercased()
+        return t.count == 6 && t.allSatisfy { $0.isLetter || $0.isNumber } && t.contains(where: { $0.isNumber })
+    }
 
     @ViewBuilder
-    private var emptyState: some View {
+    private var suggestions: some View {
         Section {
-            Button { open(Source(kind: .global, name: "", v3: v3)) } label: {
-                Label(v3 ? "Browse all V3 albums" : "Browse all albums", systemImage: "globe")
-            }
-            Button { open(global { $0.fav = true }) } label: { Label("All favorites", systemImage: "heart") }
-        }
-        if !recents.items.isEmpty {
-            Section {
-                ForEach(recents.items, id: \.self) { s in
-                    Button { path.append(s) } label: { sourceRow(s, "clock") }.buttonStyle(.plain)
-                }
-                Button("Clear recent searches", role: .destructive) { recents.clear() }
-            } header: { Text("Recent") }
-        }
-        if !bookmarks.items.isEmpty {
-            Section("Bookmarks") {
-                ForEach(bookmarks.items, id: \.self) { s in
-                    Button { path.append(s) } label: { sourceRow(s, "bookmark") }.buttonStyle(.plain)
-                }
+            Text(typedOp == "not" ? "Adds as NOT" : (typedOp == "or" ? "Adds as OR" : "Tip: start with - for NOT, | for OR"))
+                .font(.caption).foregroundColor(.secondary)
+            sugRow("doc.text.magnifyingglass", "Filename contains " + q, "name") {
+                addTerm(SearchTerm(kind: "name", value: q, op: typedOp, title: "name: " + q))
             }
         }
-        if catalog.loading { Section { ProgressView() } }
-    }
-
-    @ViewBuilder
-    private var results: some View {
-        Section("Search all albums for") {
-            actionRow("Filename contains", q, "search-name") { open(global { $0.nameq = q }) }
-            actionRow("Hash contains", q, "search-hash") { open(global { $0.hashq = q }) }
+        let tags = top(catalog.labels)
+        if !tags.isEmpty {
+            Section("Pose and labels") {
+                ForEach(tags) { t in sugRow("tag", t.name, t.count.formatted()) { addTerm(SearchTerm(kind: "label", value: t.name, op: typedOp)) } }
+            }
+        }
+        let chars = top(catalog.chars)
+        if !chars.isEmpty {
+            Section("Characters") {
+                ForEach(chars) { c in sugRow("person", c.name, c.count.formatted()) { addTerm(SearchTerm(kind: "char", value: c.name, op: typedOp)) } }
+            }
+        }
+        let series = top(catalog.series)
+        if !series.isEmpty {
+            Section("Series") {
+                ForEach(series) { s in
+                    sugRow("books.vertical", s.name, s.count.formatted()) {
+                        addTerm(SearchTerm(kind: "series", value: s.key.isEmpty ? s.name : s.key, op: typedOp, title: s.name))
+                    }
+                }
+            }
+        }
+        if !mixHits.isEmpty {
+            Section("Mixes") {
+                ForEach(mixHits) { m in
+                    sugRow("paintpalette", m.name ?? m.id, m.count.formatted()) {
+                        addTerm(SearchTerm(kind: "mix", value: m.id, op: typedOp, title: m.name ?? m.id))
+                    }
+                }
+            }
+        }
+        let albums = top(catalog.albums, 4)
+        if !albums.isEmpty {
+            Section("Open album") {
+                ForEach(albums) { a in sugRow("rectangle.stack", a.name, a.count.formatted()) { open(Source(kind: .album, name: a.name, v3: v3)) } }
+            }
+        }
+        Section("Other searches") {
+            sugRow("number", "Hash contains " + q, "") { open(global { $0.hashq = q }) }
             if looksLikeId {
-                actionRow("Prompt id", q.uppercased(), "search-pid") { open(global { $0.pids = [q.uppercased()] }) }
-                actionRow("Mix id", q.uppercased(), "search-mixid") { open(Source(kind: .mix, name: q.uppercased())) }
+                sugRow("number", "Prompt id " + q.uppercased(), "") { open(global { $0.pids = [q.uppercased()] }) }
+                sugRow("number", "Mix id " + q.uppercased(), "") { open(Source(kind: .mix, name: q.uppercased())) }
             }
             Button { Task { await searchPrompts() } } label: {
                 HStack {
@@ -207,7 +431,6 @@ struct SearchTab: View {
             }
             .buttonStyle(.plain)
         }
-
         if !promptHits.isEmpty {
             Section("Prompt text (tap to copy)") {
                 ForEach(promptHits, id: \.self) { h in
@@ -215,99 +438,110 @@ struct SearchTab: View {
                 }
             }
         }
+    }
 
-        let chars = top(catalog.chars)
-        if !chars.isEmpty {
-            Section("Characters") {
-                ForEach(chars) { c in
-                    countRow(c.name, c.count, "search-char-" + c.name) { open(global { $0.chars = [c.name] }) }
-                }
+    private func sugRow(_ icon: String, _ title: String, _ trail: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon).foregroundColor(.secondary).frame(width: 20)
+                Text(title).lineLimit(2)
+                Spacer()
+                if !trail.isEmpty { Text(trail).font(.footnote).foregroundColor(.secondary) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: nothing typed, nothing picked: pinned, saved, recent, bookmarks
+
+    @ViewBuilder
+    private var emptyState: some View {
+        Section {
+            Button { open(Source(kind: .global, name: "", v3: v3)) } label: {
+                Label(v3 ? "Browse all V3 albums" : "Browse all albums", systemImage: "globe")
             }
         }
-        let tags = top(catalog.labels)
-        if !tags.isEmpty {
-            Section("Tags") {
-                ForEach(tags) { t in
-                    countRow(t.name, t.count, "search-tag-" + t.name) { open(Source(kind: .label, name: t.name, v3: v3)) }
-                }
-            }
-        }
-        let series = top(catalog.series)
-        if !series.isEmpty {
-            Section("Series") {
-                ForEach(series) { s in
-                    countRow(s.name, s.count, "search-series-" + s.key) { open(global { $0.series = [s.key] }) }
-                }
-            }
-        }
-        if !mixHits.isEmpty {
-            Section("Mixes") {
-                ForEach(mixHits) { m in
-                    Button { open(Source(kind: .mix, name: m.id)) } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(m.name ?? m.id).lineLimit(2)
-                                Text(m.id).font(.caption2).foregroundColor(.secondary)
-                            }
-                            Spacer()
-                            Text(m.count.formatted()).font(.footnote).foregroundColor(.secondary)
-                        }.contentShape(Rectangle())
+        if !saved.items.isEmpty {
+            Section("Saved searches") {
+                ForEach(saved.items) { s in
+                    Button { load(s) } label: {
+                        Label(s.name, systemImage: s.pinned ? "pin.fill" : "magnifyingglass")
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-        let albums = top(catalog.albums)
-        if !albums.isEmpty {
-            Section("Albums") {
-                ForEach(albums) { a in
-                    countRow(a.name, a.count, "search-album-" + a.name) { open(Source(kind: .album, name: a.name, v3: v3)) }
+        if !recents.items.isEmpty {
+            Section {
+                ForEach(recents.items, id: \.self) { s in
+                    Button { path.append(s) } label: { Label(s.title, systemImage: "clock").lineLimit(2) }.buttonStyle(.plain)
+                }
+                Button("Clear recent searches", role: .destructive) { recents.clear() }
+            } header: { Text("Recent") }
+        }
+        if !bookmarks.items.isEmpty {
+            Section("Bookmarks") {
+                ForEach(bookmarks.items, id: \.self) { s in
+                    Button { path.append(s) } label: { Label(bookmarks.name(s), systemImage: "bookmark").lineLimit(2) }.buttonStyle(.plain)
                 }
             }
         }
+        if catalog.loading { Section { ProgressView() } }
     }
 
-    // MARK: rows and actions
+    // MARK: actions
 
-    private func sourceRow(_ s: Source, _ symbol: String) -> some View {
-        HStack {
-            Image(systemName: symbol).foregroundColor(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(s.title).lineLimit(2)
-                if s.kind != .global, !s.filter.summary.isEmpty {
-                    Text(s.filter.summary).font(.caption).foregroundColor(.secondary).lineLimit(1)
-                }
-            }
-            Spacer()
-        }
-        .contentShape(Rectangle())
+    private func chipColor(_ t: SearchTerm) -> Color {
+        t.op == "not" ? .red : (t.op == "or" ? .green : .blue)
     }
 
-    private func actionRow(_ label: String, _ value: String, _ id: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(label).foregroundColor(.secondary)
-                Text(value).fontWeight(.semibold)
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(id)
+    private func addTerm(_ t: SearchTerm) {
+        var t = t
+        if terms.isEmpty && t.op == "or" { t.op = "and" }
+        terms.removeAll { $0.id == t.id }
+        terms.append(t)
+        query = ""
+        promptHits = []
+        focused = false
+        fixFirst()
+        rebuild()
     }
 
-    private func countRow(_ name: String, _ count: Int, _ id: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(name).lineLimit(2)
-                Spacer()
-                if count > 0 { Text(count.formatted()).font(.footnote).foregroundColor(.secondary) }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(id)
+    private func cycleOp(_ i: Int) {
+        let order = i == 0 ? ["and", "not"] : ["and", "or", "not"]
+        let cur = order.firstIndex(of: terms[i].op) ?? 0
+        setOp(i, order[(cur + 1) % order.count])
+    }
+
+    private func setOp(_ i: Int, _ op: String) {
+        guard i < terms.count else { return }
+        terms[i].op = op
+        fixFirst()
+        rebuild()
+    }
+
+    /// the first term can only be AND or NOT
+    private func fixFirst() {
+        if let f = terms.first, f.op == "or" { terms[0].op = "and" }
+    }
+
+    /// New grid only when the terms change (never per keystroke).
+    private func rebuild() {
+        var f = FilterState()
+        f.fav = fav
+        f.expr = SearchTerm.exprJSON(terms)
+        f.exprText = terms.isEmpty ? nil : SearchTerm.text(terms)
+        let s = Source(kind: .global, name: "", v3: v3, filter: f)
+        if s != live { live = s }
+    }
+
+    private func load(_ s: SavedSearch) {
+        terms = s.terms
+        v3 = s.v3
+        fav = s.fav
+        query = ""
+        rebuild()
     }
 
     private func global(_ edit: (inout FilterState) -> Void) -> Source {
@@ -330,7 +564,6 @@ struct SearchTab: View {
             promptHits = ["No prompt text found"]
             return
         }
-        // each hit is a chunk or a body profile: show its longest text field
         let texts = hits.compactMap { h -> String? in
             let strings = h.values.compactMap { $0 as? String }.filter { !$0.isEmpty }
             return strings.max(by: { $0.count < $1.count })
@@ -338,5 +571,89 @@ struct SearchTab: View {
         var seen = Set<String>()
         promptHits = texts.filter { seen.insert($0).inserted }
         if promptHits.isEmpty { promptHits = ["No prompt text found"] }
+    }
+}
+
+// MARK: - Saved sheet: pinned + saved searches + bookmarks
+
+struct SavedSheet: View {
+    let onSearch: (SavedSearch) -> Void
+    let onBookmark: (Source) -> Void
+    @ObservedObject private var store = SavedSearchStore.shared
+    @ObservedObject private var bookmarks = BookmarkStore.shared
+    @State private var tab = 0
+    @State private var renaming: SavedSearch?
+    @State private var newName = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Picker("Show", selection: $tab) {
+                    Text("All").tag(0)
+                    Text("Searches").tag(1)
+                    Text("Bookmarks").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                if tab != 2 {
+                    let pins = store.items.filter { $0.pinned }
+                    if !pins.isEmpty { Section("Pinned") { ForEach(pins) { searchRow($0) } } }
+                    let rest = store.items.filter { !$0.pinned }
+                    Section("Saved searches") {
+                        if rest.isEmpty && pins.isEmpty {
+                            Text("Pick some terms in Search, then tap Save or Pin.").font(.footnote).foregroundColor(.secondary)
+                        }
+                        ForEach(rest) { searchRow($0) }
+                    }
+                }
+                if tab != 1 {
+                    Section("Bookmarks") {
+                        if bookmarks.items.isEmpty {
+                            Text("No bookmarks yet.").font(.footnote).foregroundColor(.secondary)
+                        }
+                        ForEach(bookmarks.items, id: \.self) { b in
+                            Button { onBookmark(b) } label: {
+                                Label(bookmarks.name(b), systemImage: "bookmark").lineLimit(2)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Saved")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Name", text: $newName)
+                Button("Save") { if let r = renaming { store.rename(r.id, newName) }; renaming = nil }
+                Button("Cancel", role: .cancel) { renaming = nil }
+            }
+        }
+    }
+
+    private func searchRow(_ s: SavedSearch) -> some View {
+        Button { onSearch(s) } label: {
+            HStack {
+                Image(systemName: s.pinned ? "pin.fill" : "magnifyingglass").foregroundColor(s.pinned ? .orange : .secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(s.name).lineLimit(1)
+                    Text((s.v3 ? "V3 · " : "") + SearchTerm.text(s.terms) + (s.fav ? " · favs" : ""))
+                        .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                }
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .swipeActions {
+            Button(role: .destructive) { store.remove(s.id) } label: { Label("Delete", systemImage: "trash") }
+            Button { store.togglePin(s.id) } label: { Label(s.pinned ? "Unpin" : "Pin", systemImage: "pin") }.tint(.orange)
+        }
+        .contextMenu {
+            Button { newName = s.name; renaming = s } label: { Label("Rename", systemImage: "pencil") }
+            Button { store.togglePin(s.id) } label: { Label(s.pinned ? "Unpin" : "Pin", systemImage: "pin") }
+            Button(role: .destructive) { store.remove(s.id) } label: { Label("Delete", systemImage: "trash") }
+        }
     }
 }
