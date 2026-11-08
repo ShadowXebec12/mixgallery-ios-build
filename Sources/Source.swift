@@ -134,7 +134,7 @@ struct Source: Hashable, Codable {
     }
 
     var supportsFilters: Bool { kind == .album || kind == .label || kind == .global }
-    var supportsSort: Bool { supportsFilters || kind == .xalbum }
+    var supportsSort: Bool { supportsFilters || kind == .xalbum || kind == .posetag }   // #74 item 11
     /// Unlabeled album in "Unrated" mode: a rated image leaves the grid.
     var hidesRated: Bool { kind == .xalbum && (rated ?? "unrated") == "unrated" }
 
@@ -212,6 +212,7 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
         s.filter.mixes.forEach { items.append(("mix", $0)) }
         s.filter.chars.forEach { items.append(("char", $0)) }
         s.filter.pids.forEach { items.append(("pid", $0)) }
+        if !s.filter.sort.isEmpty { items.append(("sort", s.filter.sort)) }
         let r = try await API.get(RowsResponse.self, "/posetag_imgs", items: items)
         return (r.rows, r.total ?? r.rows.count)
     case .xalbum:
