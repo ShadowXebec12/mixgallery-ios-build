@@ -2,7 +2,15 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
-## NEXT SESSION: START HERE (what is left, 2026-11-08)
+## NEXT SESSION: START HERE (updated 2026-11-08 night, after IPA e672152)
+Done since the list below: items 1-3, 5, 6 (back button, All filters drawer, search rework, chip scope, history). IPA e672152, NOT phone-tested.
+- Phone checks (#74 stays open until done): #74 item 14 viewer jump (best guess fix); mix card + Unlabeled thumbs (web CSS fix eed5fd9 unchecked on Safari, app covers not looked at); #72 char chips with char gen running.
+- Left from the plan: 4. character picker (ask owner: waifulist source, exact V3/V5 copy format); V3 char filter backfill with char gen `detectchar` over ~48k V3+V5 prompts (heavy: time 100 calls first, ask; server only, no IPA needed); sidebar 4th tab remainder (prompt ids, "In this view / All" switch); stale UI tests.
+- Older open: V3 char filter gaps (overlaps backfill), v4.5/v4 search split (owner's call), siblings/stack view, PR #1 merge (owner).
+- New issues not covered yet: #77 series chip slow in web Unlabeled, #76 char detection sweep, #75 invalid mix ids.
+- Speed / wrong-label issues still open: #70 slow thumbs, #68 V5 in v4.5 drawer, #67 slow prompt ids, #65 label latency, #64 V5 quick tags into V3 txt, #46 / #55 V5 mixes and test mixes in wrong section. 26 open issues total (#45-#77).
+
+## (older) NEXT SESSION list (2026-11-08)
 #74 is fully built (IPA 940b410). Build the plans in this order, one commit per feature on `webapp-port`,
 compile-only CI every 4-5 features, ONE IPA at the very end (not before everything below is done):
 1. Back button: chevron far left of the grid header (only when there is somewhere to go back), breadcrumb trail under the title. Spec in "2026-11-07 (late)" below.
