@@ -209,9 +209,9 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
                                          ("page", String(page)), ("per", "200")]
         (s.tags ?? []).forEach { items.append(("tag", $0)) }
         // chips tapped in the viewer narrow the drawer result (mix / character / prompt id)
-        s.filter.mixes.forEach { items.append(("mix", $0)) }
-        s.filter.chars.forEach { items.append(("char", $0)) }
-        s.filter.pids.forEach { items.append(("pid", $0)) }
+        // Filters sheet in the drawer view (#74 item 1): only the keys /posetag_imgs reads
+        let ptKeys: Set<String> = ["exclude", "char", "mix", "pid", "fav", "qt", "qt_exclude"]
+        items += withPermaExclude(s.filter, keep: s.tags ?? []).items().filter { ptKeys.contains($0.0) }
         if !s.filter.sort.isEmpty { items.append(("sort", s.filter.sort)) }
         let r = try await API.get(RowsResponse.self, "/posetag_imgs", items: items)
         return (r.rows, r.total ?? r.rows.count)

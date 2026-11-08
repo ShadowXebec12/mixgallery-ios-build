@@ -160,20 +160,17 @@ struct SourceView: View {
             ToolbarItem(placement: .navigationBarLeading) {
                 if source.supportsSort { sortMenu }
             }
+            // Filters sits where the pose drawer (figure) icon was; the drawer lives in the sidebar (#74 item 1)
             ToolbarItem(placement: .navigationBarLeading) {
-                Button { NotificationCenter.default.post(name: .openPosesSidebar, object: nil) } label: {
-                    Image(systemName: "figure.stand")
-                }
-                    .accessibilityIdentifier("toolbar-poses")
-            }
-            ToolbarItemGroup(placement: .navigationBarTrailing) {
-                if source.supportsFilters {
+                if source.supportsFilters || source.kind == .posetag {
                     Button { showFilters = true } label: {
                         Image(systemName: source.filter.isActive ? "line.3.horizontal.decrease.circle.fill"
                                                                  : "line.3.horizontal.decrease.circle")
                     }
                     .accessibilityIdentifier("toolbar-filters")
                 }
+            }
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
                 Button { selecting.toggle() } label: {
                     Image(systemName: selecting ? "checkmark.circle.fill" : "checkmark.circle")
                 }
