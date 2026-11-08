@@ -402,6 +402,23 @@ final class BookmarkStore: ObservableObject {
 
     func contains(_ s: Source) -> Bool { items.contains(s) }
 
+    // MARK: names the user gives a bookmark (#74 item 10), keyed by the saved view itself
+    private static let namesKey = "view_bookmark_names"
+    @Published private(set) var names: [String: String] =
+        (UserDefaults.standard.dictionary(forKey: "view_bookmark_names") as? [String: String]) ?? [:]
+
+    private func nameKey(_ s: Source) -> String {
+        (try? JSONEncoder().encode(s)).map { String(decoding: $0, as: UTF8.self) } ?? s.title
+    }
+
+    func name(_ s: Source) -> String { names[nameKey(s)] ?? s.title }
+
+    func rename(_ s: Source, to n: String) {
+        let t = n.trimmingCharacters(in: .whitespacesAndNewlines)
+        names[nameKey(s)] = t.isEmpty ? nil : t
+        UserDefaults.standard.set(names, forKey: Self.namesKey)
+    }
+
     func toggle(_ s: Source) {
         if let i = items.firstIndex(of: s) { items.remove(at: i) }
         else { items.insert(s, at: 0); items = Array(items.prefix(Self.cap)) }

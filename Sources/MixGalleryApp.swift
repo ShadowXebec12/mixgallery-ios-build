@@ -242,6 +242,8 @@ struct BookmarksSheet: View {
     let onPick: (Source) -> Void
     @ObservedObject private var store = BookmarkStore.shared
     @Environment(\.dismiss) private var dismiss
+    @State private var renaming: Source?
+    @State private var newName = ""
 
     var body: some View {
         NavigationStack {
@@ -253,7 +255,7 @@ struct BookmarksSheet: View {
                 ForEach(store.items, id: \.self) { s in
                     Button { onPick(s); dismiss() } label: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(s.title).lineLimit(2)
+                            Text(store.name(s)).lineLimit(2)
                             if s.kind != .global, !s.filter.summary.isEmpty {
                                 Text(s.filter.summary).font(.caption).foregroundColor(.secondary).lineLimit(2)
                             }
@@ -262,8 +264,16 @@ struct BookmarksSheet: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("bookmark-" + s.title)
+                    .contextMenu {
+                        Button { newName = store.name(s); renaming = s } label: { Label("Rename", systemImage: "pencil") }
+                    }
                 }
                 .onDelete { store.remove(at: $0) }
+            }
+            .alert("Name this bookmark", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Name", text: $newName)
+                Button("Save") { if let s = renaming { store.rename(s, to: newName) }; renaming = nil }
+                Button("Cancel", role: .cancel) { renaming = nil }
             }
             .navigationTitle("Bookmarks")
             .navigationBarTitleDisplayMode(.inline)
