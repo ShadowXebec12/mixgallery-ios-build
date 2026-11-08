@@ -164,7 +164,7 @@ struct MixCardsScreen: View {
 
     @AppStorage("mixCardsVersion") private var version = "v45"
     @State private var family = ""
-    @State private var sortByName = false
+    @AppStorage("mixCardsSort") private var sortMode = "used"    // used | name | style (#74 item 13)
     @State private var favOnly = false
     @State private var testOnly = false
     @State private var query = ""
@@ -201,8 +201,23 @@ struct MixCardsScreen: View {
                                || extra.contains(q)) { return false }
             return true
         }
-        if sortByName { list.sort { $0.name.localizedCompare($1.name) == .orderedAscending } }
-        else { list.sort { $0.count > $1.count } }
+        switch sortMode {
+        case "name":
+            list.sort { $0.name.localizedCompare($1.name) == .orderedAscending }
+        case "style":
+            // by your style tags / style labels (A-Z), mixes without one last, most used first inside
+            func key(_ m: MixCard) -> String {
+                (store.note(noteVer, m.name)?.tags ?? []).map { $0.lowercased() }.sorted().joined(separator: ",")
+            }
+            list.sort { a, b in
+                let ka = key(a), kb = key(b)
+                if ka.isEmpty != kb.isEmpty { return !ka.isEmpty }
+                if ka != kb { return ka < kb }
+                return a.count > b.count
+            }
+        default:
+            list.sort { $0.count > $1.count }
+        }
         return list
     }
 
@@ -229,7 +244,12 @@ struct MixCardsScreen: View {
                     Toggle("Test", isOn: $testOnly).toggleStyle(.button).font(.footnote)
                         .accessibilityIdentifier("mixcards-test")
                     Toggle("Favs", isOn: $favOnly).toggleStyle(.button).font(.footnote)
-                    Toggle(sortByName ? "Name" : "Most used", isOn: $sortByName).toggleStyle(.button).font(.footnote)
+                    Picker("Sort", selection: $sortMode) {
+                        Text("Most used").tag("used")
+                        Text("Name").tag("name")
+                        Text("Style").tag("style")
+                    }
+                    .pickerStyle(.menu).font(.footnote)
                     Toggle("Select", isOn: $selecting).toggleStyle(.button).font(.footnote)
                         .accessibilityIdentifier("mixcards-select")
                 }
