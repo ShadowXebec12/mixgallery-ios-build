@@ -29,8 +29,14 @@ struct XTag: Decodable, Hashable {
     let count: Int
 }
 
+struct XChar: Decodable, Hashable {
+    let char: String
+    let count: Int
+}
+
 struct XTagsResponse: Decodable {
     let tags: [XTag]
+    var chars: [XChar]? = nil
 }
 
 /// The web gallery's Unlabeled tab: opens on a grid of the folder albums (API / Ditto 4.5 / Ditto v5 /
@@ -43,6 +49,9 @@ struct UnlabeledTab: View {
     @State private var tags: [XTag] = []
     @State private var groups: [UnlabeledGroup] = []
     @State private var tag = ""
+    @State private var chars: [XChar] = []
+    @State private var xchar = ""          // Album options > Character (#74 item 5)
+    @State private var xlabel = ""         // Album options > Impaint/body
     @State private var source: Source = {
         var s = Source(kind: .xalbum, name: UserDefaults.standard.string(forKey: "unlabeledAlbum") ?? "api char gens best riz")
         s.rated = UserDefaults.standard.string(forKey: "unlabeledRated") ?? "unrated"
@@ -64,10 +73,12 @@ struct UnlabeledTab: View {
                 .navigationDestination(for: Source.self) { s in PushedSource(source: s) }
         }
         .task { await loadAlbums() }
-        .onChange(of: albumName) { _ in tag = ""; rebuild(); Task { await loadTags() } }
+        .onChange(of: albumName) { _ in tag = ""; xchar = ""; xlabel = ""; rebuild(); Task { await loadTags() } }
         .onChange(of: rated) { _ in rebuild(); Task { await loadTags() } }
         .onChange(of: tag) { _ in rebuild() }
-        .sheet(isPresented: $showOptions) { XAlbumOptionsSheet() }
+        .onChange(of: xchar) { _ in rebuild() }
+        .onChange(of: xlabel) { _ in rebuild() }
+        .sheet(isPresented: $showOptions) { XAlbumOptionsSheet(chars: chars, xchar: $xchar, xlabel: $xlabel) }
     }
 
     /// One folder album's images, with the album / rating / pose bar on top.
@@ -133,6 +144,8 @@ struct UnlabeledTab: View {
         var s = Source(kind: .xalbum, name: albumName)
         s.rated = rated
         s.pose = tag.isEmpty ? nil : tag
+        s.filter.chars = xchar.isEmpty ? [] : [xchar]
+        s.filter.include = xlabel.isEmpty ? [] : [xlabel]
         s.filter.sort = source.filter.sort
         source = s
     }
@@ -256,12 +269,17 @@ struct UnlabeledTab: View {
         let name = albumName
         if let r = try? await API.get(XTagsResponse.self, "/xtags", ["name": name, "rated": rated]), name == albumName {
             tags = r.tags
+            chars = r.chars ?? []
         }
     }
 }
 
 /// Album ▾: background scan for new images (/xworker) and the tile look for this tab.
 struct XAlbumOptionsSheet: View {
+    var chars: [XChar] = []
+    @Binding var xchar: String
+    @Binding var xlabel: String
+    @ObservedObject private var groups = LabelGroups.shared
     @AppStorage("thumbShape") private var shapeRaw = ThumbShape.tall.rawValue
     @AppStorage("tileButtons") private var tileButtons = false
     @State private var mode = "auto"
@@ -274,6 +292,18 @@ struct XAlbumOptionsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                // same as the web Album options: character and impaint/body for this album (#74 item 5)
+                Section("This album") {
+                    Picker("Character", selection: $xchar) {
+                        Text("All characters (\(chars.count))").tag("")
+                        ForEach(chars, id: \.self) { c in Text("\(c.char) (\(c.count))").tag(c.char) }
+                    }
+                    Picker("Impaint/body", selection: $xlabel) {
+                        Text("All impaint/body").tag("")
+                        ForEach((groups.tabs.first { $0.0 == "Inpaint" }?.1 ?? []) + (groups.tabs.first { $0.0 == "Body" }?.1 ?? []),
+                                id: \.self) { l in Text(l).tag(l) }
+                    }
+                }
                 Section("Tiles") {
                     Picker("Shape", selection: $shapeRaw) {
                         ForEach(ThumbShape.allCases) { s in Text(s.title).tag(s.rawValue) }
@@ -299,7 +329,7 @@ struct XAlbumOptionsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .task { await load() }
+        .task { await groups.load(); await load() }
     }
 
     private func load() async {
