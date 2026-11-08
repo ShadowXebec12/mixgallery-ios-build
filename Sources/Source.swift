@@ -183,13 +183,8 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
         // /search answers from the server's search index (one page at a time, no scan of every album)
         var items: [(String, String)] = [("page", String(page)), ("per", "200")]
         items += withPermaExclude(s.filter, keep: []).items()
-        if s.v5 == true {
-            // a sort is one list across every album, not each album sorted on its own (#73)
-            if !s.filter.sort.isEmpty { items.append(("flat", "1")) }
-            let r = try await API.get(RowsResponse.self, "/v3globalfilter", items: items)
-            return (r.rows, r.total ?? r.rows.count)
-        }
-        if s.v3 { items.append(("ver", "v3")) }
+        // V5 is its own version in the search index now (ver=v5), same route as 4.5 / V3
+        if s.v5 == true { items.append(("ver", "v5")) } else if s.v3 { items.append(("ver", "v3")) }
         if let e = s.filter.expr { items.append(("expr", e)) }
         if !s.v3 && !s.filter.series.isEmpty {
             items.append(("group", "char"))      // a series search is grouped by character, like the web gallery
@@ -273,8 +268,8 @@ func fetchFacets(_ s: Source) async throws -> FacetsResponse {
         if let p = s.pose { items.append(("pose", p)) }
     case .global:
         // counting every album at once is only sensible once something narrows it
-        if !s.filter.isActive || s.v5 == true { return FacetsResponse() }
-        items = s.v3 ? [("ver", "v3")] : []
+        if !s.filter.isActive { return FacetsResponse() }
+        items = s.v5 == true ? [("ver", "v5")] : (s.v3 ? [("ver", "v3")] : [])
     default:
         return FacetsResponse()
     }

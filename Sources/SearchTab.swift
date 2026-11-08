@@ -129,6 +129,7 @@ struct SavedSearch: Codable, Hashable, Identifiable {
     var name: String
     var terms: [SearchTerm]
     var v3: Bool
+    var v5: Bool? = nil
     var fav: Bool
     var pinned: Bool
 }
@@ -165,6 +166,7 @@ final class SavedSearchStore: ObservableObject {
 struct SearchTab: View {
     @State private var query = ""
     @State private var v3 = false
+    @State private var v5 = false
     @State private var fav = false
     @State private var terms: [SearchTerm] = []
     @State private var live: Source = Source(kind: .global, name: "")
@@ -221,7 +223,7 @@ struct SearchTab: View {
             TextField("Name", text: $newName)
             Button("Save") {
                 saved.add(SavedSearch(name: newName.isEmpty ? SearchTerm.text(terms) : newName,
-                                      terms: terms, v3: v3, fav: fav, pinned: pinOnSave))
+                                      terms: terms, v3: v3, v5: v5, fav: fav, pinned: pinOnSave))
             }
             Button("Cancel", role: .cancel) {}
         }
@@ -230,6 +232,7 @@ struct SearchTab: View {
             await mixStore.load()
         }
         .onChange(of: v3) { now in Task { await catalog.load(v3: now) }; rebuild() }
+        .onChange(of: v5) { _ in rebuild() }
         .onChange(of: fav) { _ in rebuild() }
     }
 
@@ -293,9 +296,10 @@ struct SearchTab: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 Menu {
-                    Button("4.5 / V5") { v3 = false }
-                    Button("V3") { v3 = true }
-                } label: { facet(v3 ? "V3 ▾" : "4.5 ▾", on: true) }
+                    Button("4.5") { v5 = false; v3 = false }
+                    Button("V5") { v5 = true; v3 = true }
+                    Button("V3") { v5 = false; v3 = true }
+                } label: { facet(v5 ? "V5 ▾" : (v3 ? "V3 ▾" : "4.5 ▾"), on: true) }
                 pickerMenu("Character", catalog.chars, "char")
                 pickerMenu("Series", catalog.series, "series")
                 pickerMenu("Pose", catalog.labels, "label")
@@ -412,7 +416,7 @@ struct SearchTab: View {
         let albums = top(catalog.albums, 4)
         if !albums.isEmpty {
             Section("Open album") {
-                ForEach(albums) { a in sugRow("rectangle.stack", a.name, a.count.formatted()) { open(Source(kind: .album, name: a.name, v3: v3)) } }
+                ForEach(albums) { a in sugRow("rectangle.stack", a.name, a.count.formatted()) { open(Source(kind: .album, name: a.name, v3: v3, v5: v5 ? true : nil)) } }
             }
         }
         Section("Other searches") {
@@ -458,7 +462,7 @@ struct SearchTab: View {
     @ViewBuilder
     private var emptyState: some View {
         Section {
-            Button { open(Source(kind: .global, name: "", v3: v3)) } label: {
+            Button { open(Source(kind: .global, name: "", v3: v3, v5: v5 ? true : nil)) } label: {
                 Label(v3 ? "Browse all V3 albums" : "Browse all albums", systemImage: "globe")
             }
         }
@@ -532,13 +536,14 @@ struct SearchTab: View {
         f.fav = fav
         f.expr = SearchTerm.exprJSON(terms)
         f.exprText = terms.isEmpty ? nil : SearchTerm.text(terms)
-        let s = Source(kind: .global, name: "", v3: v3, filter: f)
+        let s = Source(kind: .global, name: "", v3: v3, v5: v5 ? true : nil, filter: f)
         if s != live { live = s }
     }
 
     private func load(_ s: SavedSearch) {
         terms = s.terms
         v3 = s.v3
+        v5 = s.v5 ?? false
         fav = s.fav
         query = ""
         rebuild()
@@ -547,7 +552,7 @@ struct SearchTab: View {
     private func global(_ edit: (inout FilterState) -> Void) -> Source {
         var f = FilterState()
         edit(&f)
-        return Source(kind: .global, name: "", v3: v3, filter: f)
+        return Source(kind: .global, name: "", v3: v3, v5: v5 ? true : nil, filter: f)
     }
 
     private func open(_ s: Source) {
