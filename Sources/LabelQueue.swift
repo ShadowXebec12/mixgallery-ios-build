@@ -108,7 +108,7 @@ final class LabelRetry: ObservableObject {
 
     func enqueue(paths: [String], labels: [String], op: String, error: Error) {
         // the server said the request itself is bad (gone file, bad label): retrying cannot help
-        if case APIError.http(let code, _) = error, code == 400 || code == 404 {
+        if Self.isPermanent(error) {
             ClientLog.log("label", "dropped \(op) \(labels) on \(paths.count) image(s): \(error.localizedDescription)")
             return
         }
@@ -119,6 +119,12 @@ final class LabelRetry: ObservableObject {
         items.append(Item(op: o, tries: 0, next: Date().addingTimeInterval(60), stuck: false))
         save()
         ClientLog.log("label", "queued \(op) \(labels) on \(paths.count) image(s): \(error.localizedDescription)")
+    }
+
+    /// The server answered and said no (ok:false, bad label, gone file): retrying cannot help.
+    static func isPermanent(_ error: Error) -> Bool {
+        if case APIError.http(let code, _) = error, code == 200 || code == 400 || code == 404 { return true }
+        return false
     }
 
     /// Send one due item (or every stuck one when forced from the pill).
@@ -134,6 +140,12 @@ final class LabelRetry: ObservableObject {
             items.removeAll { $0.op == it.op }
         } catch {
             guard let j = items.firstIndex(where: { $0.op == it.op }) else { return }
+            if Self.isPermanent(error) {
+                ClientLog.log("label", "dropped \(it.op.op) \(it.op.labels): \(error.localizedDescription)")
+                items.remove(at: j)
+                save()
+                return
+            }
             items[j].tries += 1
             if items[j].tries >= 6 {
                 items[j].stuck = true
