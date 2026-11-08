@@ -211,6 +211,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     private struct Meta {
         var mix: String
         var char: String
+        var chars: [String] = []
         var fz: String
         var labels: [String]
         var quick: Set<String>
@@ -638,7 +639,11 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             for l in m.labels where !Self.isStyleLabel(l) && !catalog.isMeta(l) { chip(l, "viewer-chip-label-" + l, .label(l)) }
         }
         if Prefs.chipMix && !m.mix.isEmpty { chip("Mix " + m.mix, "viewer-chip-mix", .mix(m.mix)) }
-        if Prefs.chipChar && !m.char.isEmpty { chip(m.char, "viewer-chip-char", .char(m.char)) }
+        if Prefs.chipChar {
+            // every character of a multi-character image (#72)
+            let cs = m.chars.isEmpty ? (m.char.isEmpty ? [] : [m.char]) : m.chars
+            for c in cs { chip(c, "viewer-chip-char-" + c, .char(c)) }
+        }
         if Prefs.chipStyle {
             for l in m.labels where Self.isStyleLabel(l) { chip(l, "viewer-chip-label-" + l, .label(l)) }
         }
@@ -699,6 +704,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                 if let d = try? await API.promptJSON(p, v3: v3) {
                     if let s = d["mix_id"] as? String, !s.isEmpty { m.mix = s }
                     m.char = (d["character"] as? String) ?? ""
+                    m.chars = (d["characters"] as? [String]) ?? []
                     if m.fz.isEmpty, let f = (d["fz"] as? String) ?? (d["pid3"] as? String) { m.fz = f }
                 }
                 if Task.isCancelled { return }
