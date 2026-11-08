@@ -1124,7 +1124,6 @@ struct LabelPickerSheet: View {
             .searchable(text: $query, prompt: "Filter labels")
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
         .task { await catalog.load(v3: v3) }
     }
@@ -1167,7 +1166,6 @@ struct PosePickerSheet: View {
             .searchable(text: $query, prompt: "Filter labels")
             .navigationTitle("Pose label")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
         .task { await catalog.load(v3: v3) }
     }
