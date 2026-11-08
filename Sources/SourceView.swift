@@ -113,6 +113,9 @@ final class GridModel: ObservableObject {
 struct Opened: Identifiable {
     let index: Int
     var autoplay = false
+    /// One open of the viewer: if SwiftUI rebuilds the viewer while it is open (a label change or
+    /// sheet re-renders the screen), it resumes on the image you were on, not the start (#74 item 14)
+    let token = UUID()
     var id: String { "\(index)-\(autoplay)" }
 }
 
@@ -586,6 +589,7 @@ struct GridScreen: View {
         }
         .fullScreenCover(item: $opened) { o in
             ViewerRepresentable(rows: model.rows, start: o.index, isV3: source.v3, autoplay: o.autoplay,
+                                session: o.token,
                                 pose: source.albumName ?? "", selected: selected,
                                 onSelectionChanged: { s in
                                     selected = s

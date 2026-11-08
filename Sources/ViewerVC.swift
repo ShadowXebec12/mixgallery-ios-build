@@ -16,6 +16,8 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
     let start: Int
     var isV3: Bool = false
     var autoplay: Bool = false
+    /// Opened.token: same token = the same open of the viewer being rebuilt, resume where it was.
+    var session: UUID? = nil
     var pose: String = ""
     var selected: Set<Int> = []
     var onSelectionChanged: (Set<Int>) -> Void = { _ in }
@@ -28,6 +30,11 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
         let vc = ViewerVC()
         vc.rows = rows
         vc.index = min(max(start, 0), max(rows.count - 1, 0))
+        if let t = session, let r = ViewerVC.resume, r.token == t,
+           let i = rows.firstIndex(where: { $0.p == r.path }) {
+            vc.index = i
+        }
+        vc.session = session
         vc.isV3 = isV3
         vc.autoplay = autoplay
         vc.pose = pose
@@ -167,7 +174,12 @@ final class FilmCell: UICollectionViewCell {
 final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageViewControllerDelegate,
                       UIGestureRecognizerDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     var rows: [Row] = []
-    var index = 0
+    var index = 0 {
+        didSet { if let t = session, index >= 0, index < rows.count { Self.resume = (t, rows[index].p) } }
+    }
+    var session: UUID?
+    /// The image the open viewer is on, so a rebuilt viewer resumes there (#74 item 14).
+    static var resume: (token: UUID, path: String)?
     var isV3 = false
     var autoplay = false
     var pose = ""
