@@ -9,14 +9,23 @@ final class LaptopSync: ObservableObject {
 
     @Published var status = ""
 
-    /// Everything the app stores that is worth keeping. The server address is left out on purpose: it is
-    /// needed before any sync can happen.
-    private static let keys: [String] = [
+    /// Keys never backed up: the server address (needed before any sync can happen) and the sync stamp itself.
+    private static let skip: Set<String> = ["server", "sync_updatedAt"]
+
+    /// EVERY key the app itself saved (its own defaults domain), so settings added later are backed up
+    /// without anyone having to list them (2026-11-09). The old hand list stays only as documentation.
+    private static var keys: [String] {
+        let dom = Bundle.main.bundleIdentifier.flatMap { UserDefaults.standard.persistentDomain(forName: $0) } ?? [:]
+        let own = dom.keys.filter { !skip.contains($0) && !$0.hasPrefix("Apple") && !$0.hasPrefix("NS") }
+        return Array(Set(own).union(listedKeys.filter { !skip.contains($0) })).sorted()
+    }
+
+    private static let listedKeys: [String] = [
         "thumbShape", "columns", "tileButtons", "showCount", "showFilmstrip", "showViewerStars", "slideshowSecs",
         "i2iStrength", "crefMode", "crefStrength", "crefFidelity", "chargenAccount", "pinFilters", "sendToPC",
         "queueJobCmd", "queueJobMode", "queueJobChar", "mixCardsVersion",
         "viewerEdgeTap", "viewerAutoHideSecs", "viewerChipPose", "viewerChipMix", "viewerChipChar", "viewerChipStyle",
-        "viewerQuickTags", "viewerQuickTagKeys", "viewerLabelButtons",
+        "viewerQuickTags", "viewerQuickTagKeys", "viewerLabelButtons", "clearSelAfterLabel",
         "viewerAdvanceRate", "viewerAdvanceFav", "viewerAdvanceLabel",
         "gesture_doubleTap", "gesture_swipeUp", "gesture_longPress", "gesture_twoFingerTap", "gesture_tripleTap",
         "order_promptSections", "order_viewerMenu", "order_batchActions", "order_tagGroups",
@@ -43,12 +52,19 @@ final class LaptopSync: ObservableObject {
         for k in Self.keys {
             guard let v = d.object(forKey: k) else { continue }
             if let data = v as? Data {
-                out[k] = ["__data": data.base64EncodedString()]
+                if data.count <= 2_000_000 { out[k] = ["__data": data.base64EncodedString()] }
             } else if v is String || v is NSNumber || v is [String] {
                 out[k] = v
+            } else if (v is [Any] || v is [String: Any]) && JSONSerialization.isValidJSONObject(v) {
+                out[k] = ["__json": v]
             }
         }
         return out
+    }
+
+    /// Keys present in a backup from the laptop (a restore must also bring back keys this phone never set).
+    private static func restoreKeys(_ data: [String: Any]) -> [String] {
+        Array(Set(keys).union(data.keys)).filter { !skip.contains($0) }
     }
 
     private func hash(_ snap: [String: Any]) -> String {
@@ -58,10 +74,12 @@ final class LaptopSync: ObservableObject {
 
     private func apply(_ data: [String: Any]) {
         let d = UserDefaults.standard
-        for k in Self.keys {
+        for k in Self.restoreKeys(data) {
             guard let v = data[k] else { continue }
             if let wrapped = v as? [String: Any], let b64 = wrapped["__data"] as? String, let raw = Data(base64Encoded: b64) {
                 d.set(raw, forKey: k)
+            } else if let wrapped = v as? [String: Any], let j = wrapped["__json"] {
+                d.set(j, forKey: k)
             } else if v is String || v is NSNumber || v is [String] {
                 d.set(v, forKey: k)
             }
