@@ -782,30 +782,29 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             if !first { try? await Task.sleep(nanoseconds: 180_000_000) }
             guard let self = self, !Task.isCancelled else { return }
             var m = self.meta(for: r)
+            // The three lookups run side by side. They used to run one after another (about 1 s per
+            // image, most of it the quick tag lookup); "h" lets the server skip reading the hash
+            // from the file for that one.
+            async let labelsReq: Any? = wantLabels ? (try? await API.getAny("/imglabels", ["p": p])) : nil
+            async let quickReq: Any? = wantQuick
+                ? (try? await API.getAny("/quicktag_membership", ["p": p, "v3": v3 ? "1" : "", "h": r.h ?? ""])) : nil
+            async let promptReq: [String: Any]? = wantPrompt ? (try? await API.promptJSON(p, v3: v3)) : nil
             if wantLabels {
                 await LabelCatalog.shared.load(v3: v3)
                 await LabelGroups.shared.loadFile()
                 self.catalogReady = true
-                if let d = (try? await API.getAny("/imglabels", ["p": p])) as? [String: Any],
-                   let l = d["labels"] as? [String] { m.labels = l }
-                if Task.isCancelled { return }
             }
-            if wantQuick {
-                if let d = (try? await API.getAny("/quicktag_membership", ["p": p, "v3": v3 ? "1" : ""])) as? [String: Any] {
-                    m.quick = Set((d["lists"] as? [String]) ?? [])
-                }
-                if Task.isCancelled { return }
-            }
-            self.store(p, m)
-            if self.currentRow?.p == p { self.renderMeta() }
-            if wantPrompt {
-                if let d = try? await API.promptJSON(p, v3: v3) {
-                    if let s = d["mix_id"] as? String, !s.isEmpty { m.mix = s }
-                    m.char = (d["character"] as? String) ?? ""
-                    m.chars = (d["characters"] as? [String]) ?? []
-                    if m.fz.isEmpty, let f = (d["fz"] as? String) ?? (d["pid3"] as? String) { m.fz = f }
-                }
-                if Task.isCancelled { return }
+            let labelsAny = await labelsReq
+            let quickAny = await quickReq
+            let promptAny = await promptReq
+            if Task.isCancelled { return }
+            if let d = labelsAny as? [String: Any], let l = d["labels"] as? [String] { m.labels = l }
+            if let d = quickAny as? [String: Any] { m.quick = Set((d["lists"] as? [String]) ?? []) }
+            if let d = promptAny {
+                if let s = d["mix_id"] as? String, !s.isEmpty { m.mix = s }
+                m.char = (d["character"] as? String) ?? ""
+                m.chars = (d["characters"] as? [String]) ?? []
+                if m.fz.isEmpty, let f = (d["fz"] as? String) ?? (d["pid3"] as? String) { m.fz = f }
             }
             // a button tapped while this was loading already changed the stored copy: keep that part
             if let now = self.metaCache[p] {
