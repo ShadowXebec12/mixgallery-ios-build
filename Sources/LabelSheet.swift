@@ -6,16 +6,81 @@ enum RecentLabels {
     static var list: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
     static func push(_ l: String) {
         UserDefaults.standard.set(Array(([l] + list.filter { $0 != l }).prefix(5)), forKey: key)
+        LabelHistory.record(l)
     }
 }
 
-/// Labels from /labels?counts=1 grouped like the web gallery's label sheet:
-/// Pose / Secondary / Inpaint / Framing / Male / Body / Scene.
+/// Label sheet Recent tab: every label added from the app with its time. Labels added within 2
+/// minutes of each other are one combo. Pins are combos (or single labels) kept at the top.
+/// The lists are also written on the PC (Temp\dopus_live_label_recent / _combos / _pins .txt) so
+/// the DOpus label button can show the same recents.
+enum LabelHistory {
+    struct Entry: Codable, Hashable {
+        var labels: [String]
+        var t: Date
+    }
+    private static let key = "labelHistory", pinKey = "labelPins"
+    static var entries: [Entry] {
+        guard let d = UserDefaults.standard.data(forKey: key),
+              let e = try? JSONDecoder().decode([Entry].self, from: d) else { return [] }
+        return e
+    }
+    static var pins: [[String]] {
+        (UserDefaults.standard.array(forKey: pinKey) as? [[String]]) ?? []
+    }
+
+    static func record(_ l: String) {
+        var e = entries
+        if var last = e.last, Date().timeIntervalSince(last.t) < 120 {
+            if !last.labels.contains(l) { last.labels.append(l) }
+            last.t = Date()
+            e[e.count - 1] = last
+        } else {
+            e.append(Entry(labels: [l], t: Date()))
+        }
+        if e.count > 300 { e.removeFirst(e.count - 300) }
+        if let d = try? JSONEncoder().encode(e) { UserDefaults.standard.set(d, forKey: key) }
+        sync()
+    }
+
+    static func isPinned(_ labels: [String]) -> Bool { pins.contains(labels) }
+
+    static func togglePin(_ labels: [String]) {
+        var p = pins
+        if let i = p.firstIndex(of: labels) { p.remove(at: i) } else { p.insert(labels, at: 0) }
+        UserDefaults.standard.set(p, forKey: pinKey)
+        sync()
+    }
+
+    /// newest first, one row per distinct label set
+    static func rows(combos: Bool) -> [Entry] {
+        var seen = Set<[String]>(), out: [Entry] = []
+        for e in entries.reversed() where (e.labels.count > 1) == combos {
+            if seen.insert(e.labels).inserted { out.append(e) }
+        }
+        return out
+    }
+
+    /// Send the three lists to the PC for the DOpus button (fire and forget).
+    static func sync() {
+        let body: [String: Any] = [
+            "recent": rows(combos: false).prefix(60).map { $0.labels[0] },
+            "combos": rows(combos: true).prefix(40).map { $0.labels.joined(separator: " + ") },
+            "pins": pins.map { $0.joined(separator: " + ") },
+        ]
+        Task { _ = try? await API.postJSON("/label_recent", body) }
+    }
+}
+
+/// Labels from /labels?counts=1 grouped by label_groups.txt (the canonical grouping): one tab per
+/// top group, "Parent / Sub" groups as collapsible subgroups inside their parent's tab. A tab's list
+/// holds its own labels plus every subgroup's, so the Filters sheets keep working by tab name.
 @MainActor
 final class LabelGroups: ObservableObject {
     static let shared = LabelGroups()
-    static let sectionTabs = ["inpaint", "framing", "male", "body", "scene"]
     @Published private(set) var tabs: [(String, [String])] = []
+    /// tab -> its subgroups (short name, labels) in file order
+    @Published private(set) var subs: [String: [(String, [String])]] = [:]
     @Published private(set) var counts: [String: Int] = [:]
     private var loaded = false
 
@@ -23,26 +88,42 @@ final class LabelGroups: ObservableObject {
         if loaded { return }
         guard let any = try? await API.getAny("/labels", ["counts": "1"]), let d = any as? [String: Any] else { return }
         let all = (d["all"] as? [String]) ?? []
-        let meta = Set(((d["meta"] as? [String]) ?? []).map { $0.lowercased() })
-        let secs = (d["sections"] as? [String: Any]) ?? [:]
         var c: [String: Int] = [:]
         for (k, v) in (d["counts"] as? [String: Any]) ?? [:] { c[k] = (v as? NSNumber)?.intValue ?? 0 }
-        var inSec = Set<String>()
-        var secLists: [String: [String]] = [:]
-        for k in Self.sectionTabs {
-            let l = (secs[k] as? [String]) ?? []
-            secLists[k] = l
-            l.forEach { inSec.insert($0.lowercased()) }
+        // only real DOpus labels, spelled as DOpus has them
+        var real: [String: String] = [:]
+        for l in all { real[l.lowercased()] = l }
+        let file = LabelGroupFile.shared
+        await file.load()
+        var t: [(String, [String])] = [], sb: [String: [(String, [String])]] = [:]
+        var used = Set<String>()
+        for g in file.order {
+            let labs = (file.groups[g] ?? []).compactMap { real[$0.lowercased()] }
+            labs.forEach { used.insert($0.lowercased()) }
+            let parts = g.components(separatedBy: " / ")
+            if parts.count > 1 {
+                let parent = parts[0]
+                sb[parent, default: []].append((parts.dropFirst().joined(separator: " / "), labs))
+                if let i = t.firstIndex(where: { $0.0 == parent }) { t[i].1 += labs } else { t.append((parent, labs)) }
+            } else if let i = t.firstIndex(where: { $0.0 == g }) {
+                t[i].1 = labs + t[i].1
+            } else {
+                t.append((g, labs))
+            }
         }
-        var pose: [String] = [], second: [String] = []
-        for l in all where !inSec.contains(l.lowercased()) {
-            if meta.contains(l.lowercased()) || ViewerVC.isStyleLabel(l) { second.append(l) } else { pose.append(l) }
-        }
-        func az(_ a: [String]) -> [String] { a.sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
-        tabs = [("Pose", az(pose)), ("Secondary", az(second))]
-            + Self.sectionTabs.map { ($0.prefix(1).uppercased() + $0.dropFirst(), az(secLists[$0] ?? [])) }
+        let other = all.filter { !used.contains($0.lowercased()) }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        if !other.isEmpty { t.append(("Other", other)) }
+        tabs = t
+        subs = sb
         counts = c
         loaded = true
+    }
+
+    /// labels of a tab that are not in one of its subgroups
+    func ownLabels(_ tab: String) -> [String] {
+        let inSub = Set((subs[tab] ?? []).flatMap { $0.1 })
+        return (tabs.first { $0.0 == tab }?.1 ?? []).filter { !inSub.contains($0) }
     }
 
     /// Every "impaint needed ..." style label (Filters: exclude all inpaint needed, border rules).
@@ -51,14 +132,17 @@ final class LabelGroups: ObservableObject {
     }
 }
 
-/// "+ Label > More...": every label in tabs, search across all, tap to stage, Save applies.
+/// "+ Label > More...": Recent tab first, then every label in its label_groups tab (subgroups
+/// collapsible, open when a label in them is on), search across all, tap to stage, Save applies.
 struct TabbedLabelSheet: View {
     let current: Set<String>
     let onSave: (_ adds: [String], _ removes: [String]) -> Void
     @ObservedObject private var groups = LabelGroups.shared
-    @State private var tab = "Pose"
+    @State private var tab = "Recent"
     @State private var query = ""
     @State private var staged: Set<String> = []
+    @State private var openSubs: Set<String> = []
+    @State private var pinTick = 0
     @Environment(\.dismiss) private var dismiss
 
     init(current: Set<String>, onSave: @escaping (_ adds: [String], _ removes: [String]) -> Void) {
@@ -67,50 +151,39 @@ struct TabbedLabelSheet: View {
         _staged = State(initialValue: current)
     }
 
-    private var shown: [String] {
-        if !query.isEmpty {
-            return groups.tabs.flatMap { $0.1 }.filter { $0.localizedCaseInsensitiveContains(query) }
-        }
-        return groups.tabs.first { $0.0 == tab }?.1 ?? []
-    }
-
     private var changes: Int { staged.symmetricDifference(current).count }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 8) {
                 if query.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(groups.tabs.map { $0.0 }, id: \.self) { t in
-                                Button(t) { tab = t }
-                                    .font(.footnote.weight(.semibold))
-                                    .padding(.horizontal, 12).padding(.vertical, 6)
-                                    .background(tab == t ? Color.blue : Color.white.opacity(0.12), in: Capsule())
-                                    .foregroundColor(.white)
-                                    .accessibilityIdentifier("labelsheet-tab-" + t)
-                            }
-                        }.padding(.horizontal, 12)
-                    }
-                }
-                ScrollView {
+                    // all tabs on screen, wrapping onto a second row
                     WrapLayout(spacing: 6) {
-                        ForEach(shown, id: \.self) { l in
-                            let on = staged.contains(l)
-                            Button {
-                                if on { staged.remove(l) } else { staged.insert(l) }
-                            } label: {
-                                Text(on ? l + " ✓" : l)
-                                    .font(.footnote.weight(.medium))
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(on ? Color.blue : Color.white.opacity(0.12), in: Capsule())
-                                    .foregroundColor(.white)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("labelsheet-" + l)
+                        ForEach(["Recent"] + groups.tabs.map { $0.0 }, id: \.self) { t in
+                            Button(t) { tab = t }
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 11).padding(.vertical, 6)
+                                .background(tab == t ? Color.blue : Color.white.opacity(0.12), in: Capsule())
+                                .foregroundColor(.white)
+                                .accessibilityIdentifier("labelsheet-tab-" + t)
                         }
                     }
-                    .padding(12)
+                    .padding(.horizontal, 12)
+                }
+                ScrollView {
+                    if !query.isEmpty {
+                        chips(groups.tabs.flatMap { $0.1 }.reduce(into: [String]()) { a, l in if !a.contains(l) { a.append(l) } }
+                            .filter { $0.localizedCaseInsensitiveContains(query) })
+                    } else if tab == "Recent" {
+                        recent
+                    } else {
+                        VStack(alignment: .leading, spacing: 10) {
+                            chips(groups.ownLabels(tab))
+                            ForEach(groups.subs[tab] ?? [], id: \.0) { sg in
+                                subgroup(tab + "/" + sg.0, sg.0, sg.1)
+                            }
+                        }
+                    }
                 }
             }
             .searchable(text: $query, prompt: "Search all labels")
@@ -131,6 +204,113 @@ struct TabbedLabelSheet: View {
             }
         }
         .task { await groups.load() }
+    }
+
+    private func chips(_ list: [String]) -> some View {
+        WrapLayout(spacing: 6) {
+            ForEach(list, id: \.self) { l in
+                let on = staged.contains(l)
+                Button {
+                    if on { staged.remove(l) } else { staged.insert(l) }
+                } label: {
+                    Text(on ? l + " ✓" : l)
+                        .font(.footnote.weight(.medium))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(on ? Color.blue : Color.white.opacity(0.12), in: Capsule())
+                        .foregroundColor(.white)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("labelsheet-" + l)
+            }
+        }
+        .padding(.horizontal, 12)
+    }
+
+    /// collapsible subgroup; opens by itself when one of its labels is on
+    private func subgroup(_ key: String, _ title: String, _ list: [String]) -> some View {
+        let anyOn = list.contains { staged.contains($0) }
+        let isOpen = openSubs.contains(key) || anyOn
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                if openSubs.contains(key) { openSubs.remove(key) } else { openSubs.insert(key) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: isOpen ? "chevron.down" : "chevron.right").font(.caption.weight(.bold))
+                    Text(title).font(.subheadline.weight(.semibold))
+                    Text("\(list.count)").font(.caption).foregroundColor(.secondary)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 12)
+            .accessibilityIdentifier("labelsheet-sub-" + title)
+            if isOpen { chips(list) }
+        }
+    }
+
+    // MARK: Recent tab: pins, recent combos, then single labels; newest first
+
+    private var recent: some View {
+        let _ = pinTick
+        let pins = LabelHistory.pins
+        let combos = LabelHistory.rows(combos: true).filter { !pins.contains($0.labels) }
+        let singles = LabelHistory.rows(combos: false).filter { !pins.contains($0.labels) }
+        return VStack(alignment: .leading, spacing: 4) {
+            if pins.isEmpty && combos.isEmpty && singles.isEmpty {
+                Text("Labels you add show up here.").font(.footnote).foregroundColor(.secondary).padding(12)
+            }
+            if !pins.isEmpty { header("Pinned") }
+            ForEach(pins, id: \.self) { p in recentRow(p, nil) }
+            if !combos.isEmpty { header("Recent combos") }
+            ForEach(combos.prefix(30), id: \.self) { e in recentRow(e.labels, e.t) }
+            if !singles.isEmpty { header("Recent labels") }
+            ForEach(singles.prefix(60), id: \.self) { e in recentRow(e.labels, e.t) }
+            Button { LabelHistory.sync() } label: {
+                Label("Send to DOpus button", systemImage: "arrow.up.forward.app")
+            }
+            .font(.footnote)
+            .padding(12)
+            .accessibilityIdentifier("labelsheet-send-dopus")
+        }
+    }
+
+    private func header(_ t: String) -> some View {
+        Text(t).font(.caption.weight(.semibold)).foregroundColor(.secondary)
+            .padding(.horizontal, 12).padding(.top, 8)
+    }
+
+    private static let ago: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .abbreviated
+        return f
+    }()
+
+    /// tap = stage all its labels; hold = pin / unpin
+    private func recentRow(_ labels: [String], _ t: Date?) -> some View {
+        let allOn = labels.allSatisfy { staged.contains($0) }
+        return Button {
+            if allOn { labels.forEach { staged.remove($0) } } else { labels.forEach { staged.insert($0) } }
+        } label: {
+            HStack(spacing: 8) {
+                if LabelHistory.isPinned(labels) { Image(systemName: "pin.fill").font(.caption).foregroundColor(.orange) }
+                Text(labels.joined(separator: " + ")).lineLimit(2)
+                Spacer()
+                if let t = t { Text(Self.ago.localizedString(for: t, relativeTo: Date())).font(.caption).foregroundColor(.secondary) }
+                if allOn { Image(systemName: "checkmark").foregroundColor(.blue) }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(allOn ? Color.blue.opacity(0.18) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+            .padding(.horizontal, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button { LabelHistory.togglePin(labels); pinTick += 1 } label: {
+                Label(LabelHistory.isPinned(labels) ? "Unpin" : "Pin", systemImage: "pin")
+            }
+        }
+        .accessibilityIdentifier("labelsheet-recent-" + labels.joined(separator: "+"))
     }
 }
 

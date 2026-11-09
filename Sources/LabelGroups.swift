@@ -4,8 +4,8 @@ import UIKit
 /// group name -> its labels in order. "Parent / Sub" names are subgroups. Every label UI reads this
 /// instead of guessing groups from label names.
 @MainActor
-final class LabelGroups: ObservableObject {
-    static let shared = LabelGroups()
+final class LabelGroupFile: ObservableObject {
+    static let shared = LabelGroupFile()
     /// group names in file order, and each group's labels in file order
     @Published private(set) var order: [String] = []
     @Published private(set) var groups: [String: [String]] = [:]

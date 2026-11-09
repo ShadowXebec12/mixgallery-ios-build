@@ -729,7 +729,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         if Prefs.chipPose && catalogReady {
             // label_groups.txt order: Pose, Secondary pose, Framing, Model, Request type, Cross model gen
             // first (each group its own color), then every other label as before
-            let groups = LabelGroups.shared
+            let groups = LabelGroupFile.shared
             let pose = m.labels.filter { !Self.isStyleLabel($0) && (!catalog.isMeta($0) || groups.chipRank($0) != nil) }
             for l in pose.sorted(by: { (groups.chipRank($0) ?? Int.max) < (groups.chipRank($1) ?? Int.max) }) {
                 chip(l, "viewer-chip-label-" + l, .label(l), bg: groups.chipColor(l))
@@ -784,7 +784,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             var m = self.meta(for: r)
             if wantLabels {
                 await LabelCatalog.shared.load(v3: v3)
-                await LabelGroups.shared.load()
+                await LabelGroupFile.shared.load()
                 self.catalogReady = true
                 if let d = (try? await API.getAny("/imglabels", ["p": p])) as? [String: Any],
                    let l = d["labels"] as? [String] { m.labels = l }
