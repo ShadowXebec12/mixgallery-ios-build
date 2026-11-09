@@ -13,6 +13,13 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
   jump buttons, sidebar long press, label sheet Recent/subgroups, label_groups.txt everywhere, exclusion presets,
   search facets/history). Stuck-banner Discard button not done.
 
+## DECIDED 2026-11-09 (later)
+- fd48019 + 94abd8a COMPILE in CI (run 42673837984; uitest job fails on stale UITests file line 746).
+- Pose drawer = layout B: chevron per pose, expand shows framing (teal) / secondary (purple) sub-rows with counts.
+- Top bar in EVERY grid view (pose drawer views, Unlabeled, chips, Search, mix cards): sidebar, sort, title,
+  filter circle, select, Filters sliders. NO figure/pose icon: drawer opens only from the sidebar or a
+  HashPhotos-style edge swipe. Picking a pose never replaces/hides Filters; in Unlabeled it filters that album in place.
+
 ## NEXT SESSION: START HERE (updated 2026-11-09, design session)
 Owner approved every item below through mockups but has NOT given the "go" to build. Wait for the go.
 WARNING: uncommitted half-done edits in the working tree (branch webapp-port). ViewerVC.swift does NOT compile yet:
