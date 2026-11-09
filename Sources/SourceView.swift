@@ -439,6 +439,7 @@ struct GridScreen: View {
     @AppStorage("selectionBarStyle") private var barStyle = "pill"
     @State private var showPresetPicker = false
     @ObservedObject private var retry = LabelRetry.shared
+    @ObservedObject private var hiddenCounts = HiddenCounts.shared
     @State private var opened: Opened?
     @State private var selected: Set<Int> = []
     @State private var toast: String?
@@ -512,7 +513,7 @@ struct GridScreen: View {
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
                 if showCount && model.total > 0 && !selecting {
-                    Text("\(model.rows.count.formatted()) / \(model.total.formatted())")
+                    Text("\(model.rows.count.formatted()) / \(model.total.formatted())" + hiddenNote)
                         .font(.caption2.monospacedDigit())
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -539,17 +540,34 @@ struct GridScreen: View {
                     .accessibilityIdentifier("undo-pill")
                 }
                 if !retry.items.isEmpty {
-                    Button {
-                        Task { @MainActor in await retry.tick(force: true) }
-                    } label: {
-                        Text(retry.stuck > 0 ? "\(retry.stuck) label change(s) stuck · retry"
-                                             : "\(retry.waiting) label change(s) waiting · retry")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .background(Color.orange.opacity(0.85), in: Capsule())
-                            .foregroundColor(.black)
+                    HStack(spacing: 6) {
+                        Button {
+                            Task { @MainActor in await retry.tick(force: true) }
+                        } label: {
+                            Text(retry.stuck > 0 ? "\(retry.stuck) label change(s) stuck · retry"
+                                                 : "\(retry.waiting) label change(s) waiting · retry")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(Color.orange.opacity(0.85), in: Capsule())
+                                .foregroundColor(.black)
+                        }
+                        .accessibilityIdentifier("retry-pill")
+                        if retry.stuck > 0 {
+                            // gives up on the stuck ones for good (changes still waiting are kept)
+                            Button {
+                                let n = retry.stuck
+                                retry.discardStuck()
+                                show("Discarded \(n) stuck label change(s)")
+                            } label: {
+                                Text("Discard")
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 12).padding(.vertical, 7)
+                                    .background(Color.red.opacity(0.85), in: Capsule())
+                                    .foregroundColor(.white)
+                            }
+                            .accessibilityIdentifier("retry-discard")
+                        }
                     }
-                    .accessibilityIdentifier("retry-pill")
                 }
             }
             .padding(.leading, 10).padding(.bottom, selecting ? 120 : 40)
@@ -953,6 +971,12 @@ struct GridScreen: View {
         default: break
         }
         selected = keep
+    }
+
+    /// Search across albums: how many images the ON "hide everywhere" presets removed from this result.
+    private var hiddenNote: String {
+        let n = hiddenCounts.counts[source] ?? 0
+        return n > 0 ? " · \(n.formatted()) hidden" : ""
     }
 
     private var selectedRows: [Row] {

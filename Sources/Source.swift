@@ -164,6 +164,19 @@ private func withPermaExclude(_ f: FilterState, keep: [String]) -> FilterState {
     return f
 }
 
+/// Per search view: images the ON "hide everywhere" presets left out (shown next to the count).
+@MainActor
+final class HiddenCounts: ObservableObject {
+    static let shared = HiddenCounts()
+    @Published private(set) var counts: [Source: Int] = [:]
+
+    func set(_ s: Source, _ n: Int) {
+        guard counts[s] != n else { return }
+        if counts.count > 50 { counts = [:] }
+        counts[s] = n
+    }
+}
+
 func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
     try await API.$v5Scope.withValue(s.v5 == true) { try await fetchPageScoped(s, page) }
 }
@@ -197,6 +210,14 @@ private func fetchPageScoped(_ s: Source, _ page: Int) async throws -> ([Row], I
             items.append(("flat", "1"))          // a sort across every album is one list, not one per album
         }
         let r = try await API.get(RowsResponse.self, "/search", items: items)
+        if page == 0 {
+            // asked separately, after the page: counting costs the server a second search
+            let countItems = items.filter { $0.0 != "per" } + [("per", "1"), ("hidden", "1")]
+            Task {
+                let n = (try? await API.get(RowsResponse.self, "/search", items: countItems))?.hidden ?? 0
+                await MainActor.run { HiddenCounts.shared.set(s, n) }
+            }
+        }
         return (r.rows, r.total ?? r.rows.count)
     case .mix:
         return try await oneShot("mix:" + s.name, page)

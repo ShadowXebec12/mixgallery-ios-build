@@ -59,6 +59,8 @@ struct Row: Decodable, Identifiable, Hashable {
 struct RowsResponse: Decodable {
     let total: Int?
     let rows: [Row]
+    /// /search page 0: images left out by the ON "hide everywhere" presets
+    let hidden: Int?
 }
 
 struct LabelsResponse: Decodable {
