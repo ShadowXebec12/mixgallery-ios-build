@@ -699,6 +699,8 @@ final class MixGalleryUITests: XCTestCase {
         for (k, n) in mine where k != "/pose|ass pinup|0|" {
             XCTAssertEqual(n, 1, "page requested \(n) times: \(k)")
         }
+    }
+
     /// Issue #16: labels picked under Settings > Always excluded labels are left out of every grid,
     /// on top of whatever the filter sheet excludes.
     func test27_AlwaysExcludedLabels() {
@@ -716,6 +718,8 @@ final class MixGalleryUITests: XCTestCase {
         let row = el("settings-permaexclude")
         need(row, "always excluded row")
         XCTAssertTrue(row.label.contains("(1)"), "row shows 1 label: \(row.label)")
+    }
+
     /// Issue #4: a swipe up that drifts sideways must stay a swipe up. In the viewer it must not
     /// change the image; in the grid it must not open the sidebar.
     func test28_DiagonalSwipeUpStaysVertical() {
