@@ -424,6 +424,101 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         up.delegate = self
         view.addGestureRecognizer(up)
         swipeUpRecognizer = up
+
+        // Photos-style range select (selection mode only): a sideways drag selects, a vertical
+        // drag still scrolls. Dragging back unselects; starting on a selected image unselects.
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(rangePan(_:)))
+        pan.delegate = self
+        pan.maximumNumberOfTouches = 1
+        cv.addGestureRecognizer(pan)
+        rangeRecognizer = pan
+    }
+
+    // MARK: drag range select
+
+    private weak var rangeRecognizer: UIPanGestureRecognizer?
+    private var rangeAnchor: Int?
+    private var rangeLast: Int?
+    private var rangeDeselect = false
+    private var rangeBase: Set<Int> = []
+    private var rangeLink: CADisplayLink?
+    private var rangeSpeed: CGFloat = 0
+    private var rangePoint: CGPoint = .zero
+    private let haptic = UISelectionFeedbackGenerator()
+
+    private func index(at pt: CGPoint) -> Int? {
+        guard let p = cv.indexPathForItem(at: pt) else { return nil }
+        let i = flat(p)
+        return i < rows.count ? i : nil
+    }
+
+    @objc private func rangePan(_ g: UIPanGestureRecognizer) {
+        let pt = g.location(in: cv)
+        switch g.state {
+        case .began:
+            guard let i = index(at: pt) else { return }
+            rangeAnchor = i
+            rangeLast = nil
+            rangeDeselect = selected.contains(i)
+            rangeBase = selected
+            haptic.prepare()
+            rangeMoved(to: pt)
+        case .changed:
+            rangePoint = g.location(in: view)
+            rangeMoved(to: pt)
+            updateRangeScroll()
+        default:
+            rangeAnchor = nil
+            rangeLast = nil
+            stopRangeScroll()
+        }
+    }
+
+    private func rangeMoved(to pt: CGPoint) {
+        guard let a = rangeAnchor, let i = index(at: pt), i != rangeLast else { return }
+        rangeLast = i
+        let span = Set(min(a, i)...max(a, i))
+        let next = rangeDeselect ? rangeBase.subtracting(span) : rangeBase.union(span)
+        guard next != selected else { return }
+        let changed = next.symmetricDifference(selected)
+        selected = next
+        for j in changed {
+            if let cell = cv.cellForItem(at: ip(j)) as? ThumbCell { decorate(cell, j) }
+        }
+        haptic.selectionChanged()
+        onSelectionChanged?(selected)
+    }
+
+    /// Finger near the top / bottom edge: scroll that way (faster nearer the edge); new pages load
+    /// through willDisplay as usual.
+    private func updateRangeScroll() {
+        let zone: CGFloat = 70
+        let y = rangePoint.y, h = view.bounds.height
+        if y < zone { rangeSpeed = -(zone - y) / zone * 18 }
+        else if y > h - zone { rangeSpeed = (y - (h - zone)) / zone * 18 }
+        else { rangeSpeed = 0 }
+        if rangeSpeed == 0 { stopRangeScroll(); return }
+        if rangeLink == nil {
+            let l = CADisplayLink(target: self, selector: #selector(rangeTick))
+            l.add(to: .main, forMode: .common)
+            rangeLink = l
+        }
+    }
+
+    @objc private func rangeTick() {
+        guard rangeAnchor != nil, rangeSpeed != 0 else { stopRangeScroll(); return }
+        let maxY = max(0, cv.contentSize.height - cv.bounds.height + cv.adjustedContentInset.bottom)
+        let minY = -cv.adjustedContentInset.top
+        let ny = min(maxY, max(minY, cv.contentOffset.y + rangeSpeed))
+        if ny == cv.contentOffset.y { return }
+        cv.contentOffset.y = ny
+        rangeMoved(to: view.convert(rangePoint, to: cv))
+    }
+
+    private func stopRangeScroll() {
+        rangeLink?.invalidate()
+        rangeLink = nil
+        rangeSpeed = 0
     }
 
     private weak var swipeUpRecognizer: UISwipeGestureRecognizer?
@@ -779,6 +874,12 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
 extension GridVC: UIGestureRecognizerDelegate {
     /// The filter swipe only arms itself in the bottom strip, so ordinary scrolling is untouched.
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if g === rangeRecognizer, let pan = g as? UIPanGestureRecognizer {
+            // only in selection mode, and only a mostly sideways start (vertical = scroll)
+            guard selecting else { return false }
+            let v = pan.velocity(in: view)
+            return abs(v.x) > abs(v.y) * 1.2 && index(at: pan.location(in: cv)) != nil
+        }
         guard g === swipeUpRecognizer else { return true }
         let y = g.location(in: view).y
         return y >= view.bounds.height - swipeUpZone
