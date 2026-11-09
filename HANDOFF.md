@@ -2,6 +2,21 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-11-09 (late night) - leftovers from the #78 list, 522d540..3221820 (COMPILES, CI run 42714489833, NO IPA yet)
+Plain summary: Discard button, faster viewer chips, "N hidden" in Search and the UI test file are done; server parts live on 8899.
+- 522d540 + 1fffa46 stuck banner: red Discard next to the pill (`LabelRetry.discardStuck`, only the stuck ones, logged).
+- f5e4fcb viewer chips: /imglabels, /quicktag_membership and /prompt run side by side (`async let`); the quick tag call
+  sends the row hash `h`. Server `_nai_gens_path_h` skips exiftool: 540-1450 ms -> ~20 ms, same answers on 30 images.
+  NOT put in the row payload as planned: measured, row `chars` is empty for most images (/prompt found a character on
+  25 of 30, the row on 5) and /prompt costs ~70 ms per image, so 200 rows a page would add ~14 s.
+- 1fffa46 Search: grid count shows "· N hidden" (`HiddenCounts`, a second request `/search?...&hidden=1&per=1` after
+  page 0, so the page itself is not slowed). Checked live: a label that is hidden gives hidden 277 = its /labels count.
+- 3221820 UI tests: two missing `}` (test26, test27). Brace count is balanced; the tests were NOT run and are still stale.
+- Server findings, nothing changed: RAM is ~1.95 GB a few minutes after every start (baseline, not growth). Drawer is
+  only slow until the startup prewarm finishes (server answers after 114-330 s, /pose_base 85 ms warm). Faster start =
+  saving the built indexes to disk, not done.
+- Still open: path heal by hash + nightly sweep (owner: later), V3 quick tag lookup still uses exiftool, #64.
+
 ## 2026-11-09 (night) - code review fixes, ff37eda..80bccad (COMPILES, CI run 42710816328, NO IPA yet)
 Plain summary: a read-through of grid, viewer, image loader, label queue and laptop backup found 10 issues; 9 are fixed.
 - ff37eda LaptopSync: nothing is pushed until the laptop copy was read once (`pulledOK`; a fresh install that could not
