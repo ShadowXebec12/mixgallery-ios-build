@@ -97,6 +97,7 @@ final class ThumbCell: UICollectionViewCell {
     private let heart = UIButton(type: .system)
     private let pick = UIButton(type: .system)
     private let stars = UILabel()
+    private let noPose = UILabel()
     private let caption = UILabel()
     private var token: ThumbToken?
     private var key = ""
@@ -161,6 +162,17 @@ final class ThumbCell: UICollectionViewCell {
         stars.frame = CGRect(x: 4, y: contentView.bounds.height - 24, width: 36, height: 18)
         stars.autoresizingMask = [.flexibleTopMargin]
         contentView.addSubview(stars)
+        noPose.text = "no pose"
+        noPose.font = .systemFont(ofSize: 10, weight: .bold)
+        noPose.textColor = .white
+        noPose.backgroundColor = UIColor.systemOrange.withAlphaComponent(0.85)
+        noPose.textAlignment = .center
+        noPose.layer.cornerRadius = 8
+        noPose.clipsToBounds = true
+        noPose.isHidden = true
+        noPose.frame = CGRect(x: contentView.bounds.width - 52, y: contentView.bounds.height - 22, width: 48, height: 16)
+        noPose.autoresizingMask = [.flexibleTopMargin, .flexibleLeftMargin]
+        contentView.addSubview(noPose)
 
         // label caption strip at the bottom (View menu > Labels over images)
         caption.font = .systemFont(ofSize: 9, weight: .semibold)
@@ -240,6 +252,9 @@ final class ThumbCell: UICollectionViewCell {
         contentView.layer.borderColor = c?.cgColor
         contentView.layer.borderWidth = c == nil ? 0 : width
     }
+
+    /// orange "no pose" tag: this mix image is not in any pose dir
+    func setNoPose(_ on: Bool) { noPose.isHidden = !on }
 
     @objc private func heartTapped() { onHeart?() }
     @objc private func pickTapped() { onPick?() }
@@ -508,6 +523,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
                       fav: RatingsStore.shared.isFav(r.p, v3: isV3),
                       starCount: RatingsStore.shared.star(r.p, fallback: r.stars),
                       shown: tileShown, starBadge: starBadges)
+        cell.setNoPose(r.nopose)
         // labels never show together with the tile buttons (they would overlap)
         cell.setCaption(showCaptions && !tileButtons
                         ? r.labels.filter { !LabelCatalog.shared.isMeta($0) }.joined(separator: " · ") : nil)
