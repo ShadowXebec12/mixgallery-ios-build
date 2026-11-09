@@ -127,6 +127,17 @@ final class LabelRetry: ObservableObject {
         ClientLog.log("label", "queued \(op) \(labels) on \(paths.count) image(s): \(error.localizedDescription)")
     }
 
+    /// "Discard" on the stuck banner: drop the changes that gave up after 6 tries. Waiting ones stay.
+    func discardStuck() {
+        let gone = items.filter { $0.stuck }
+        guard !gone.isEmpty else { return }
+        for it in gone {
+            ClientLog.log("label", "discarded stuck \(it.op.op) \(it.op.labels) on \(it.op.paths.count) image(s)")
+        }
+        items.removeAll { $0.stuck }
+        save()
+    }
+
     /// The server answered and said no (ok:false, bad label, gone file): retrying cannot help.
     static func isPermanent(_ error: Error) -> Bool {
         if case APIError.http(let code, _) = error, code == 200 || code == 400 || code == 404 { return true }
