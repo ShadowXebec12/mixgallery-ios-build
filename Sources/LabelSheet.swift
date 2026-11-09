@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 
 /// The last 5 labels added from the app, newest first (the viewer's "+ Label" dropdown).
@@ -93,12 +94,11 @@ final class LabelGroups: ObservableObject {
         // only real DOpus labels, spelled as DOpus has them
         var real: [String: String] = [:]
         for l in all { real[l.lowercased()] = l }
-        let file = LabelGroupFile.shared
-        await file.load()
+        await loadFile()
         var t: [(String, [String])] = [], sb: [String: [(String, [String])]] = [:]
         var used = Set<String>()
-        for g in file.order {
-            let labs = (file.groups[g] ?? []).compactMap { real[$0.lowercased()] }
+        for g in fileOrder {
+            let labs = (fileGroups[g] ?? []).compactMap { real[$0.lowercased()] }
             labs.forEach { used.insert($0.lowercased()) }
             let parts = g.components(separatedBy: " / ")
             if parts.count > 1 {
@@ -117,13 +117,65 @@ final class LabelGroups: ObservableObject {
         tabs = t
         subs = sb
         counts = c
-        loaded = true
+        loaded = !fileGroups.isEmpty     // grouping file not in yet: try again next open
     }
 
     /// labels of a tab that are not in one of its subgroups
     func ownLabels(_ tab: String) -> [String] {
         let inSub = Set((subs[tab] ?? []).flatMap { $0.1 })
         return (tabs.first { $0.0 == tab }?.1 ?? []).filter { !inSub.contains($0) }
+    }
+
+    // MARK: canonical grouping file (label_groups.txt)
+
+    /// group names in file order, and each group's labels in file order
+    @Published private(set) var fileOrder: [String] = []
+    @Published private(set) var fileGroups: [String: [String]] = [:]
+    private var groupOf: [String: String] = [:]      // lowercased label -> group name
+    private var loading = false
+
+    /// Viewer chip groups in display order (each with its own color)
+    private static let chipGroups: [(prefix: String, color: UIColor)] = [
+        ("Pose", UIColor(red: 0.05, green: 0.27, blue: 0.49, alpha: 0.95)),             // blue
+        ("Secondary pose", UIColor(red: 0.24, green: 0.20, blue: 0.54, alpha: 0.95)),   // purple (+ subgroups)
+        ("Framing", UIColor(red: 0.03, green: 0.31, blue: 0.25, alpha: 0.95)),          // teal
+        ("Model / Request type", UIColor(red: 0.39, green: 0.22, blue: 0.02, alpha: 0.95)),   // amber
+        ("Model / Cross model gen", UIColor(red: 0.44, green: 0.17, blue: 0.07, alpha: 0.95)), // coral
+        ("Model", UIColor(red: 0.27, green: 0.27, blue: 0.25, alpha: 0.95)),            // gray
+    ]
+
+    /// label_groups.txt from the PC (GET /label_groups), once
+    func loadFile() async {
+        if !fileGroups.isEmpty || loading { return }
+        loading = true
+        defer { loading = false }
+        struct G: Decodable { let name: String; let labels: [String] }
+        guard let list = try? await API.get([G].self, "/label_groups") else { return }
+        fileOrder = list.map { $0.name }
+        fileGroups = Dictionary(list.map { ($0.name, $0.labels) }, uniquingKeysWith: { a, _ in a })
+        var m: [String: String] = [:]
+        for g in list { for l in g.labels where m[l.lowercased()] == nil { m[l.lowercased()] = g.name } }
+        groupOf = m
+    }
+
+    func group(of label: String) -> String? { groupOf[label.lowercased()] }
+
+    /// the chip group a label belongs to (most specific match: "Model / Request type" before "Model")
+    private func chipIndex(_ label: String) -> Int? {
+        guard let g = group(of: label) else { return nil }
+        if let i = Self.chipGroups.firstIndex(where: { $0.prefix == g }) { return i }
+        return Self.chipGroups.firstIndex(where: { g.hasPrefix($0.prefix + " / ") })
+    }
+
+    /// sort key for viewer chips: group order, then the label's order inside its group
+    func chipRank(_ label: String) -> Int? {
+        guard let i = chipIndex(label), let g = group(of: label) else { return nil }
+        let pos = fileGroups[g]?.firstIndex(where: { $0.lowercased() == label.lowercased() }) ?? 0
+        return i * 1000 + min(pos, 999)
+    }
+
+    func chipColor(_ label: String) -> UIColor? {
+        chipIndex(label).map { Self.chipGroups[$0].color }
     }
 
     /// Every "impaint needed ..." style label (Filters: exclude all inpaint needed, border rules).

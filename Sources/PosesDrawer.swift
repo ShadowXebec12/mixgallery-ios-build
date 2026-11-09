@@ -328,7 +328,7 @@ private struct PresetIndex: Identifiable { let i: Int; var id: Int { i } }
 private struct PresetTagsSheet: View {
     let index: Int
     @ObservedObject private var store = ExcludePresetStore.shared
-    @ObservedObject private var groupFile = LabelGroupFile.shared
+    @ObservedObject private var groupFile = LabelGroups.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -352,7 +352,7 @@ private struct PresetTagsSheet: View {
                     // labels added to the group later are hidden too
                     Section("Hide a label group") {
                         Menu {
-                            ForEach(groupFile.order, id: \.self) { g in
+                            ForEach(groupFile.fileOrder, id: \.self) { g in
                                 Button(g) {
                                     let t = "group:" + g
                                     if !store.presets[index].tags.contains(t) { store.presets[index].tags.append(t) }
@@ -371,7 +371,7 @@ private struct PresetTagsSheet: View {
                     }
                 }
             }
-            .task { await groupFile.load() }
+            .task { await groupFile.loadFile() }
             .navigationTitle("Preset")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
