@@ -4,7 +4,9 @@ import SwiftUI
 
 @MainActor
 final class GridModel: ObservableObject {
-    @Published var rows: [Row] = []
+    @Published var rows: [Row] = [] { didSet { rowsVersion &+= 1 } }
+    /// Bumped on every change of `rows`, so the grid can tell "same rows" without comparing them all.
+    private(set) var rowsVersion = 0
     @Published var total = 0
     @Published var loading = false
     @Published var error: String?
@@ -495,7 +497,8 @@ struct GridScreen: View {
                               starBadges: source.kind == .xalbum,
                               onMenuAction: { id, i in gridMenuAction(id, i) },
                               revealPath: revealPath,
-                              revealToken: revealToken)
+                              revealToken: revealToken,
+                              rowsVersion: model.rowsVersion)
             if model.rows.isEmpty {
                 if let e = model.error {
                     Text(e).foregroundColor(.secondary).multilineTextAlignment(.center).padding()

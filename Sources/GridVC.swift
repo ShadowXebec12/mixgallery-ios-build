@@ -51,6 +51,8 @@ struct GridRepresentable: UIViewControllerRepresentable {
     /// After the viewer closes: bring this image into view once per new token.
     var revealPath: String? = nil
     var revealToken: Int = 0
+    /// GridModel.rowsVersion: lets the grid skip its full pass over the rows when they did not change.
+    var rowsVersion: Int? = nil
 
     func makeUIViewController(context: Context) -> GridVC {
         let vc = GridVC()
@@ -80,7 +82,7 @@ struct GridRepresentable: UIViewControllerRepresentable {
         vc.showCaptions = UserDefaults.standard.bool(forKey: "tileCaptions")
         vc.setMode(shape: shape, columns: columns, tileButtons: tileButtons, ratingsVersion: ratingsVersion,
                    selecting: selecting, selected: selected)
-        vc.apply(rows)
+        vc.apply(rows, version: rowsVersion)
         if let p = revealPath, revealToken != vc.revealToken {
             vc.revealToken = revealToken
             DispatchQueue.main.async { vc.reveal(path: p) }
@@ -616,13 +618,22 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         }
     }
 
-    func apply(_ new: [Row]) {
+    private var appliedVersion: Int?
+    private var appliedGroup = false
+
+    /// Called on every SwiftUI update (toasts, selection, ratings...). With a version from the model,
+    /// an update that did not touch the rows returns at once instead of comparing every row again.
+    func apply(_ new: [Row], version: Int? = nil) {
+        let regroup = groupByAlbum != appliedGroup
+        if let v = version, v == appliedVersion, !regroup, new.count == rows.count { return }
         let oldRows = rows
         let old = oldRows.count
         rows = new
         rebuildSections()
         computeBands()
         guard isViewLoaded else { return }
+        appliedVersion = version
+        appliedGroup = groupByAlbum
         // only insert when the new list is the old one plus more at the end; any other change
         // (re-sort, replaced first page, same count but different images) needs a full reload,
         // or cells keep showing the old images and look like repeats (#6)
@@ -631,7 +642,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         if isAppend {
             let paths = (old..<new.count).map { IndexPath(item: $0, section: 0) }
             cv.performBatchUpdates({ self.cv.insertItems(at: paths) }, completion: nil)
-        } else if new.count != old || old == 0 || zip(new, oldRows).contains(where: { $0.p != $1.p }) {
+        } else if regroup || new.count != old || old == 0 || zip(new, oldRows).contains(where: { $0.p != $1.p }) {
             cv.reloadData()
         }
         tryRestore()
