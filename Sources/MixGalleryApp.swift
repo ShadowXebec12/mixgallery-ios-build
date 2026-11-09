@@ -384,7 +384,7 @@ struct SidebarView: View {
     // Tags tab = the web gallery's pose labels drawer (#70)
     @ObservedObject private var pick = PosePick.shared
     @ObservedObject private var hideStore = ExcludePresetStore.shared
-    @State private var poseTags: [PoseTagCount] = []
+    @State private var poseTags: [PoseBase] = []
     @State private var poseErr = ""
 
     private func matches(_ it: SideItem) -> Bool {
@@ -533,7 +533,7 @@ struct SidebarView: View {
                             Text(poseTags.isEmpty ? "Loading labels..." : "No matching labels")
                                 .font(.footnote).foregroundColor(.secondary)
                         }
-                        ForEach(shown, id: \.tag) { t in poseRow(t) }
+                        PoseBaseRows(rows: shown, pick: pick)
                     } else {
                         ForEach(plainItems) { it in row(it) }
                     }
@@ -569,49 +569,12 @@ struct SidebarView: View {
         let scope = pick.scope
         poseTags = []
         do {
-            let t = try await API.get([PoseTagCount].self, "/posetags", ["scope": scope])
+            let t = try await API.get([PoseBase].self, "/pose_base", ["scope": scope])
             if scope == pick.scope { poseTags = t; poseErr = "" }
         } catch {
             poseErr = "Labels unavailable: " + error.localizedDescription
         }
         await hideStore.load()
-    }
-
-    /// Web drawer row: tick = add to the picks, row = only this label, red X = hide everywhere toggle.
-    private func poseRow(_ t: PoseTagCount) -> some View {
-        let on = pick.tags.contains(t.tag)
-        let hidden = hideStore.isHidden("label", t.tag)
-        return HStack(spacing: 10) {
-            Button { pick.toggle(t.tag) } label: {
-                Image(systemName: on ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 19))
-                    .foregroundColor(on ? .blue : .secondary)
-                    .frame(width: 26, height: 34)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("side-posecheck-" + t.tag)
-            Button { pick.only(t.tag) } label: {
-                HStack {
-                    Text(t.tag).lineLimit(2)
-                    Spacer()
-                    Text(t.count.formatted()).font(.footnote).foregroundColor(.secondary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("side-posetag-" + t.tag)
-            Button { Task { await hideStore.toggleHide("label", t.tag) } } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
-                    .frame(width: 34, height: 34)
-                    .background(hidden ? Color(red: 0.63, green: 0.15, blue: 0.15) : Color.white.opacity(0.1), in: Circle())
-                    .foregroundColor(hidden ? .white : .secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("side-posehide-" + t.tag)
-        }
-        .listRowBackground(on ? Color.white.opacity(0.14) : Color.clear)
-        .listRowSeparator(.hidden)
     }
 
     private func bottomButton(_ symbol: String, _ id: String, _ action: @escaping () -> Void) -> some View {

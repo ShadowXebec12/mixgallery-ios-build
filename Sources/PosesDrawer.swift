@@ -80,19 +80,29 @@ final class PosePick: ObservableObject {
     static let scopes: [(String, String)] = [("v45", "v4.5"), ("v3", "v3"), ("v5", "v5"), ("all", "All")]
     @Published var tags: [String] = []
     @Published var matchAll = false
+    /// layout B sub-row (framing / secondary label) picked under the single picked pose
+    @Published var sub: String? = nil
     @Published var scope: String = UserDefaults.standard.string(forKey: "posesScope") ?? "v45" {
         didSet { UserDefaults.standard.set(scope, forKey: "posesScope") }
     }
-    /// Set by the Albums tab: show this pose view, or nil = no labels left, go back to where you were.
+    /// Unlabeled album this drawer filters in place (nil = the Albums tab's all-albums drawer)
+    var xa: String?
+    /// Set by the screen hosting the drawer: show this pose view, or nil = no labels left, go back.
     var onApply: ((Source?) -> Void)?
+
+    init(xa: String? = nil) { self.xa = xa }
 
     var scopeTitle: String { Self.scopes.first { $0.0 == scope }?.1 ?? scope }
 
     var source: Source? {
         guard !tags.isEmpty else { return nil }
-        var s = Source(kind: .posetag, name: tags.joined(separator: matchAll ? " + " : ", ") + " · all albums")
+        var name = tags.joined(separator: matchAll ? " + " : ", ")
+        if let sb = sub { name += " + " + sb }
+        var s = Source(kind: .posetag, name: name + " · all albums")
         s.tags = tags
         s.scope = scope
+        s.poseBase = true
+        s.sub = sub
         s.filter.labelOr = !matchAll
         return s
     }
@@ -100,15 +110,133 @@ final class PosePick: ObservableObject {
     func apply() { onApply?(source) }
     /// checkbox: add / remove one label
     func toggle(_ t: String) {
+        sub = nil
         if tags.contains(t) { tags.removeAll { $0 == t } } else { tags.append(t) }
         apply()
     }
     /// row tap: only this label (tap the sole pick again to clear)
     func only(_ t: String) {
-        tags = tags == [t] ? [] : [t]
+        let same = tags == [t] && sub == nil
+        sub = nil
+        tags = same ? [] : [t]
         apply()
     }
-    func clear() { tags = []; apply() }
+    /// sub-row tap: this pose AND that framing / secondary label (tap again = back to the pose alone)
+    func pickSub(_ pose: String, _ label: String) {
+        if tags == [pose] && sub == label { sub = nil } else { tags = [pose]; sub = label }
+        apply()
+    }
+    func clear() { tags = []; sub = nil; apply() }
+}
+
+// MARK: - Layout B rows: pose label, chevron opens its framing (teal) / secondary (purple) sub-rows
+
+struct PoseSub: Decodable, Hashable {
+    let label: String
+    let group: String       // framing | secondary
+    let count: Int
+}
+
+struct PoseBase: Decodable, Hashable {
+    let tag: String
+    let count: Int
+    let subs: [PoseSub]
+}
+
+/// The drawer list body (rows only, the host owns the List): used by the sidebar Tags tab and the
+/// Unlabeled album drawer. Tick = add, row = only this, chevron = framing / secondary sub-rows.
+struct PoseBaseRows: View {
+    let rows: [PoseBase]
+    @ObservedObject var pick: PosePick
+    var showHide = true
+    @ObservedObject private var hideStore = ExcludePresetStore.shared
+    @State private var open: Set<String> = []
+
+    static let framing = (bg: Color(red: 0.03, green: 0.31, blue: 0.25), fg: Color(red: 0.62, green: 0.88, blue: 0.80))
+    static let secondary = (bg: Color(red: 0.24, green: 0.20, blue: 0.54), fg: Color(red: 0.81, green: 0.80, blue: 0.96))
+
+    var body: some View {
+        ForEach(rows, id: \.tag) { t in
+            poseRow(t)
+            if open.contains(t.tag) {
+                ForEach(t.subs, id: \.label) { s in subRow(t.tag, s) }
+            }
+        }
+    }
+
+    private func poseRow(_ t: PoseBase) -> some View {
+        let on = pick.tags.contains(t.tag)
+        let hidden = hideStore.isHidden("label", t.tag)
+        return HStack(spacing: 8) {
+            Button { pick.toggle(t.tag) } label: {
+                Image(systemName: on ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 19))
+                    .foregroundColor(on ? .blue : .secondary)
+                    .frame(width: 26, height: 34)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("side-posecheck-" + t.tag)
+            Button { pick.only(t.tag) } label: {
+                HStack {
+                    Text(t.tag).lineLimit(2)
+                    Spacer()
+                    Text(t.count.formatted()).font(.footnote).foregroundColor(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("side-posetag-" + t.tag)
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    if open.contains(t.tag) { open.remove(t.tag) } else { open.insert(t.tag) }
+                }
+            } label: {
+                Image(systemName: open.contains(t.tag) ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(t.subs.isEmpty ? Color.secondary.opacity(0.3) : .secondary)
+                    .frame(width: 26, height: 34)
+            }
+            .buttonStyle(.plain)
+            .disabled(t.subs.isEmpty)
+            .accessibilityIdentifier("side-poseopen-" + t.tag)
+            if showHide {
+                Button { Task { await hideStore.toggleHide("label", t.tag) } } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .frame(width: 34, height: 34)
+                        .background(hidden ? Color(red: 0.63, green: 0.15, blue: 0.15) : Color.white.opacity(0.1), in: Circle())
+                        .foregroundColor(hidden ? .white : .secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("side-posehide-" + t.tag)
+            }
+        }
+        .listRowBackground(on && pick.sub == nil ? Color.white.opacity(0.14) : Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    private func subRow(_ pose: String, _ s: PoseSub) -> some View {
+        let on = pick.tags == [pose] && pick.sub == s.label
+        let c = s.group == "framing" ? Self.framing : Self.secondary
+        return Button { pick.pickSub(pose, s.label) } label: {
+            HStack(spacing: 8) {
+                Text(s.group == "framing" ? "framing" : "secondary")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(c.bg, in: Capsule())
+                    .foregroundColor(c.fg)
+                Text(s.label).font(.subheadline).lineLimit(1)
+                Spacer()
+                Text(s.count.formatted()).font(.caption).foregroundColor(.secondary)
+            }
+            .padding(.leading, 34)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(on ? Color.white.opacity(0.14) : Color.clear)
+        .listRowSeparator(.hidden)
+        .accessibilityIdentifier("side-posesub-" + pose + "-" + s.label)
+    }
 }
 
 /// Chips over a pose-labels grid, like the web: the scope chip clears all, a label chip drops that label.
@@ -120,6 +248,7 @@ struct PosePickChips: View {
             HStack(spacing: 6) {
                 chip(pick.scopeTitle) { pick.clear() }
                 ForEach(pick.tags, id: \.self) { t in chip(t) { pick.toggle(t) } }
+                if let sb = pick.sub { chip(sb) { if let p = pick.tags.first { pick.pickSub(p, sb) } } }
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
         }

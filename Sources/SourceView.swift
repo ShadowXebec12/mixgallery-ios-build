@@ -124,6 +124,10 @@ struct Opened: Identifiable {
 struct SourceView: View {
     @Binding var source: Source
     var onOpenMixCards: (() -> Void)? = nil
+    /// Screens that host their own drawer (Unlabeled album): sidebar button at the far left
+    var onSidebar: (() -> Void)? = nil
+    /// Screens whose filters live elsewhere (Unlabeled album options): the filter circle opens them
+    var onFiltersTap: (() -> Void)? = nil
 
     @State private var selecting = false
     @State private var autoplay = false
@@ -156,14 +160,20 @@ struct SourceView: View {
         .navigationTitle(source.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                if let sb = onSidebar {
+                    Button { sb() } label: { Image(systemName: "sidebar.left") }
+                        .accessibilityIdentifier("toolbar-sidebar")
+                }
+            }
             // Sort sits on the left of the title, next to the sidebar / back button.
             ToolbarItem(placement: .navigationBarLeading) {
                 if source.supportsSort { sortMenu }
             }
             // Filters sits where the pose drawer (figure) icon was; the drawer lives in the sidebar (#74 item 1)
             ToolbarItem(placement: .navigationBarLeading) {
-                if source.supportsFilters || source.kind == .posetag {
-                    Button { showFilters = true } label: {
+                if source.supportsFilters || source.kind == .posetag || onFiltersTap != nil {
+                    Button { if let f = onFiltersTap { f() } else { showFilters = true } } label: {
                         Image(systemName: source.filter.isActive ? "line.3.horizontal.decrease.circle.fill"
                                                                  : "line.3.horizontal.decrease.circle")
                     }

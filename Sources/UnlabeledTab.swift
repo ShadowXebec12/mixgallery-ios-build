@@ -61,6 +61,9 @@ struct UnlabeledTab: View {
     @State private var showOptions = false
     @State private var path: [Source] = []
     @State private var showAlbum = false
+    // pose labels drawer (layout B) for this album: sidebar button or left-edge swipe, filters in place
+    @StateObject private var xpick = PosePick()
+    @State private var drawerOpen = false
 
     private static let tabTitles: [(String, String)] = [("api", "API"), ("d45", "Ditto 4.5"), ("v5", "Ditto v5")]
 
@@ -73,7 +76,9 @@ struct UnlabeledTab: View {
                 .navigationDestination(for: Source.self) { s in PushedSource(source: s) }
         }
         .task { await loadAlbums() }
-        .onChange(of: albumName) { _ in tag = ""; xchar = ""; xlabel = ""; rebuild(); Task { await loadTags() } }
+        .onChange(of: albumName) { _ in tag = ""; xchar = ""; xlabel = ""; xpick.tags = []; xpick.sub = nil; rebuild(); Task { await loadTags() } }
+        .onChange(of: xpick.matchAll) { _ in if xpick.tags.count > 1 { rebuild() } }
+        .onAppear { xpick.onApply = { _ in rebuild() } }
         .onChange(of: rated) { _ in rebuild(); Task { await loadTags() } }
         .onChange(of: tag) { _ in rebuild() }
         .onChange(of: xchar) { _ in rebuild() }
@@ -88,8 +93,11 @@ struct UnlabeledTab: View {
             if !err.isEmpty {
                 Text(err).font(.footnote).foregroundColor(.red).padding(.horizontal)
             }
-            SourceView(source: $source)
+            SourceView(source: $source,
+                       onSidebar: { withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) { drawerOpen = true } },
+                       onFiltersTap: { showOptions = true })
         }
+        .overlay { XAlbumPoseDrawer(album: albumName, pick: xpick, open: $drawerOpen) }
     }
 
     /// Start screen: every folder album as a card (sample + count), grouped like the web's tabs.
@@ -145,7 +153,9 @@ struct UnlabeledTab: View {
         s.rated = rated
         s.pose = tag.isEmpty ? nil : tag
         s.filter.chars = xchar.isEmpty ? [] : [xchar]
-        s.filter.include = xlabel.isEmpty ? [] : [xlabel]
+        // Album options Impaint/body label, then the drawer's poses (+ its framing / secondary sub-row)
+        s.filter.include = (xlabel.isEmpty ? [] : [xlabel]) + xpick.tags + (xpick.sub.map { [$0] } ?? [])
+        s.filter.labelOr = !xpick.matchAll && xpick.sub == nil && xlabel.isEmpty && xpick.tags.count > 1
         s.filter.sort = source.filter.sort
         source = s
     }
@@ -356,5 +366,111 @@ struct XAlbumOptionsSheet: View {
         } catch {
             err = error.localizedDescription
         }
+    }
+}
+
+/// Unlabeled album drawer: the pose labels of THIS album (layout B), picks filter the album in place.
+/// Opens from the sidebar button or a swipe in from the left edge (HashPhotos style).
+struct XAlbumPoseDrawer: View {
+    let album: String
+    @ObservedObject var pick: PosePick
+    @Binding var open: Bool
+    @State private var rows: [PoseBase] = []
+    @State private var query = ""
+    @State private var err = ""
+    @State private var dragX: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = min(geo.size.width * 0.84, 360)
+            let closedX = -(w + 16)
+            let x = min(0, max(closedX, (open ? 0 : closedX) + dragX))
+            ZStack(alignment: .leading) {
+                if open || dragX != 0 {
+                    Color.black.opacity(0.35 * Double(1 - abs(x) / (w + 16)))
+                        .ignoresSafeArea()
+                        .onTapGesture { setOpen(false) }
+                }
+                if open || dragX != 0 {
+                    panel
+                        .frame(width: w)
+                        .background(.ultraThinMaterial)
+                        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                        .padding(.vertical, 10)
+                        .offset(x: x)
+                        .simultaneousGesture(drag(closedX))
+                }
+                if !open {
+                    // left-edge strip: swipe right to pull the drawer in
+                    Color.clear.frame(width: 18).contentShape(Rectangle())
+                        .gesture(drag(closedX))
+                        .accessibilityIdentifier("xa-drawer-edge")
+                }
+            }
+        }
+        .task(id: album) { await load() }
+    }
+
+    private var panel: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text("Pose labels").font(.headline)
+                Spacer()
+                Button("Clear") { pick.clear() }.font(.footnote).disabled(pick.tags.isEmpty)
+                    .accessibilityIdentifier("xa-drawer-clear")
+            }
+            .padding(.horizontal, 16).padding(.top, 14)
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundColor(.secondary)
+                TextField("Search poses", text: $query)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled(true)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .padding(.horizontal, 14)
+            Picker("Match", selection: $pick.matchAll) {
+                Text("Match any").tag(false)
+                Text("Match all").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 14)
+            if !err.isEmpty { Text(err).font(.footnote).foregroundColor(.secondary) }
+            List {
+                let shown = rows.filter { query.isEmpty || $0.tag.localizedCaseInsensitiveContains(query) }
+                if shown.isEmpty {
+                    Text(rows.isEmpty && err.isEmpty ? "Loading labels..." : "No matching labels")
+                        .font(.footnote).foregroundColor(.secondary).listRowBackground(Color.clear)
+                }
+                PoseBaseRows(rows: shown, pick: pick, showHide: false)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+        }
+        .accessibilityIdentifier("xa-drawer")
+    }
+
+    private func load() async {
+        let key = album
+        rows = []
+        do {
+            let r = try await API.get([PoseBase].self, "/pose_base", ["xa": key])
+            if key == album { rows = r; err = "" }
+        } catch {
+            err = "Labels unavailable: " + error.localizedDescription
+        }
+    }
+
+    private func setOpen(_ v: Bool) {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) { open = v; dragX = 0 }
+    }
+
+    private func drag(_ closedX: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { v in if abs(v.translation.width) > abs(v.translation.height) { dragX = v.translation.width } }
+            .onEnded { v in
+                if abs(v.translation.width) <= abs(v.translation.height) { setOpen(open); return }
+                let proj = min(0, max(closedX, (open ? 0 : closedX) + v.predictedEndTranslation.width))
+                setOpen(proj > closedX / 2)
+            }
     }
 }

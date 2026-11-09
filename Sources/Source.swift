@@ -105,6 +105,8 @@ struct Source: Hashable, Codable {
     var rated: String? = nil     // kind == .xalbum: unrated | rated | 5 | all (pose = the pose tag filter)
     var tags: [String]? = nil    // kind == .posetag: the picked pose tags (filter.labelOr = match any)
     var scope: String? = nil     // kind == .posetag: v45 | v3 | v5 | all
+    var poseBase: Bool? = nil    // kind == .posetag: drawer layout B (label_groups Pose labels, /pose_base_imgs)
+    var sub: String? = nil       // kind == .posetag + poseBase: framing / secondary sub-row picked under the pose
 
     /// Same source with the sort cleared - used as the grid's SwiftUI identity so that changing
     /// the sort re-orders the loaded rows instead of rebuilding the screen from nothing.
@@ -214,7 +216,8 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
         let ptKeys: Set<String> = ["exclude", "char", "mix", "pid", "fav", "qt", "qt_exclude"]
         items += withPermaExclude(s.filter, keep: s.tags ?? []).items().filter { ptKeys.contains($0.0) }
         if !s.filter.sort.isEmpty { items.append(("sort", s.filter.sort)) }
-        let r = try await API.get(RowsResponse.self, "/posetag_imgs", items: items)
+        if let sb = s.sub, !sb.isEmpty { items.append(("sub", sb)) }
+        let r = try await API.get(RowsResponse.self, s.poseBase == true ? "/pose_base_imgs" : "/posetag_imgs", items: items)
         return (r.rows, r.total ?? r.rows.count)
     case .xalbum:
         // the web gallery's Unlabeled folders (api char gens / ditto v4.5 / ditto v5 ...)
@@ -225,6 +228,7 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
         s.filter.mixes.forEach { items.append(("mix", $0)) }
         s.filter.pids.forEach { items.append(("pid", $0)) }
         s.filter.include.forEach { items.append(("label", $0)) }
+        if s.filter.labelOr && s.filter.include.count > 1 { items.append(("label_mode", "or")) }   // drawer Match any
         if !s.filter.sort.isEmpty { items.append(("sort", s.filter.sort)) }
         let r = try await API.get(RowsResponse.self, "/xalbum", items: items)
         return (r.rows, r.total ?? r.rows.count)
