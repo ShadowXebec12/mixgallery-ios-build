@@ -328,6 +328,7 @@ private struct PresetIndex: Identifiable { let i: Int; var id: Int { i } }
 private struct PresetTagsSheet: View {
     let index: Int
     @ObservedObject private var store = ExcludePresetStore.shared
+    @ObservedObject private var groupFile = LabelGroupFile.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -338,8 +339,27 @@ private struct PresetTagsSheet: View {
                         TextField("Name", text: $store.presets[index].name)
                     }
                     Section("Hidden") {
-                        ForEach(store.presets[index].tags, id: \.self) { t in Text(t) }
-                            .onDelete { store.presets[index].tags.remove(atOffsets: $0) }
+                        ForEach(store.presets[index].tags, id: \.self) { t in
+                            if t.hasPrefix("group:") {
+                                Label(String(t.dropFirst(6)) + " (whole group)", systemImage: "folder")
+                            } else {
+                                Text(t)
+                            }
+                        }
+                        .onDelete { store.presets[index].tags.remove(atOffsets: $0) }
+                    }
+                    // a whole label_groups.txt group (subgroups included): the server resolves it, so
+                    // labels added to the group later are hidden too
+                    Section("Hide a label group") {
+                        Menu {
+                            ForEach(groupFile.order, id: \.self) { g in
+                                Button(g) {
+                                    let t = "group:" + g
+                                    if !store.presets[index].tags.contains(t) { store.presets[index].tags.append(t) }
+                                }
+                            }
+                        } label: { Label("Add group...", systemImage: "plus.circle") }
+                        .accessibilityIdentifier("preset-add-group")
                     }
                     Section {
                         Button("Delete preset", role: .destructive) {
@@ -351,6 +371,7 @@ private struct PresetTagsSheet: View {
                     }
                 }
             }
+            .task { await groupFile.load() }
             .navigationTitle("Preset")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
