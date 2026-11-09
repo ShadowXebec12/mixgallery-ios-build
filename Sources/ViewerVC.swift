@@ -351,6 +351,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
 
         // info chips: pose labels, mix id, character, style labels (tap = filter the grid)
         setupFlow(chipFlow, rows: 2, font: 13)
+        chipFlow.capRows = 3       // more than 3 lines at the smallest font: "+N" opens the rest
         chipFlow.accessibilityIdentifier = "viewer-chips"
         chipFlow.isHidden = true
         NSLayoutConstraint.activate([
@@ -695,7 +696,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         guard let r = currentRow else { return }
         let m = meta(for: r)
         var chips: [FlowView.Item] = []
-        func chip(_ title: String, _ id: String, _ f: ViewerFilter, on: Bool = false) {
+        func chip(_ title: String, _ id: String, _ f: ViewerFilter, on: Bool = false, bg: UIColor? = nil) {
             // tap = the Settings default for this chip type; hold = This view / Everywhere / Copy
             let kind: String, value: String
             switch f {
@@ -718,7 +719,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                     UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in Clip.copy(value) },
                 ])
             }
-            chips.append(FlowView.Item(title: title, id: id, on: on, action: { [weak self] in
+            chips.append(FlowView.Item(title: title, id: id, on: on, bg: bg, action: { [weak self] in
                 self?.setPlaying(false)
                 self?.onFilter?(tapF)
             }, menu: menu))
@@ -726,7 +727,13 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         if !m.fz.isEmpty { chip("Prompt " + m.fz + " ›", "viewer-chip-prompt", .prompt(m.fz), on: true) }
         let catalog = LabelCatalog.shared
         if Prefs.chipPose && catalogReady {
-            for l in m.labels where !Self.isStyleLabel(l) && !catalog.isMeta(l) { chip(l, "viewer-chip-label-" + l, .label(l)) }
+            // label_groups.txt order: Pose, Secondary pose, Framing, Model, Request type, Cross model gen
+            // first (each group its own color), then every other label as before
+            let groups = LabelGroups.shared
+            let pose = m.labels.filter { !Self.isStyleLabel($0) && (!catalog.isMeta($0) || groups.chipRank($0) != nil) }
+            for l in pose.sorted(by: { (groups.chipRank($0) ?? Int.max) < (groups.chipRank($1) ?? Int.max) }) {
+                chip(l, "viewer-chip-label-" + l, .label(l), bg: groups.chipColor(l))
+            }
         }
         if Prefs.chipMix && !m.mix.isEmpty { chip("Mix " + m.mix, "viewer-chip-mix", .mix(m.mix)) }
         if Prefs.chipChar {
@@ -777,6 +784,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             var m = self.meta(for: r)
             if wantLabels {
                 await LabelCatalog.shared.load(v3: v3)
+                await LabelGroups.shared.load()
                 self.catalogReady = true
                 if let d = (try? await API.getAny("/imglabels", ["p": p])) as? [String: Any],
                    let l = d["labels"] as? [String] { m.labels = l }

@@ -9,6 +9,8 @@ final class FlowView: UIView {
         var id: String
         var on = false
         var tint: UIColor? = nil
+        /// resting (not on) background, e.g. the label group's color
+        var bg: UIColor? = nil
         var action: () -> Void
         /// long press menu (tap still runs `action`)
         var menu: UIMenu? = nil
@@ -20,6 +22,10 @@ final class FlowView: UIView {
     var spacing: CGFloat = 5
     /// Stretch every pill to the same width so a single row fills the whole line (quick tags).
     var equalWidths = false
+    /// >0: at the smallest font, show at most this many lines and end with a "+N" pill that opens the rest
+    var capRows = 0
+    private var expanded = false
+    private var plus: UIButton?
 
     private var items: [Item] = []
     private var buttons: [UIButton] = []
@@ -31,6 +37,9 @@ final class FlowView: UIView {
 
     func set(_ new: [Item]) {
         items = new
+        expanded = false
+        plus?.removeFromSuperview()
+        plus = nil
         buttons.forEach { $0.removeFromSuperview() }
         buttons = new.enumerated().map { i, it in
             let b = UIButton(type: .custom)
@@ -38,7 +47,7 @@ final class FlowView: UIView {
             b.accessibilityLabel = it.title
             b.accessibilityValue = it.on ? "on" : "off"
             b.layer.masksToBounds = true
-            b.backgroundColor = it.on ? (it.tint ?? .systemBlue) : UIColor(white: 0.17, alpha: 0.92)
+            b.backgroundColor = it.on ? (it.tint ?? .systemBlue) : (it.bg ?? UIColor(white: 0.17, alpha: 0.92))
             b.setTitleColor(.white, for: .normal)
             b.titleLabel?.lineBreakMode = .byTruncatingTail
             b.tag = i
@@ -97,8 +106,20 @@ final class FlowView: UIView {
         lastFont = f
         let h = pillH(f)
         let font = UIFont.systemFont(ofSize: f, weight: .medium)
+        // too many even at the smallest font: keep the first `shown` pills and a "+N" pill
+        var shown = buttons.count
+        var plusW: CGFloat = 0
+        if capRows > 0 && !expanded && !equalWidths && rows(ws, maxW: W) > capRows {
+            func pw(_ n: Int) -> CGFloat {
+                ceil(("+\(n)" as NSString).size(withAttributes: [.font: font]).width) + padX(f) * 2
+            }
+            while shown > 0 && rows(Array(ws[0..<shown]) + [pw(buttons.count - shown)], maxW: W) > capRows { shown -= 1 }
+            plusW = pw(buttons.count - shown)
+        }
         var x: CGFloat = 0, y: CGFloat = 0
         for (i, b) in buttons.enumerated() {
+            b.isHidden = i >= shown
+            if i >= shown { continue }
             let w = ws[i]
             if x > 0 && x + spacing + w > W + 0.5 { x = 0; y += h + spacing }
             b.titleLabel?.font = font
@@ -107,6 +128,33 @@ final class FlowView: UIView {
             b.frame = CGRect(x: x, y: y, width: w, height: h)
             b.layer.cornerRadius = h / 2
             x += w + spacing
+        }
+        if shown < buttons.count {
+            let pb = plus ?? {
+                let b = UIButton(type: .custom)
+                b.accessibilityIdentifier = "flow-more"
+                b.layer.masksToBounds = true
+                b.backgroundColor = UIColor(white: 0.30, alpha: 0.95)
+                b.setTitleColor(.white, for: .normal)
+                b.addAction(UIAction { [weak self] _ in
+                    guard let self = self else { return }
+                    self.expanded = true
+                    self.lastWidth = -1
+                    self.setNeedsLayout()
+                    self.layoutIfNeeded()
+                }, for: .touchUpInside)
+                addSubview(b)
+                plus = b
+                return b
+            }()
+            if x > 0 && x + spacing + plusW > W + 0.5 { x = 0; y += h + spacing }
+            pb.isHidden = false
+            pb.titleLabel?.font = font
+            pb.setTitle("+\(buttons.count - shown)", for: .normal)
+            pb.frame = CGRect(x: x, y: y, width: plusW, height: h)
+            pb.layer.cornerRadius = h / 2
+        } else {
+            plus?.isHidden = true
         }
         let newH = buttons.isEmpty ? 0 : y + h
         if abs(newH - height) > 0.5 {
