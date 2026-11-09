@@ -165,7 +165,10 @@ private func withPermaExclude(_ f: FilterState, keep: [String]) -> FilterState {
 }
 
 func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
-    API.v5 = s.v5 == true
+    try await API.$v5Scope.withValue(s.v5 == true) { try await fetchPageScoped(s, page) }
+}
+
+private func fetchPageScoped(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
     switch s.kind {
     case .album:
         var items: [(String, String)] = [("name", s.name), ("page", String(page)), ("per", "200")]

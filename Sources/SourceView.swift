@@ -479,7 +479,10 @@ struct GridScreen: View {
                               ratingsVersion: ratings.version + (captions ? 1_000_000 : 0),
                               selecting: selecting,
                               selected: $selected,
-                              onOpen: { i in opened = Opened(index: i) },
+                              onOpen: { i in
+                                  API.v5 = source.v5 == true      // the viewer's lookups follow this view's version
+                                  opened = Opened(index: i)
+                              },
                               onNearEnd: { model.loadMore() },
                               onBeginSelect: { i in selected.insert(i); selecting = true },
                               onFavToggle: { i in toggleFav(i) },
@@ -570,6 +573,8 @@ struct GridScreen: View {
             await model.loadFirst()
             await ratings.refresh()
         }
+        // the shared version flag follows the view on screen (fetches no longer set it)
+        .onAppear { API.v5 = source.v5 == true }
         .onChange(of: selecting) { on in if !on { selected = [] } }
         .onChange(of: autoplay) { on in
             guard on else { return }

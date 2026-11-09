@@ -100,12 +100,15 @@ enum API {
     /// Ordered, repeatable query items (the server reads repeated keys such as label/exclude/char).
     /// V5 poses mode (web "Poses V5" tab): the /v3* routes asked with ver=5, /v3prompt -> /prompt.
     static var v5 = false
+    /// Set around one grid fetch (fetchPage), so that fetch uses its own source's version and neither
+    /// reads nor overwrites the shared flag above (a Search fetch used to flip it under an open V5 view).
+    @TaskLocal static var v5Scope: Bool?
 
     static func urlItems(_ path: String, _ items: [(String, String)]) -> URL? {
         let b = base
         guard !b.isEmpty, var c = URLComponents(string: b) else { return nil }
         var path = path, items = items
-        if v5 && path.hasPrefix("/v3") {
+        if (v5Scope ?? v5) && path.hasPrefix("/v3") {
             if path == "/v3prompt" { path = "/prompt" }
             else if !items.contains(where: { $0.0 == "ver" }) { items.append(("ver", "5")) }
         }
