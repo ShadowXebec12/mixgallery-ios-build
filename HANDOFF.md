@@ -2,7 +2,8 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
-## 2026-11-09 (late night) - leftovers from the #78 list, 522d540..3221820 (COMPILES, CI run 42714489833, NO IPA yet)
+## 2026-11-09 (late night) - leftovers from the #78 list, 522d540..3221820 (IPA 3221820, CI run 42714489833)
+IPA `ios appsMixGalleryMixGallery.ipa` = 3221820 (also holds the review fixes ff37eda..80bccad); previous in `past versionsMixGallery 0.9 06e811b.ipa`.
 Plain summary: Discard button, faster viewer chips, "N hidden" in Search and the UI test file are done; server parts live on 8899.
 - 522d540 + 1fffa46 stuck banner: red Discard next to the pill (`LabelRetry.discardStuck`, only the stuck ones, logged).
 - f5e4fcb viewer chips: /imglabels, /quicktag_membership and /prompt run side by side (`async let`); the quick tag call
