@@ -2,7 +2,63 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
-## NEXT SESSION: START HERE (updated 2026-11-08 night, after IPA e672152)
+## NEXT SESSION: START HERE (updated 2026-11-09, design session, NOTHING BUILT/COMMITTED YET)
+Owner approved every item below through mockups but has NOT given the "go" to build. Wait for the go.
+WARNING: uncommitted half-done edits in the working tree (branch webapp-port). ViewerVC.swift does NOT compile yet:
+`appendRows`, `onNearEnd` storage, FilmCell `configure(... starCount:color:)` are referenced/half-added. Also edited:
+Prefs.swift (`clearSelAfterLabel`), SettingsView.swift (toggle), LaptopSync.swift (key), SourceView.swift
+(batch clearAfter, onNearEnd passed to viewer). Finish or review these first (`git diff`).
+
+Label grouping is now canonical: `prompt db\gallery_fable_build\label_groups.txt` (memory `reference_label_groups.md`,
+editor artifact https://claude.ai/artifact/PNgvjH23k9ubAbNYeKBEZx). `## Tab`, `## Parent / Sub` = collapsible subgroup,
+order inside a group matters. Every label UI must read it (no heuristics).
+
+Diagnosed (with evidence):
+- CRASH (MixGallery-2026-11-09-102452.ips): SIGABRT in UIPageViewController, `ViewerVC.edgeTapped -> goTo ->
+  setViewControllers` while a swipe was settling. Fix: busy flag (willTransitionTo / didFinishAnimating, completion of
+  animated set) + skip when pager scroll isDragging/isDecelerating.
+- App/server error log is `gallery_fable_build\gallery_errors.log` (client_log + server errors). Check it FIRST.
+- 52x /img crash today: UnicodeEncodeError latin-1 in Content-Disposition for names with ’ or U+FFFC -> RFC 5987
+  `filename*=UTF-8''...` (also /thumb).
+- 106x /thumb 404: stale paths after images moved (`00000 v4.5 and v4\frontal pinup`, paths cut in log).
+- Quick tag "no path" (#78): `_nai_gens_path` returns "" for api char gen images (Pictures\...\Non indexed\nai api
+  character gens); quicktag_append/remove must fall back to the original path.
+- Stuck labels: /label 502 = shared temp file `dopus_gallery_label_result.tsv` collision (use per-request temp);
+  label_batch "failed" with no reason (log path + DOpus report); bare "overweight" is not a DOpus label -> server
+  rejects unknown labels, app never queues them, stuck banner gets Discard.
+
+Build list (app, one commit per feature, compile-only CI every 4-5, ONE IPA at end):
+1. Viewer: crash guard; filmstrip star badge + grid border color bar + keeps paging (onNearEnd -> model.loadMore,
+   updateUIViewController appends rows); orange X (xmark on orange circle, no text) next to select button, only when
+   selection non-empty; prompt info button bottom-right next to quick tags; share sends the file with its real name.
+2. Chips: data comes with the row (server adds characters + quick tags to row payload, no per-image lookups); show Pose,
+   Secondary pose (+subs), Framing, Model, Request type, color per group, max 3 rows then "+N". Open Q: Cross model gen
+   chips?
+3. Selection: Photos-style drag range select (sideways drag selects, vertical scrolls, drag back unselects, start on
+   selected = deselect, edge auto-scroll + loads pages, haptics) in every grid; "Clear selection after labeling"
+   toggle (default on, batch label + quick tag).
+4. Grid: HashPhotos jump top/end buttons while scrolling (fade after ~1.5 s); scroll restore after viewer in Search +
+   mix cards (albums/Unlabeled already); long-press SIDEBAR button (top-left) = recent views + More history.
+5. Gestures: "Copy image to clipboard" action. "Queue for later" in viewer menu under Add to pose list + grid long-press
+   menu (reuse JobQueue); Generate sheet switch "Use queued images (N)".
+6. Label sheet: Recent tab first (pins, then recent combos (applied within 2 min = one combo), then singles, newest
+   first, time ago; tap row stages all; long-press pin), share files with DOpus button (Temp\dopus_live_label_recent/
+   combos/pins.txt) via server; all tabs wrap to 2 rows; subgroups collapsible, auto-open if a label in it is on.
+7. Filter sheet + pose drawer + chips from label_groups.txt. Open Q: pose drawer "combined with framing + secondary"
+   = show those labels per pose row, or extra rows?
+8. Always-excluded -> named exclusion presets (categories/subgroups + single labels), rules sent with grid query,
+   resolved server-side from in-memory label index + label_groups.txt (new labels covered instantly).
+9. Search: facet dropdowns in 2 wrapped rows (4.5, Char, Series, Pose, Secondary, Framing, Male, Model, Request, Mix, ♡);
+   pinned searches move into Saved; Char/Series/Mix open full searchable sheet (Most used / A-Z, not top 40);
+   search history: unlimited, date + use count, sort Newest/Oldest/Most used, dedupe bumps count; exclusion note next
+   to count. Keeps updating live on chip add (not per keystroke).
+10. Backup: LaptopSync backs up ALL app UserDefaults keys (except server address) instead of a hand list.
+Server: fixes above + fix-on-sight path heal by hash + nightly BelowNormal path sweep (offline list, never delete).
+Bigger separate step (ask): Immich-style identity by hash + Everything-polled move tracking + offline state; full
+content hash (xxHash) of all images overnight into hash_db\hash_db.sqlite (owner said yes to hashing all; schedule
+not confirmed; file reads approved for this job only). Separate ask: DOpus Apply Label button CAT_MAP -> label_groups.txt.
+
+## (older) NEXT SESSION (updated 2026-11-08 night, after IPA e672152)
 Done since the list below: items 1-3, 5, 6 (back button, All filters drawer, search rework, chip scope, history). IPA e672152, NOT phone-tested.
 - Phone checks (#74 stays open until done): #74 item 14 viewer jump (best guess fix); mix card + Unlabeled thumbs (web CSS fix eed5fd9 unchecked on Safari, app covers not looked at); #72 char chips with char gen running.
 - Left from the plan: 4. character picker (ask owner: waifulist source, exact V3/V5 copy format); V3 char filter backfill with char gen `detectchar` over ~48k V3+V5 prompts (heavy: time 100 calls first, ask; server only, no IPA needed); sidebar 4th tab remainder (prompt ids, "In this view / All" switch); stale UI tests.
