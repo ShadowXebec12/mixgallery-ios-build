@@ -461,6 +461,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             rangeLast = nil
             rangeDeselect = selected.contains(i)
             rangeBase = selected
+            cv.isScrollEnabled = false        // the finger selects; only the edge auto-scroll moves the grid
             haptic.prepare()
             rangeMoved(to: pt)
         case .changed:
@@ -470,6 +471,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         default:
             rangeAnchor = nil
             rangeLast = nil
+            cv.isScrollEnabled = true
             stopRangeScroll()
         }
     }
