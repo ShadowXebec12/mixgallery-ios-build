@@ -211,7 +211,15 @@ final class ImageLoader {
         return q
     }()
 
+    /// Full images (viewer) live in their own small cache, so a few big ones cannot push every grid thumb out.
+    private let big = NSCache<NSString, UIImage>()
+    /// Longest side a full image is decoded at. Bigger files are downsampled while decoding, so a huge
+    /// upscale never sits in memory at full size (3 pager pages of 6000 px images were ~300 MB).
+    private static let maxFullPixel: CGFloat = 3072
+
     private init() {
+        big.totalCostLimit = 160 * 1024 * 1024
+        big.countLimit = 8
         mem.totalCostLimit = 200 * 1024 * 1024
         let cfg = URLSessionConfiguration.default
         cfg.urlCache = URLCache(memoryCapacity: 16 * 1024 * 1024, diskCapacity: 512 * 1024 * 1024)
@@ -222,28 +230,39 @@ final class ImageLoader {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 20) { [weak self] in self?.trimDisk() }
     }
 
-    static func decode(_ data: Data) -> UIImage? {
-        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let cg = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+    /// maxPixel: decode no larger than this on the longest side (never enlarges a smaller image).
+    static func decode(_ data: Data, maxPixel: CGFloat? = nil) -> UIImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+        else { return UIImage(data: data) }
+        if let m = maxPixel {
+            let opts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: m,
+            ]
+            if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) { return UIImage(cgImage: cg) }
+        }
+        guard let cg = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
         else { return UIImage(data: data) }
         return UIImage(cgImage: cg)
     }
 
-    private func store(_ img: UIImage, _ key: NSString) {
+    private func store(_ img: UIImage, _ key: NSString, full: Bool = false) {
         let cost = Int(img.size.width * img.size.height * img.scale * img.scale * 4)
-        mem.setObject(img, forKey: key, cost: cost)
+        (full ? big : mem).setObject(img, forKey: key, cost: cost)
     }
 
     func cached(_ url: URL) -> UIImage? {
-        mem.object(forKey: url.absoluteString as NSString)
+        let key = url.absoluteString as NSString
+        return mem.object(forKey: key) ?? big.object(forKey: key)
     }
 
     /// Completion is always called on the main thread. Returns the task so callers can cancel it.
     /// /thumb URLs go through the batched thumb loader below (no task to cancel).
     @discardableResult
     func load(_ url: URL, completion: ((UIImage?) -> Void)?) -> URLSessionDataTask? {
-        let key = url.absoluteString as NSString
-        if let hit = mem.object(forKey: key) {
+        if let hit = cached(url) {
             completion?(hit)
             return nil
         }
@@ -258,13 +277,14 @@ final class ImageLoader {
     @discardableResult
     private func loadDirect(_ url: URL, completion: ((UIImage?) -> Void)?) -> URLSessionDataTask? {
         let key = url.absoluteString as NSString
+        let full = url.path == "/img"
         let task = session.dataTask(with: url) { [weak self] data, _, _ in
             guard let self = self else { return }
             self.decodeQ.addOperation {
                 var img: UIImage? = nil
-                if let data = data, let i = Self.decode(data) {
+                if let data = data, let i = Self.decode(data, maxPixel: full ? Self.maxFullPixel : nil) {
                     img = i
-                    self.store(i, key)
+                    self.store(i, key, full: full)
                 }
                 DispatchQueue.main.async { completion?(img) }
             }
@@ -275,6 +295,7 @@ final class ImageLoader {
 
     func clearCache() {
         mem.removeAllObjects()
+        big.removeAllObjects()
         session.configuration.urlCache?.removeAllCachedResponses()
         let dir = diskDir
         DispatchQueue.global(qos: .utility).async {
@@ -284,7 +305,7 @@ final class ImageLoader {
     }
 
     func prefetch(_ url: URL) {
-        if mem.object(forKey: url.absoluteString as NSString) != nil { return }
+        if cached(url) != nil { return }
         load(url, completion: nil)
     }
 
@@ -398,12 +419,22 @@ final class ImageLoader {
         }
     }
 
+    /// Holds its batch slot until every single request is back. It used to free the slot at once, so a
+    /// slow or failing server got 30 more requests per freed slot piled on top.
     private func fetchSingles(_ paths: [String]) {
+        let group = DispatchGroup()
         for p in paths {
             guard let u = API.url("/thumb", ["p": p]) else { finish(p, nil); continue }
-            loadDirect(u) { img in self.finish(p, img) }
+            group.enter()
+            loadDirect(u) { img in
+                self.finish(p, img)
+                group.leave()
+            }
         }
-        batchDone()
+        group.notify(queue: q) {
+            self.batches -= 1
+            self.pump()
+        }
     }
 
     private func fetchBatch(_ paths: [String]) {
