@@ -13,6 +13,22 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
   jump buttons, sidebar long press, label sheet Recent/subgroups, label_groups.txt everywhere, exclusion presets,
   search facets/history). Stuck-banner Discard button not done.
 
+## 2026-11-09 (evening) - #78 round built, IPA 06e811b (CI run 42682133605, NOT PHONE-TESTED)
+Plain summary: the whole #78 build list is in one IPA. Previous IPA in `past versions\MixGallery 0.9 e672152.ipa`.
+- 8369926 drawer layout B (Pose labels from label_groups, chevron opens framing/secondary sub-rows, sub-row = pose AND
+  label) + Unlabeled album drawer (sidebar button / left-edge swipe, filters the album in place, Match any = label_mode=or).
+- 774c9fa viewer chips ordered/colored by label_groups (Pose, Secondary, Framing, Request type, Cross model, Model), 3 rows then +N.
+- ae4511c/b562bff drag range select; f661d5c jump top/end buttons, hold sidebar button = recent views + More history.
+- 176316d/736c05c label sheet Recent tab (pins, combos within 2 min, singles, time ago), tabs + collapsible subgroups from
+  label_groups.txt (ONE LabelGroups class, loadFile()); recents POSTed to /label_recent which MERGES into DOpus's
+  %TEMP%\dopus_live_label_recent/_combos/_pins.txt (DOpus button not changed to read app pins).
+- 7c8983d exclusion presets can hold a whole group (`group:<name>`, server expands from label_groups.txt).
+- 06e811b Search facets wrap (Pose/Secondary/Framing/Male/Model/Request from label_groups), full Char/Series/Mix sheets, unlimited history with date + count.
+- Server (gallery 8f90641, label_groups route, 213cd13, 72ac1f4; live 8899): /pose_base(_imgs), /label_groups, /label_recent, group presets.
+  /pose_base cold after restart ~150 s (index build), warm 0.003-0.06 s. Server RAM ~2.0 GB (was 1.3-1.5), not attributed.
+- NOT done: chips data in the row payload (still per-image lookups), exclusion count note in Search, stuck-banner Discard,
+  server path heal by hash + nightly sweep; chip screens keep left-edge swipe = Back. UITests file broken (line 746).
+
 ## DECIDED 2026-11-09 (later)
 - fd48019 + 94abd8a COMPILE in CI (run 42673837984; uitest job fails on stale UITests file line 746).
 - Pose drawer = layout B: chevron per pose, expand shows framing (teal) / secondary (purple) sub-rows with counts.
