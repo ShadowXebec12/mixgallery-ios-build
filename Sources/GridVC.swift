@@ -432,6 +432,55 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         pan.maximumNumberOfTouches = 1
         cv.addGestureRecognizer(pan)
         rangeRecognizer = pan
+        setupJumpButtons()
+    }
+
+    // MARK: HashPhotos-style jump buttons (show while scrolling, fade ~1.5 s after it stops)
+
+    private let jumpStack = UIStackView()
+    private var jumpHide: DispatchWorkItem?
+
+    private func setupJumpButtons() {
+        func make(_ symbol: String, _ id: String, _ act: @escaping () -> Void) -> UIButton {
+            let b = UIButton(type: .system)
+            b.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .bold)), for: .normal)
+            b.tintColor = .white
+            b.backgroundColor = UIColor(white: 0.15, alpha: 0.85)
+            b.layer.cornerRadius = 20
+            b.accessibilityIdentifier = id
+            b.widthAnchor.constraint(equalToConstant: 40).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 40).isActive = true
+            b.addAction(UIAction { _ in act() }, for: .touchUpInside)
+            return b
+        }
+        jumpStack.axis = .vertical
+        jumpStack.spacing = 10
+        jumpStack.addArrangedSubview(make("arrow.up.to.line", "grid-jump-top") { [weak self] in self?.jump(top: true) })
+        jumpStack.addArrangedSubview(make("arrow.down.to.line", "grid-jump-end") { [weak self] in self?.jump(top: false) })
+        jumpStack.alpha = 0
+        jumpStack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(jumpStack)
+        NSLayoutConstraint.activate([
+            jumpStack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            jumpStack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+    }
+
+    private func showJumpButtons() {
+        jumpHide?.cancel()
+        if jumpStack.alpha < 1 { UIView.animate(withDuration: 0.15) { self.jumpStack.alpha = 1 } }
+        let w = DispatchWorkItem { [weak self] in
+            UIView.animate(withDuration: 0.35) { self?.jumpStack.alpha = 0 }
+        }
+        jumpHide = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: w)
+    }
+
+    /// Top = first image; End = last loaded image (the next page loads from there as usual).
+    private func jump(top: Bool) {
+        guard !rows.isEmpty else { return }
+        cv.scrollToItem(at: ip(top ? 0 : rows.count - 1), at: top ? .top : .bottom, animated: false)
+        showJumpButtons()
     }
 
     // MARK: drag range select
@@ -793,6 +842,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     private var scrollingDown = true
 
     func scrollViewDidScroll(_ sv: UIScrollView) {
+        if sv.isDragging || sv.isDecelerating { showJumpButtons() }
         let y = sv.contentOffset.y
         if abs(y - lastOffsetY) > 1 { scrollingDown = y > lastOffsetY; lastOffsetY = y }
         updateLookahead(force: false)

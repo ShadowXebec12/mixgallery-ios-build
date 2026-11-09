@@ -124,7 +124,13 @@ struct AlbumsTab: View {
                             }
                         }
                         ToolbarItem(placement: .navigationBarLeading) {
-                            Button { setOpen(true) } label: { Image(systemName: "sidebar.left") }
+                            // tap = sidebar; hold = recent views + More history (HashPhotos)
+                            Menu {
+                                ForEach(Array(history.items.prefix(10))) { e in
+                                    Button { goHistory(e.source) } label: { Label(e.source.title, systemImage: AlbumHistory.icon(e.source)) }
+                                }
+                                Button { showHistory = true } label: { Label("More history...", systemImage: "clock.arrow.circlepath") }
+                            } label: { Image(systemName: "sidebar.left") } primaryAction: { setOpen(true) }
                                 .accessibilityIdentifier("toolbar-sidebar")
                         }
                     }
