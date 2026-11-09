@@ -250,7 +250,9 @@ final class SavedSearchStore: ObservableObject {
     private static let key = "saved_searches"
     @Published private(set) var items: [SavedSearch] = []
 
-    init() {
+    init() { reload() }
+
+    func reload() {
         if let d = UserDefaults.standard.data(forKey: Self.key), let a = try? JSONDecoder().decode([SavedSearch].self, from: d) {
             items = a
         }

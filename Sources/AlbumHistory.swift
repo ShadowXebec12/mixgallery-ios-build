@@ -14,7 +14,9 @@ final class AlbumHistory: ObservableObject {
     private static let key = "album_history"
     @Published private(set) var items: [HistoryEntry] = []
 
-    init() {
+    init() { reload() }
+
+    func reload() {
         if let d = UserDefaults.standard.data(forKey: Self.key), let a = try? JSONDecoder().decode([HistoryEntry].self, from: d) {
             items = a
         }

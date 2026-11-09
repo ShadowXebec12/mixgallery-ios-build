@@ -35,6 +35,8 @@ final class LaptopSync: ObservableObject {
 
     private var lastHash = ""
     private var started = false
+    /// True once the laptop copy has been read (restored or found older); nothing is pushed before that.
+    private var pulledOK = false
     private var pending: Task<Void, Never>?
     private var observer: NSObjectProtocol?
 
@@ -88,6 +90,11 @@ final class LaptopSync: ObservableObject {
         RecentSearches.shared.reload()
         JobStore.shared.reload()
         JobQueue.shared.reload()
+        // these keep their own in-memory copy and would write the old data back on their next save
+        AlbumHistory.shared.reload()
+        SavedSearchStore.shared.reload()
+        LabelUndo.shared.reload()
+        LabelRetry.shared.reload()
     }
 
     private func now() -> String {
@@ -108,13 +115,17 @@ final class LaptopSync: ObservableObject {
         }
     }
 
+    /// Runs on every UserDefaults write, so it only (re)starts the 2 s wait; the snapshot is built once,
+    /// after the writes have stopped (it used to be built and serialised on the main thread per write).
     private func changed() {
-        let h = hash(snapshot())
-        guard h != lastHash else { return }
         pending?.cancel()
         pending = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             if Task.isCancelled { return }
+            // the laptop copy has not been read yet (server was unreachable at launch): read it first,
+            // or a fresh install would overwrite the backup with its empty settings
+            if !self.pulledOK { await self.pull(force: false); return }
+            guard self.hash(self.snapshot()) != self.lastHash else { return }
             await self.push()
         }
     }
@@ -140,6 +151,7 @@ final class LaptopSync: ObservableObject {
             lastHash = hash(snapshot())
             return
         }
+        pulledOK = true
         let exists = (d["exists"] as? Bool) ?? false
         let remote = (d["updatedAt"] as? Double) ?? (d["updatedAt"] as? NSNumber)?.doubleValue ?? 0
         if exists, let data = d["data"] as? [String: Any], force || remote > stamp {

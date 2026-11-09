@@ -18,7 +18,9 @@ final class LabelUndo: ObservableObject {
     @Published private(set) var pill: LabelOp?
     private var pillTask: Task<Void, Never>?
 
-    init() {
+    init() { reload() }
+
+    func reload() {
         if let d = UserDefaults.standard.data(forKey: Self.key),
            let s = try? JSONDecoder().decode([LabelOp].self, from: d) { stack = s }
     }
@@ -89,9 +91,13 @@ final class LabelRetry: ObservableObject {
     var stuck: Int { items.filter { $0.stuck }.count }
 
     init() {
+        reload()
+        startTimer()
+    }
+
+    func reload() {
         if let d = UserDefaults.standard.data(forKey: Self.key),
            let s = try? JSONDecoder().decode([Item].self, from: d) { items = s }
-        startTimer()
     }
 
     private func save() {
