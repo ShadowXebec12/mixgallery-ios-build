@@ -227,7 +227,12 @@ struct GenSheet: View {
     @State private var tab = "Basic"
     @State private var lastResult = ""
     @State private var showPresets = false
+    /// Gen with the images queued for later (viewer / grid "Queue for later") instead of these rows (#78).
+    @State private var useQueued = false
+    @ObservedObject private var queue = JobQueue.shared
     @StateObject private var mixStore = MixStore.shared
+
+    private var genRows: [Row] { useQueued ? queue.paths.map { Row(path: $0) } : rows }
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -265,7 +270,7 @@ struct GenSheet: View {
             }
             .sheet(isPresented: $showPresets) {
                 PresetPickerSheet { name in
-                    let paths = rows.map { $0.p }
+                    let paths = genRows.map { $0.p }
                     Task { @MainActor in lastResult = await GenService.sendPresetBatch(paths: paths, preset: name) }
                 }
             }
@@ -287,6 +292,14 @@ struct GenSheet: View {
                 if !lastResult.isEmpty {
                     Section { Text(lastResult).font(.footnote).accessibilityIdentifier("gen-result") }
                 }
+                if !queue.paths.isEmpty {
+                    Section {
+                        Toggle("Use queued images (\(queue.paths.count))", isOn: $useQueued)
+                            .accessibilityIdentifier("gen-usequeued")
+                    } footer: {
+                        Text(useQueued ? "Generates from the images you queued for later, not the current image." : "")
+                    }
+                }
                 Section {
                     Button("Use Discord preset...") { showPresets = true }
                         .accessibilityIdentifier("gen-preset")
@@ -303,7 +316,7 @@ struct GenSheet: View {
                     }
                     .accessibilityIdentifier("gen-mode")
                 } footer: {
-                    Text(opts.preset.help + "  " + "\(rows.count) image\(rows.count == 1 ? "" : "s").")
+                    Text(opts.preset.help + "  " + "\(genRows.count) image\(genRows.count == 1 ? "" : "s").")
                 }
 
                 if opts.preset == .perChar {
@@ -432,7 +445,7 @@ struct GenSheet: View {
         UserDefaults.standard.set(o.strength, forKey: "i2iStrength")
         GenOptions.saveLast(o)
         Task { @MainActor in
-            let msg = await GenService.send(rows: rows, pose: pose, opts: o)
+            let msg = await GenService.send(rows: genRows, pose: pose, opts: o)
             sending = false
             onDone(msg)
             // the page stays open (#35): the result shows at the top, Done closes it

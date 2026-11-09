@@ -24,6 +24,8 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
     var onSelectionChanged: (Set<Int>) -> Void = { _ in }
     var onFilter: (ViewerFilter) -> Void = { _ in }
     let onClose: () -> Void
+    /// The viewer is near the last loaded image: ask the grid for its next page (#78 filmstrip "Last image").
+    var onNearEnd: (() -> Void)? = nil
     /// Called just before onClose with the image the viewer was on, so the grid can scroll to it.
     var onCloseAt: ((Int) -> Void)? = nil
 
@@ -42,6 +44,7 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
         vc.selected = selected
         vc.onSelectionChanged = onSelectionChanged
         vc.onFilter = onFilter
+        vc.onNearEnd = onNearEnd
         vc.onClose = { [weak vc] in
             if let vc = vc { onCloseAt?(vc.index) }
             onClose()
@@ -52,6 +55,8 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: ViewerVC, context: Context) {
         vc.onSelectionChanged = onSelectionChanged
         vc.onFilter = onFilter
+        vc.onNearEnd = onNearEnd
+        vc.appendRows(rows)
         vc.onClose = { [weak vc] in
             if let vc = vc { onCloseAt?(vc.index) }
             onClose()
@@ -123,6 +128,8 @@ final class ImagePageVC: UIViewController, UIScrollViewDelegate {
 final class FilmCell: UICollectionViewCell {
     private let iv = UIImageView()
     private let mark = UIView()
+    private let stars = UILabel()
+    private let colorBar = UIView()   // the grid's border color (label / similar prompt), #78
     private var task: URLSessionDataTask?
     private var key = ""
 
@@ -141,6 +148,20 @@ final class FilmCell: UICollectionViewCell {
         mark.autoresizingMask = [.flexibleLeftMargin]
         mark.isHidden = true
         contentView.addSubview(mark)
+        colorBar.frame = CGRect(x: 0, y: contentView.bounds.height - 4, width: contentView.bounds.width, height: 4)
+        colorBar.autoresizingMask = [.flexibleWidth, .flexibleTopMargin]
+        colorBar.isHidden = true
+        contentView.addSubview(colorBar)
+        stars.font = .systemFont(ofSize: 9, weight: .bold)
+        stars.textColor = .systemYellow
+        stars.backgroundColor = UIColor(white: 0, alpha: 0.7)
+        stars.textAlignment = .center
+        stars.layer.cornerRadius = 6
+        stars.clipsToBounds = true
+        stars.frame = CGRect(x: 2, y: contentView.bounds.height - 18, width: 26, height: 12)
+        stars.autoresizingMask = [.flexibleTopMargin]
+        stars.isHidden = true
+        contentView.addSubview(stars)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -153,12 +174,19 @@ final class FilmCell: UICollectionViewCell {
         iv.image = nil
         contentView.layer.borderWidth = 0
         mark.isHidden = true
+        stars.isHidden = true
+        colorBar.isHidden = true
     }
 
-    func configure(url: URL?, current: Bool, selected: Bool) {
+    /// starCount > 0 shows a "★N" badge; color is the grid border color for this image (nil = none), #78.
+    func configure(url: URL?, current: Bool, selected: Bool, starCount: Int = 0, color: UIColor? = nil) {
         contentView.layer.borderWidth = current ? 2 : 0
         alpha = current ? 1 : 0.65
         mark.isHidden = !selected
+        stars.isHidden = starCount <= 0
+        stars.text = "★\(starCount)"
+        colorBar.isHidden = color == nil
+        colorBar.backgroundColor = color
         guard let url = url else { return }
         key = url.absoluteString
         if let hit = ImageLoader.shared.cached(url) { iv.image = hit; return }
@@ -188,6 +216,15 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     var onSelectionChanged: ((Set<Int>) -> Void)?
     var onClose: (() -> Void)?
     var onFilter: ((ViewerFilter) -> Void)?
+    /// Asks the grid behind for its next page when the viewer nears the last loaded image (#78).
+    var onNearEnd: (() -> Void)?
+    /// True while the pager is mid-swipe or mid-animation: setViewControllers then aborts the app (crash 2026-11-09).
+    private var pagerBusy = false
+    private var clearSelButton: UIButton!
+    private var infoButton: UIButton!
+    private var nameToSelect: NSLayoutConstraint!
+    private var nameToClear: NSLayoutConstraint!
+    private var filmBands: [Int] = []
 
     private let pager = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal,
                                              options: [.interPageSpacing: 12])
@@ -282,8 +319,16 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         moreButton = makeButton("ellipsis.circle.fill", "viewer-more")
         moreButton.showsMenuAsPrimaryAction = true
         moreButton.menu = buildMenu()
+        // orange circle with an X next to the select button: clears the selection (#78), only while one exists
+        clearSelButton = makeButton("xmark.circle.fill", "viewer-clearsel")
+        clearSelButton.tintColor = .systemOrange
+        clearSelButton.accessibilityLabel = "Clear selection"
+        clearSelButton.addTarget(self, action: #selector(clearSelTapped), for: .touchUpInside)
+        clearSelButton.isHidden = true
 
         let g = view.safeAreaLayoutGuide
+        nameToSelect = nameLabel.trailingAnchor.constraint(equalTo: selectButton.leadingAnchor, constant: -6)
+        nameToClear = nameLabel.trailingAnchor.constraint(equalTo: clearSelButton.leadingAnchor, constant: -6)
         NSLayoutConstraint.activate([
             close.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 8),
             close.topAnchor.constraint(equalTo: g.topAnchor, constant: 6),
@@ -297,8 +342,10 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             selectButton.topAnchor.constraint(equalTo: g.topAnchor, constant: 6),
             labelAddButton.leadingAnchor.constraint(equalTo: close.trailingAnchor, constant: 2),
             labelAddButton.topAnchor.constraint(equalTo: g.topAnchor, constant: 6),
+            clearSelButton.trailingAnchor.constraint(equalTo: selectButton.leadingAnchor, constant: -2),
+            clearSelButton.topAnchor.constraint(equalTo: g.topAnchor, constant: 6),
             nameLabel.leadingAnchor.constraint(equalTo: labelAddButton.trailingAnchor, constant: 6),
-            nameLabel.trailingAnchor.constraint(equalTo: selectButton.leadingAnchor, constant: -6),
+            nameToSelect,
             nameLabel.centerYAnchor.constraint(equalTo: close.centerYAnchor),
         ])
 
@@ -369,8 +416,19 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         }
         view.addSubview(starStack)
 
+        // prompt info: bottom-right, in the empty spot beside the quick tags (#78)
+        infoButton = makeButton("text.alignleft", "viewer-promptinfo")
+        infoButton.accessibilityLabel = "Prompt info"
+        infoButton.addTarget(self, action: #selector(infoTapped), for: .touchUpInside)
+        NSLayoutConstraint.activate([
+            infoButton.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -8),
+            Prefs.showFilmstrip
+                ? infoButton.bottomAnchor.constraint(equalTo: film.topAnchor, constant: -4)
+                : infoButton.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -6),
+        ])
+
         // quick tags: their own row right above the filmstrip, every tag on one line (text shrinks)
-        setupFlow(quickFlow, rows: 1, font: 13)
+        setupFlow(quickFlow, rows: 1, font: 13, trailing: infoButton.leadingAnchor)
         quickFlow.equalWidths = true
         quickFlow.accessibilityIdentifier = "viewer-tags"
         quickFlow.isHidden = quickKeys.isEmpty
@@ -409,7 +467,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
 
         installGestures()
         chrome = [close, labelAddButton, nameLabel, selectButton, playButton, favButton, moreButton, selLabel,
-                  film, starStack, chipFlow, labelFlow, quickFlow]
+                  film, starStack, chipFlow, labelFlow, quickFlow, clearSelButton, infoButton]
 
         statusObserver = NotificationCenter.default.addObserver(forName: .genStatus, object: nil, queue: .main) { [weak self] n in
             if let t = n.userInfo?["text"] as? String { self?.toast(t) }
@@ -491,10 +549,18 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                               for: .normal)
         selectButton.tintColor = sel ? .systemBlue : UIColor(white: 1, alpha: 0.88)
         selectButton.accessibilityValue = sel ? "on" : "off"
-        selLabel.isHidden = selected.isEmpty
+        selLabel.isHidden = true   // replaced by the orange clear-selection X next to the select button (#78)
         selLabel.text = "  \(selected.count) selected  "
+        let hasSel = !selected.isEmpty
+        if clearSelButton.isHidden == hasSel {
+            clearSelButton.isHidden = !hasSel
+            nameToSelect.isActive = !hasSel
+            nameToClear.isActive = hasSel
+        }
+        clearSelButton.accessibilityValue = "\(selected.count)"
         film?.reloadData()
         scrollFilm(animated: true)
+        if index >= rows.count - 15 { onNearEnd?() }
         if metaPath != r.p {
             metaPath = r.p
             loadMeta()
@@ -531,14 +597,15 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
 
     // MARK: info chips, quick tag and label buttons
 
-    private func setupFlow(_ f: FlowView, rows: Int, font: CGFloat) {
+    private func setupFlow(_ f: FlowView, rows: Int, font: CGFloat, trailing: NSLayoutXAxisAnchor? = nil) {
         f.maxRows = rows
         f.baseFont = font
         f.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(f)
         NSLayoutConstraint.activate([
             f.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
-            f.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
+            f.trailingAnchor.constraint(equalTo: trailing ?? view.safeAreaLayoutGuide.trailingAnchor,
+                                        constant: trailing == nil ? -8 : -4),
         ])
     }
 
@@ -796,12 +863,33 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         film.scrollToItem(at: IndexPath(item: index, section: 0), at: .centeredHorizontally, animated: animated)
     }
 
+    /// UIKit aborts the app if setViewControllers runs while the pager is still settling a swipe
+    /// (crash 2026-11-09: edge tap during a swipe), so a jump is dropped until the pager is idle.
+    private var pagerIdle: Bool {
+        guard !pagerBusy, let s = pagerScroll else { return !pagerBusy }
+        return !s.isDragging && !s.isDecelerating && !s.isTracking
+    }
+
     func goTo(_ i: Int, animated: Bool) {
-        guard i != index || currentPage == nil, let p = page(i) else { return }
+        guard i != index || currentPage == nil, pagerIdle, let p = page(i) else { return }
         let dir: UIPageViewController.NavigationDirection = i >= index ? .forward : .reverse
         index = i
-        pager.setViewControllers([p], direction: dir, animated: animated, completion: nil)
+        if animated {
+            pagerBusy = true
+            pager.setViewControllers([p], direction: dir, animated: true) { [weak self] _ in self?.pagerBusy = false }
+        } else {
+            pager.setViewControllers([p], direction: dir, animated: false, completion: nil)
+        }
         updateChrome()
+    }
+
+    /// The grid behind loaded another page: take the new rows if they extend the ones the viewer has.
+    func appendRows(_ newRows: [Row]) {
+        guard newRows.count > rows.count, !rows.isEmpty,
+              newRows[rows.count - 1].p == rows[rows.count - 1].p, newRows[0].p == rows[0].p else { return }
+        rows = newRows
+        filmBands = []
+        film?.reloadData()
     }
 
     // MARK: slideshow
@@ -855,6 +943,15 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     // MARK: selection, rating and favorite
 
     @objc private func selectTapped() { toggleSelect() }
+
+    @objc private func clearSelTapped() {
+        selected.removeAll()
+        onSelectionChanged?(selected)
+        updateChrome()
+        toast("Selection cleared")
+    }
+
+    @objc private func infoTapped() { showPrompt() }
 
     private func toggleSelect() {
         if selected.contains(index) { selected.remove(index) } else { selected.insert(index) }
@@ -920,6 +1017,29 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         case .zoom: currentPage?.toggleZoom()
         case .close: closeTapped()
         case .copyPC: run("Copy to PC") { try await API.postJSON("/copyimage", ["path": r.p]); return "Image copied on the PC" }
+        case .copyImage: copyImageToClipboard(r)
+        }
+    }
+
+    /// Phone clipboard gets the original PNG bytes (keeps the NAI metadata), else the shown image.
+    private func copyImageToClipboard(_ r: Row) {
+        toast("Copying...")
+        Task { @MainActor in
+            var data: Data? = nil
+            if let u = API.urlItems("/img", [("p", r.p), ("dl", "1")]) {
+                data = (try? await URLSession.shared.data(from: u))?.0
+            }
+            if let d = data, !d.isEmpty {
+                let type = r.p.lowercased().hasSuffix(".png") ? "public.png"
+                    : (r.p.lowercased().hasSuffix(".webp") ? "org.webmproject.webp" : "public.jpeg")
+                UIPasteboard.general.setData(d, forPasteboardType: type)
+                self.toast("Image copied")
+            } else if let img = self.currentPage?.currentImage {
+                UIPasteboard.general.image = img
+                self.toast("Image copied")
+            } else {
+                self.toast("Image not loaded yet")
+            }
         }
     }
 
@@ -1019,8 +1139,10 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                 elements.append(UIAction(title: "Register as char ref", image: UIImage(systemName: "person.crop.square")) { [weak self] _ in self?.perform(.registerCref) })
             case "vibe":
                 elements.append(UIAction(title: "Register as vibe", image: UIImage(systemName: "sparkles")) { [weak self] _ in self?.perform(.registerVibe) })
-            case "queueJob":
-                elements.append(UIAction(title: "Queue for job", image: UIImage(systemName: "tray.and.arrow.down")) { [weak self] _ in self?.perform(.queueJob) })
+            case "queueJob", "queueLater":
+                elements.append(UIAction(title: "Queue for later", image: UIImage(systemName: "tray.and.arrow.down")) { [weak self] _ in self?.perform(.queueJob) })
+            case "copyImage":
+                elements.append(UIAction(title: "Copy image", image: UIImage(systemName: "doc.on.doc.fill")) { [weak self] _ in self?.perform(.copyImage) })
             case "slideshowSpeed":
                 let speeds: [Double] = [1, 2, 3, 5, 10, 20, 30]
                 let now = slideSecs
@@ -1096,13 +1218,32 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         presentSheet(UIHostingController(rootView: sheet), large: true)
     }
 
+    /// Shares the original file under its real filename (a bare UIImage saved as IMG_xxxx, #78).
     private func shareImage() {
-        guard let img = currentPage?.currentImage else { toast("Image not loaded yet"); return }
+        guard let r = currentRow else { return }
         if playing { setPlaying(false) }
-        let vc = UIActivityViewController(activityItems: [img], applicationActivities: nil)
-        vc.popoverPresentationController?.sourceView = view
-        vc.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: 60, width: 1, height: 1)
-        present(vc, animated: true)
+        toast("Preparing...")
+        Task { @MainActor in
+            var item: Any? = nil
+            var fetched: Data? = nil
+            if let u = API.urlItems("/img", [("p", r.p), ("dl", "1")]) {
+                fetched = (try? await URLSession.shared.data(from: u))?.0
+            }
+            if let data = fetched, !data.isEmpty {
+                let name = r.p.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map(String.init) ?? r.n
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent("share", isDirectory: true)
+                try? FileManager.default.removeItem(at: dir)   // only the app's own temp share folder
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                let f = dir.appendingPathComponent(name.isEmpty ? "image.png" : name)
+                if (try? data.write(to: f)) != nil { item = f }
+            }
+            if item == nil { item = self.currentPage?.currentImage }
+            guard let it = item else { self.toast("Image not loaded yet"); return }
+            let vc = UIActivityViewController(activityItems: [it], applicationActivities: nil)
+            vc.popoverPresentationController?.sourceView = self.view
+            vc.popoverPresentationController?.sourceRect = CGRect(x: self.view.bounds.midX, y: 60, width: 1, height: 1)
+            self.present(vc, animated: true)
+        }
     }
 
     // MARK: pager data source / delegate
@@ -1121,11 +1262,13 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
 
     func pageViewController(_ pageViewController: UIPageViewController,
                             willTransitionTo pendingViewControllers: [UIViewController]) {
+        pagerBusy = true
         if playing { setPlaying(false) }   // the user took over
     }
 
     func pageViewController(_ pageViewController: UIPageViewController, didFinishAnimating finished: Bool,
                             previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
+        pagerBusy = false
         if completed, let cur = currentPage {
             index = cur.index
             updateChrome()
@@ -1138,10 +1281,31 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "f", for: indexPath) as! FilmCell
-        cell.configure(url: API.url("/thumb", ["p": rows[indexPath.item].p]),
+        let r = rows[indexPath.item]
+        cell.configure(url: API.url("/thumb", ["p": r.p]),
                        current: indexPath.item == index,
-                       selected: selected.contains(indexPath.item))
+                       selected: selected.contains(indexPath.item),
+                       starCount: RatingsStore.shared.star(r.p, fallback: r.stars),
+                       color: filmColor(indexPath.item))
         return cell
+    }
+
+    /// Same color the grid draws as this tile's border (Settings > Grid borders): labels win over prompt bands.
+    private func filmColor(_ i: Int) -> UIColor? {
+        let mode = BorderPrefs.mode
+        guard mode != "off", i < rows.count else { return nil }
+        if (mode == "prompt" || mode == "both") && filmBands.count != rows.count {
+            var out = [Int](repeating: 0, count: rows.count)
+            var b = 0
+            for k in rows.indices {
+                if k > 0 && (rows[k].fz ?? rows[k].p) != (rows[k - 1].fz ?? rows[k - 1].p) { b ^= 1 }
+                out[k] = b
+            }
+            filmBands = out
+        }
+        let labels = metaCache[rows[i].p]?.labels ?? rows[i].labels
+        return BorderPrefs.color(labels: labels, band: i < filmBands.count ? filmBands[i] : nil,
+                                 mode: mode, rules: BorderPrefs.rules)
     }
 
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
@@ -1205,6 +1369,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     @objc private func edgeTapped(_ g: UITapGestureRecognizer) {
         let next = g.location(in: view).x > view.bounds.midX ? index + 1 : index - 1
         guard next >= 0, next < rows.count else {
+            if next >= rows.count { onNearEnd?() }   // the grid may still have pages to load
             toast(next < 0 ? "First image" : "Last image")
             return
         }

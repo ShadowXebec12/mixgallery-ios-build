@@ -613,6 +613,7 @@ struct GridScreen: View {
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onViewerFilter(f) }
                                 },
                                 onClose: { opened = nil },
+                                onNearEnd: { model.loadMore() },
                                 onCloseAt: { i in
                                     if i < model.rows.count { revealPath = model.rows[i].p; revealToken += 1 }
                                 })
@@ -923,9 +924,9 @@ struct GridScreen: View {
         case "regen": batchGen(.regen)
         case "i2i": batchGen(.i2i)
         case "pcClip": batchPcClip()
-        case "queueJob":
+        case "queueJob", "queueLater":
             let n = JobQueue.shared.add([model.rows[i].p])
-            show(n > 0 ? "Queued for a job" : "Already queued")
+            show(n > 0 ? "Queued for later (\(JobQueue.shared.paths.count))" : "Already queued")
         case "save": batch("Save") { r in try await PhotoSaver.save(path: r.p) }
         case "gen", "addLabel":
             // these open a sheet that reads the selection, so the one image stays selected
@@ -978,7 +979,7 @@ struct GridScreen: View {
         show("Copied \(rs.count)")
     }
 
-    private func batch(_ title: String, _ op: @escaping (Row) async throws -> Void) {
+    private func batch(_ title: String, clearAfter: Bool = false, _ op: @escaping (Row) async throws -> Void) {
         let rs = selectedRows
         guard !rs.isEmpty else { show("Nothing selected"); return }
         Task { @MainActor in
@@ -995,6 +996,7 @@ struct GridScreen: View {
             var msg = failed == 0 ? "\(title): \(rs.count) done" : "\(title): \(rs.count - failed) done, \(failed) failed (\(lastErr))"
             if removedSinceBatch > 0 { msg += ", \(removedSinceBatch) removed from this view" }
             show(msg)
+            if clearAfter && failed == 0 && Prefs.clearSelAfterLabel { selected = [] }
         }
     }
 
@@ -1018,7 +1020,7 @@ struct GridScreen: View {
 
     private func batchQuickTag(_ key: String) {
         let v3 = source.v3
-        batch("Tag " + key) { r in
+        batch("Tag " + key, clearAfter: true) { r in
             try await API.postJSON("/quicktag_append", ["path": r.p, "list": key, "v3": v3])
         }
     }
@@ -1060,6 +1062,7 @@ struct GridScreen: View {
             var msg = failed.isEmpty ? "\(title): \(done.count) done" : "\(title): \(done.count) done, \(failed.count) failed (queued to retry)"
             if removedSinceBatch > 0 { msg += ", \(removedSinceBatch) removed from this view" }
             show(msg)
+            if failed.isEmpty && Prefs.clearSelAfterLabel { selected = [] }
         }
     }
 

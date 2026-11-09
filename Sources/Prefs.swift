@@ -9,7 +9,7 @@ extension Notification.Name {
 
 enum GestureAction: String, CaseIterable, Identifiable {
     case none, share, regen, regenActual, i2i, genSheet, favorite, select, copyName,
-         registerCref, registerVibe, queueJob, promptInfo, labels, zoom, close, copyPC
+         registerCref, registerVibe, queueJob, promptInfo, labels, zoom, close, copyPC, copyImage
 
     var id: String { rawValue }
 
@@ -26,12 +26,13 @@ enum GestureAction: String, CaseIterable, Identifiable {
         case .copyName: return "Copy filename"
         case .registerCref: return "Register as char ref"
         case .registerVibe: return "Register as vibe"
-        case .queueJob: return "Queue for job"
+        case .queueJob: return "Queue for later"
         case .promptInfo: return "Prompt info"
         case .labels: return "Labels and quick tags"
         case .zoom: return "Zoom in / out"
         case .close: return "Close viewer"
         case .copyPC: return "Copy to PC clip"
+        case .copyImage: return "Copy image to clipboard"
         }
     }
 }
@@ -97,6 +98,8 @@ enum Prefs {
     static var advanceRate: Bool { bool("viewerAdvanceRate", false) }
     static var advanceFav: Bool { bool("viewerAdvanceFav", false) }
     static var advanceLabel: Bool { bool("viewerAdvanceLabel", false) }
+    /// Grid: drop the selection once a batch label / quick tag finished without failures (#78).
+    static var clearSelAfterLabel: Bool { bool("clearSelAfterLabel", true) }
     /// The quick tags shown as buttons in the viewer, in the fixed list's order (at most five).
     static var quickTagKeys: [String] {
         let saved = Set(splitList(UserDefaults.standard.string(forKey: "viewerQuickTagKeys") ?? defaultQuickTagKeys, ","))
@@ -170,9 +173,11 @@ enum OrderList: String, CaseIterable, Identifiable {
                     ("skin", "Skin"), ("skin_tone", "Skin tone"), ("other", "Other")]
         case .viewerMenu:
             return [("promptInfo", "Prompt info"), ("labels", "Labels and quick tags"), ("poseList", "Add to pose list"),
+                    ("queueLater", "Queue for later"),
                     ("share", "Share image"), ("save", "Save to Photos"), ("copyPC", "Copy image to PC"),
+                    ("copyImage", "Copy image"),
                     ("copy", "Copy (name, path, hash)"), ("cref", "Register as char ref"),
-                    ("vibe", "Register as vibe"), ("queueJob", "Queue for job"), ("slideshowSpeed", "Slideshow speed"),
+                    ("vibe", "Register as vibe"), ("slideshowSpeed", "Slideshow speed"),
                     ("fileInfo", "File info")]
         case .batchActions:
             return [("selectAll", "Select all"), ("clear", "Clear"), ("copy", "Copy"), ("fav", "Fav"), ("rate", "Rate"),
@@ -192,8 +197,9 @@ enum OrderList: String, CaseIterable, Identifiable {
             return [("select", "Select"), ("copyName", "Copy filename"), ("copyPath", "Copy path"),
                     ("copyMix", "Copy mix id"), ("copyPrompt", "Copy prompt id"), ("copyHash", "Copy hash"),
                     ("fav", "Favorite"), ("rate5", "Rate 5 stars"), ("regen", "Regen"), ("i2i", "i2i"),
-                    ("gen", "Generate with options"), ("addLabel", "Add label"), ("pcClip", "Copy image to PC"),
-                    ("queueJob", "Queue for job"), ("save", "Save to Photos"), ("slideshow", "Slideshow from here")]
+                    ("gen", "Generate with options"), ("addLabel", "Add label"), ("queueLater", "Queue for later"),
+                    ("pcClip", "Copy image to PC"),
+                    ("save", "Save to Photos"), ("slideshow", "Slideshow from here")]
         case .drawerGroups:
             // same names as the Filters sheet tabs
             return [("Chars", "Chars"), ("Series", "Series"), ("Mixes", "Mixes"), ("Pose", "Pose"), ("Meta", "Meta"),
@@ -210,7 +216,7 @@ enum OrderList: String, CaseIterable, Identifiable {
         case "i2i": return "photo.on.rectangle"
         case "addLabel": return "tag"
         case "pcClip": return "doc.on.clipboard"
-        case "queueJob": return "tray.and.arrow.down"
+        case "queueJob", "queueLater": return "tray.and.arrow.down"
         case "save": return "square.and.arrow.down"
         case "slideshow": return "play.rectangle"
         default: return "circle"
@@ -244,11 +250,14 @@ enum OrderList: String, CaseIterable, Identifiable {
 
     func name(_ id: String) -> String { items.first(where: { $0.id == id })?.name ?? id }
 
-    /// Saved order, with unknown ids dropped and any new default ids appended.
+    /// Saved order, with unknown ids dropped. A new default id goes right after the id it follows in the
+    /// default list (so "Queue for later" lands under "Add to pose list"), or at the end if that is missing.
     var current: [String] {
         let known = items.map { $0.id }
         var out = (UserDefaults.standard.stringArray(forKey: key) ?? []).filter { known.contains($0) }
-        for k in known where !out.contains(k) { out.append(k) }
+        for (n, k) in known.enumerated() where !out.contains(k) {
+            if n > 0, let at = out.firstIndex(of: known[n - 1]) { out.insert(k, at: at + 1) } else { out.append(k) }
+        }
         return out
     }
 

@@ -32,6 +32,7 @@ struct SettingsView: View {
     @AppStorage("crefFidelity") private var crefFidelity = 1.0
     @AppStorage("chargenAccount") private var account = "default"
     @AppStorage("pinFilters") private var pinFilters = false
+    @AppStorage("clearSelAfterLabel") private var clearSelAfterLabel = true
     @AppStorage("selectionBarStyle") private var selectionBarStyle = "pill"
     @AppStorage("queueJobCmd") private var queueJobCmd = "genfilelist"
     @AppStorage("queueJobMode") private var queueJobMode = "full"
@@ -82,6 +83,8 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-tilebuttons")
                     Toggle("Show image count", isOn: $showCount)
                     Toggle("Keep filters when switching albums", isOn: $pinFilters)
+                    Toggle("Clear selection after labeling", isOn: $clearSelAfterLabel)
+                        .accessibilityIdentifier("settings-clearselafterlabel")
                     NavigationLink("Always excluded labels (\(Prefs.splitList(permaExclude, "\n").count))") {
                         LabelButtonChooser(saved: $permaExclude, title: "Always excluded", pickedHeader: "Excluded from every grid")
                     }
