@@ -2,6 +2,22 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-11-09 (night) - code review fixes, ff37eda..80bccad (COMPILES, CI run 42710816328, NO IPA yet)
+Plain summary: a read-through of grid, viewer, image loader, label queue and laptop backup found 10 issues; 9 are fixed.
+- ff37eda LaptopSync: nothing is pushed until the laptop copy was read once (`pulledOK`; a fresh install that could not
+  reach the server used to overwrite the backup with empty settings); snapshot built once after writes stop, not per
+  UserDefaults write; restore also reloads AlbumHistory, SavedSearchStore, LabelUndo, LabelRetry (new `reload()`).
+- 483d8d7 ImageLoader: /img decoded at max 3072 px into its own cache (`big`, 160 MB / 8 images), thumbs keep `mem`;
+  `fetchSingles` holds its batch slot until all singles are back.
+- 165930f `API.v5Scope` (task-local) set by `fetchPage`; fetches no longer write `API.v5`, GridScreen sets it on appear
+  and when the viewer opens.
+- 9cea758 `GridModel.rowsVersion` -> `GridVC.apply(_:version:)` returns early when rows did not change.
+- 80bccad batch label text says queued vs refused (refused are not retried, by design of #74 item 2); `batch()` throttles
+  the progress toast and batch rate posts one `imagesRated` for the whole run.
+- NOT fixed: stale image/thumb cache by path (server sends `immutable` with no version; needs a version in the URL,
+  e.g. file mtime, server + app). Batch rate/fav/quick tag are still one request per image (needs batch routes).
+- Not reviewed: Search, Jobs, Wiki, Filters, Gen, Unlabeled, Mix cards screens.
+
 ## PROGRESS 2026-11-09 (build started, usage limit hit)
 - DONE, NOT COMPILED: fd48019 viewer (crash guard, filmstrip stars/colors/paging, orange clear X, prompt info button,
   share/copy real file, Copy image gesture, Queue for later in viewer + grid menu, Generate "Use queued images",
