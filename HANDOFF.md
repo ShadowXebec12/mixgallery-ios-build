@@ -2,7 +2,18 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
-## NEXT SESSION: START HERE (updated 2026-11-09, design session, NOTHING BUILT/COMMITTED YET)
+## PROGRESS 2026-11-09 (build started, usage limit hit)
+- DONE, NOT COMPILED: fd48019 viewer (crash guard, filmstrip stars/colors/paging, orange clear X, prompt info button,
+  share/copy real file, Copy image gesture, Queue for later in viewer + grid menu, Generate "Use queued images",
+  clear selection after labeling); 94abd8a backup all settings. Pushed to webapp-port.
+- DONE + LIVE on 8899: gallery 60e8053 (unicode /img header, quick tag api char gen path, DOpus result read retry,
+  unknown labels rejected 400 -> app already drops 400s from the retry queue, label failures logged). Tested on 18995.
+- Owner REJECTED filename-based healing of moved files (removed): moved images wait for hash-based tracking.
+- NEXT: compile-only CI of fd48019 + 94abd8a (temp public build repo), then items 2-9 below (chips, range select,
+  jump buttons, sidebar long press, label sheet Recent/subgroups, label_groups.txt everywhere, exclusion presets,
+  search facets/history). Stuck-banner Discard button not done.
+
+## NEXT SESSION: START HERE (updated 2026-11-09, design session)
 Owner approved every item below through mockups but has NOT given the "go" to build. Wait for the go.
 WARNING: uncommitted half-done edits in the working tree (branch webapp-port). ViewerVC.swift does NOT compile yet:
 `appendRows`, `onNearEnd` storage, FilmCell `configure(... starCount:color:)` are referenced/half-added. Also edited:
