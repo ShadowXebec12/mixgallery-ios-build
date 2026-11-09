@@ -57,29 +57,139 @@ final class SearchCatalog: ObservableObject {
 @MainActor
 final class RecentSearches: ObservableObject {
     static let shared = RecentSearches()
-    private static let key = "recent_searches"
-    @Published private(set) var items: [Source] = []
+    private static let key = "search_history"
+    private static let oldKey = "recent_searches"
+    struct Entry: Codable, Hashable {
+        var source: Source
+        var last: Date
+        var count: Int
+    }
+    /// newest use first; no limit; a repeat search bumps its count and date
+    @Published private(set) var entries: [Entry] = []
+    var items: [Source] { entries.map { $0.source } }
 
     init() { reload() }
 
     func reload() {
-        if let d = UserDefaults.standard.data(forKey: Self.key), let a = try? JSONDecoder().decode([Source].self, from: d) {
-            items = a
+        if let d = UserDefaults.standard.data(forKey: Self.key), let a = try? JSONDecoder().decode([Entry].self, from: d) {
+            entries = a
+        } else if let d = UserDefaults.standard.data(forKey: Self.oldKey), let a = try? JSONDecoder().decode([Source].self, from: d) {
+            entries = a.enumerated().map { Entry(source: $1, last: Date().addingTimeInterval(-Double($0)), count: 1) }
         } else {
-            items = []
+            entries = []
         }
     }
 
     func add(_ s: Source) {
-        items.removeAll { $0 == s }
-        items.insert(s, at: 0)
-        items = Array(items.prefix(15))
-        if let d = try? JSONEncoder().encode(items) { UserDefaults.standard.set(d, forKey: Self.key) }
+        if let i = entries.firstIndex(where: { $0.source == s }) {
+            var e = entries.remove(at: i)
+            e.count += 1
+            e.last = Date()
+            entries.insert(e, at: 0)
+        } else {
+            entries.insert(Entry(source: s, last: Date(), count: 1), at: 0)
+        }
+        save()
     }
 
+    func remove(_ s: Source) { entries.removeAll { $0.source == s }; save() }
+
     func clear() {
-        items = []
+        entries = []
         UserDefaults.standard.removeObject(forKey: Self.key)
+    }
+
+    private func save() {
+        if let d = try? JSONEncoder().encode(entries) { UserDefaults.standard.set(d, forKey: Self.key) }
+    }
+}
+
+/// Search history: every search, with date and use count; sort Newest / Oldest / Most used.
+struct SearchHistorySheet: View {
+    let onPick: (Source) -> Void
+    @ObservedObject private var store = RecentSearches.shared
+    @State private var sort = 0
+    @State private var q = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private var shown: [RecentSearches.Entry] {
+        let base = store.entries.filter { q.isEmpty || $0.source.title.localizedCaseInsensitiveContains(q)
+            || ($0.source.filter.exprText ?? "").localizedCaseInsensitiveContains(q) }
+        switch sort {
+        case 1: return base.sorted { $0.last < $1.last }
+        case 2: return base.sorted { $0.count != $1.count ? $0.count > $1.count : $0.last > $1.last }
+        default: return base
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Picker("Sort", selection: $sort) {
+                    Text("Newest").tag(0)
+                    Text("Oldest").tag(1)
+                    Text("Most used").tag(2)
+                }
+                .pickerStyle(.segmented)
+                ForEach(shown, id: \.self) { e in
+                    Button { onPick(e.source); dismiss() } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(e.source.filter.exprText ?? e.source.title).lineLimit(2)
+                            Text(e.last.formatted(date: .abbreviated, time: .shortened) + "  ·  used \(e.count)x")
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions { Button("Remove", role: .destructive) { store.remove(e.source) } }
+                }
+            }
+            .searchable(text: $q, prompt: "Search history")
+            .navigationTitle("Search history")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+}
+
+/// Character / Series / Mix facet: the whole list, searchable, Most used or A-Z (not just the top 40).
+struct FacetPickerSheet: View {
+    let title: String
+    let list: [CountedName]
+    let onPick: (CountedName) -> Void
+    @State private var q = ""
+    @State private var az = false
+    @Environment(\.dismiss) private var dismiss
+
+    private var shown: [CountedName] {
+        let base = list.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }
+        return az ? base.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } : base.sorted { $0.count > $1.count }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Picker("Sort", selection: $az) {
+                    Text("Most used").tag(false)
+                    Text("A-Z").tag(true)
+                }
+                .pickerStyle(.segmented)
+                ForEach(shown) { c in
+                    Button { onPick(c); dismiss() } label: {
+                        HStack {
+                            Text(c.name).lineLimit(2)
+                            Spacer()
+                            Text(c.count.formatted()).font(.footnote).foregroundColor(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .searchable(text: $q, prompt: "Search " + title.lowercased())
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        }
     }
 }
 
@@ -177,6 +287,9 @@ struct SearchTab: View {
     @State private var naming = false
     @State private var newName = ""
     @State private var pinOnSave = false
+    @State private var facetSheet: String?
+    @State private var showHistory = false
+    @ObservedObject private var labelGroups = LabelGroups.shared
     @ObservedObject private var catalog = SearchCatalog.shared
     @ObservedObject private var mixStore = MixStore.shared
     @ObservedObject private var recents = RecentSearches.shared
@@ -219,6 +332,7 @@ struct SearchTab: View {
             SavedSheet(onSearch: { s in load(s); showSaved = false },
                        onBookmark: { b in showSaved = false; path.append(b) })
         }
+        .sheet(isPresented: $showHistory) { SearchHistorySheet { s in path.append(s) } }
         .alert("Name this search", isPresented: $naming) {
             TextField("Name", text: $newName)
             Button("Save") {
@@ -293,35 +407,58 @@ struct SearchTab: View {
     // MARK: facet chips: version, quick pickers, favorites, pinned searches
 
     private var facetRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Menu {
-                    Button("4.5") { v5 = false; v3 = false }
-                    Button("V5") { v5 = true; v3 = true }
-                    Button("V3") { v5 = false; v3 = true }
-                } label: { facet(v5 ? "V5 ▾" : (v3 ? "V3 ▾" : "4.5 ▾"), on: true) }
-                pickerMenu("Character", catalog.chars, "char")
-                pickerMenu("Series", catalog.series, "series")
-                pickerMenu("Pose", catalog.labels, "label")
-                Menu {
-                    ForEach(Array(mixStore.items.sorted { $0.count > $1.count }.prefix(40))) { m in
-                        Button("\(m.name ?? m.id)  \(m.count)") { addTerm(SearchTerm(kind: "mix", value: m.id, op: "and", title: m.name ?? m.id)) }
-                    }
-                } label: { facet("Mix ▾", on: terms.contains { $0.kind == "mix" }) }
-                Button { fav.toggle() } label: { facet(fav ? "♥ Favorites" : "♡ Favorites", on: fav) }
-                    .buttonStyle(.plain)
-                ForEach(saved.pinned) { p in
-                    Button { load(p) } label: {
-                        Label(p.name, systemImage: "pin.fill").font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(Color.orange.opacity(0.22), in: Capsule())
-                            .foregroundColor(.orange)
-                    }
-                    .buttonStyle(.plain)
+        WrapLayout(spacing: 6) {
+            Menu {
+                Button("4.5") { v5 = false; v3 = false }
+                Button("V5") { v5 = true; v3 = true }
+                Button("V3") { v5 = false; v3 = true }
+            } label: { facet(v5 ? "V5 ▾" : (v3 ? "V3 ▾" : "4.5 ▾"), on: true) }
+            Button { facetSheet = "char" } label: { facet("Char ▾", on: terms.contains { $0.kind == "char" }) }
+                .buttonStyle(.plain)
+            Button { facetSheet = "series" } label: { facet("Series ▾", on: terms.contains { $0.kind == "series" }) }
+                .buttonStyle(.plain)
+            groupMenu("Pose", "Pose")
+            groupMenu("Secondary", "Secondary pose")
+            groupMenu("Framing", "Framing")
+            groupMenu("Male", "Male")
+            groupMenu("Model", "Model")
+            groupMenu("Request", "Model / Request type")
+            Button { facetSheet = "mix" } label: { facet("Mix ▾", on: terms.contains { $0.kind == "mix" }) }
+                .buttonStyle(.plain)
+            Button { fav.toggle() } label: { facet(fav ? "♥" : "♡", on: fav) }
+                .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .task { await labelGroups.loadFile() }
+        .sheet(item: Binding(get: { facetSheet.map { FacetKind(id: $0) } }, set: { facetSheet = $0?.id })) { k in
+            switch k.id {
+            case "char":
+                FacetPickerSheet(title: "Characters", list: catalog.chars) { c in
+                    addTerm(SearchTerm(kind: "char", value: c.name, op: "and", title: c.name))
+                }
+            case "series":
+                FacetPickerSheet(title: "Series", list: catalog.series) { c in
+                    addTerm(SearchTerm(kind: "series", value: c.key.isEmpty ? c.name : c.key, op: "and", title: c.name))
+                }
+            default:
+                FacetPickerSheet(title: "Mixes", list: mixStore.items.map { CountedName(name: $0.name ?? $0.id, count: $0.count, key: $0.id) }) { c in
+                    addTerm(SearchTerm(kind: "mix", value: c.key.isEmpty ? c.name : c.key, op: "and", title: c.name))
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
         }
+    }
+
+    /// one label group of label_groups.txt (with its subgroups) as a facet menu, counts from the catalog
+    private func groupMenu(_ title: String, _ group: String) -> some View {
+        let names = labelGroups.fileOrder.filter { $0 == group || $0.hasPrefix(group + " / ") }
+            .flatMap { labelGroups.fileGroups[$0] ?? [] }
+        let low = Set(names.map { $0.lowercased() })
+        let list = catalog.labels.filter { low.contains($0.name.lowercased()) }
+        return Menu {
+            ForEach(list) { c in
+                Button("\(c.name)  \(c.count)") { addTerm(SearchTerm(kind: "label", value: c.name, op: "and")) }
+            }
+        } label: { facet(title + " ▾", on: terms.contains { $0.kind == "label" && low.contains($0.value.lowercased()) }) }
     }
 
     private func pickerMenu(_ title: String, _ list: [CountedName], _ kind: String) -> some View {
@@ -334,6 +471,8 @@ struct SearchTab: View {
             }
         } label: { facet(title + " ▾", on: terms.contains { $0.kind == kind }) }
     }
+
+    struct FacetKind: Identifiable { let id: String }
 
     private func facet(_ t: String, on: Bool) -> some View {
         Text(t).font(.caption.weight(.semibold))
@@ -478,9 +617,18 @@ struct SearchTab: View {
         }
         if !recents.items.isEmpty {
             Section {
-                ForEach(recents.items, id: \.self) { s in
-                    Button { path.append(s) } label: { Label(s.title, systemImage: "clock").lineLimit(2) }.buttonStyle(.plain)
+                ForEach(recents.entries.prefix(15), id: \.self) { e in
+                    Button { path.append(e.source) } label: {
+                        HStack {
+                            Label(e.source.filter.exprText ?? e.source.title, systemImage: "clock").lineLimit(2)
+                            Spacer()
+                            if e.count > 1 { Text("\(e.count)x").font(.caption).foregroundColor(.secondary) }
+                        }
+                    }
+                    .buttonStyle(.plain)
                 }
+                Button { showHistory = true } label: { Label("All search history", systemImage: "clock.arrow.circlepath") }
+                    .accessibilityIdentifier("search-history")
                 Button("Clear recent searches", role: .destructive) { recents.clear() }
             } header: { Text("Recent") }
         }
@@ -537,7 +685,10 @@ struct SearchTab: View {
         f.expr = SearchTerm.exprJSON(terms)
         f.exprText = terms.isEmpty ? nil : SearchTerm.text(terms)
         let s = Source(kind: .global, name: "", v3: v3, v5: v5 ? true : nil, filter: f)
-        if s != live { live = s }
+        if s != live {
+            live = s
+            if !terms.isEmpty || fav { recents.add(s) }
+        }
     }
 
     private func load(_ s: SavedSearch) {
