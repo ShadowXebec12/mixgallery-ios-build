@@ -997,17 +997,27 @@ struct GridScreen: View {
         show("Copied \(rs.count)")
     }
 
-    private func batch(_ title: String, clearAfter: Bool = false, _ op: @escaping (Row) async throws -> Void) {
+    /// `after` gets the rows that worked, once, when the whole run is over (one notification for all of
+    /// them, not one row removal and grid reload per image).
+    private func batch(_ title: String, clearAfter: Bool = false, after: (([Row]) -> Void)? = nil,
+                       _ op: @escaping (Row) async throws -> Void) {
         let rs = selectedRows
         guard !rs.isEmpty else { show("Nothing selected"); return }
         Task { @MainActor in
             var failed = 0
             var lastErr = ""
+            var ok: [Row] = []
+            var shownAt = Date.distantPast
             removedSinceBatch = 0
             for (i, r) in rs.enumerated() {
-                show("\(title) \(i + 1)/\(rs.count)")
-                do { try await op(r) } catch { failed += 1; lastErr = error.localizedDescription }
+                // progress text a few times a second, not a screen update per image
+                if Date().timeIntervalSince(shownAt) > 0.4 {
+                    show("\(title) \(i + 1)/\(rs.count)")
+                    shownAt = Date()
+                }
+                do { try await op(r); ok.append(r) } catch { failed += 1; lastErr = error.localizedDescription }
             }
+            after?(ok)
             // let the "labeled" notifications land first, so the summary can say what left the view
             try? await Task.sleep(nanoseconds: 150_000_000)
             flushRemovals()
@@ -1027,12 +1037,13 @@ struct GridScreen: View {
     }
 
     private func batchRate(_ n: Int) {
-        batch(n == 0 ? "Clear rating" : "Rate \(n)") { r in
-            try await API.postJSON("/rate", ["path": r.p, "value": n])
-            await MainActor.run {
-                RatingsStore.shared.setStar(r.p, n)
-                if n > 0 { NotificationCenter.default.post(name: .imagesRated, object: nil, userInfo: ["paths": [r.p]]) }
+        batch(n == 0 ? "Clear rating" : "Rate \(n)", after: { ok in
+            if n > 0 && !ok.isEmpty {
+                NotificationCenter.default.post(name: .imagesRated, object: nil, userInfo: ["paths": ok.map { $0.p }])
             }
+        }) { r in
+            try await API.postJSON("/rate", ["path": r.p, "value": n])
+            await MainActor.run { RatingsStore.shared.setStar(r.p, n) }
         }
     }
 
@@ -1053,6 +1064,7 @@ struct GridScreen: View {
         Task { @MainActor in
             var done: [String] = []
             var failed: [String] = []
+            var queued = 0                  // of the failed ones: really waiting in the retry queue
             var changed: [String] = []      // paths where the label really flipped (undo touches only these)
             var i = 0
             while i < paths.count {
@@ -1067,6 +1079,7 @@ struct GridScreen: View {
                 } catch {
                     LabelRetry.shared.enqueue(paths: chunk, labels: [label], op: op, error: error)
                     failed += chunk
+                    if !LabelRetry.isPermanent(error) { queued += chunk.count }
                 }
                 i += 100
             }
@@ -1077,7 +1090,10 @@ struct GridScreen: View {
             }
             try? await Task.sleep(nanoseconds: 150_000_000)
             flushRemovals()
-            var msg = failed.isEmpty ? "\(title): \(done.count) done" : "\(title): \(done.count) done, \(failed.count) failed (queued to retry)"
+            // only whole-request failures are queued; images the server refused are not retried, so say so
+            var msg = "\(title): \(done.count) done"
+            if queued > 0 { msg += ", \(queued) queued to retry" }
+            if failed.count > queued { msg += ", \(failed.count - queued) refused by the server (not retried)" }
             if removedSinceBatch > 0 { msg += ", \(removedSinceBatch) removed from this view" }
             show(msg)
             if failed.isEmpty && Prefs.clearSelAfterLabel { selected = [] }
