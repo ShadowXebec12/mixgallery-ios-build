@@ -743,9 +743,10 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             case .prompt(let v): kind = "prompt"; value = v
             case .everywhere: kind = "prompt"; value = title
             }
-            let tapF: ViewerFilter = kind != "prompt" && Prefs.chipEverywhere(kind) ? .everywhere(f) : f
+            // prompt id chip too: hold = This view / Everywhere / Copy, tap = Settings default
+            let tapF: ViewerFilter = Prefs.chipEverywhere(kind) ? .everywhere(f) : f
             var menu: UIMenu? = nil
-            if kind != "prompt" {
+            if case .everywhere = f {} else {
                 menu = UIMenu(children: [
                     UIAction(title: "This view", image: UIImage(systemName: "rectangle.stack")) { [weak self] _ in
                         self?.setPlaying(false); self?.onFilter?(f)

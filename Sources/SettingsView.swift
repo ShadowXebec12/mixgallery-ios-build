@@ -18,6 +18,7 @@ struct SettingsView: View {
     @AppStorage("chipScope_label") private var scopeLabel = false
     @AppStorage("chipScope_mix") private var scopeMix = false
     @AppStorage("chipScope_char") private var scopeChar = false
+    @AppStorage("chipScope_prompt") private var scopePrompt = false
     @AppStorage("viewerChipStyle") private var chipStyle = true
     @AppStorage("viewerQuickTags") private var viewerQuickTags = true
     @AppStorage("viewerQuickTagKeys") private var quickTagKeys = Prefs.defaultQuickTagKeys
@@ -118,6 +119,7 @@ struct SettingsView: View {
                     Toggle("Label chip opens every album", isOn: $scopeLabel)
                     Toggle("Mix chip opens every album", isOn: $scopeMix)
                     Toggle("Character chip opens every album", isOn: $scopeChar)
+                    Toggle("Prompt id chip opens every album", isOn: $scopePrompt)
                 } header: {
                     Text("Viewer chips")
                 } footer: {
