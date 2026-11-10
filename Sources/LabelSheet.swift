@@ -242,10 +242,10 @@ struct TabbedLabelSheet: View {
             .navigationTitle("Labels")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                // Clear: untick every label on screen (Save then removes the ones the image had)
+                // Clear: drop the picks made in this sheet (the image's own labels are not touched)
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Clear") { staged = [] }
-                        .disabled(staged.isEmpty)
+                    Button("Clear") { staged = current }
+                        .disabled(changes == 0)
                         .accessibilityIdentifier("labelsheet-clear")
                 }
                 ToolbarItem(placement: .confirmationAction) {
