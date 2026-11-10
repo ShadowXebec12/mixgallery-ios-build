@@ -13,7 +13,30 @@ Plain summary: sorts no longer apply the previous sort (newest gave oldest, late
   switch is 0.05-0.34 s and a page 0.02-0.04 s (was 0.6-1.9 s per request). My extra cache branch
   (gallery `fix/xalbum-sort-cache`, cd87913) is redundant, left unmerged.
 
-## NEXT: finish the Immich-style grid (owner asked 2026-11-10, NOT DONE, start here)
+## 2026-11-10 (random access) - rows load by position like Immich, IPA af4f39b (CI run 42875213261)
+Plain summary: the grid no longer loads pages 1, 2, 3... in order. Every image of the album has a slot from page 0 on,
+and only the pages around the screen are fetched (nearest first, 3 at once), so any spot of the 31k album costs one page.
+- Measured first (live 8899): thumbs were NOT the delay (30 cached thumbs 0.02 s warm); pages were 0.2-1.1 s each and
+  loaded strictly in order, so the end of `api char gens best riz` waited behind ~158 pages (30-80 s).
+- Immich model (`mobile/lib/domain/services/timeline.service.dart`: `loadAssets(index, count)`, `hasRange`, placeholder
+  row until the window is loaded). Ours: `GridModel.sparse`, `rows` = one slot per image, unfetched slot = blank row
+  (`Row.isBlank`, empty path). `GridVC` reports the rows on screen (`onNeed`) -> `GridModel.need` -> `pump` / `loadPage`
+  (one page before, two after). A page that lands only refreshes the tiles on screen (no reloadData).
+- Off (old in-order paging) when the first page is not a full 200 rows, and for views with album headers (id search
+  without a sort): `GridModel(sparse:)`.
+- Viewer gets the unbroken run of loaded rows around the opened image (`runStart`, `run(from:through:)`, `Opened.base`);
+  all indexes crossing grid <-> viewer are shifted by `base`. Swiping forward loads the next page; swiping BACK stops at
+  the start of that run (usually 200+ images before where you opened). ViewerVC itself not changed.
+- Scroll restore: anchor saved as "index<TAB>path" (`SessionState.saveAnchor(_:index:for:)`, `anchorIndex`), so a big
+  album jumps back to the row number before that page is loaded. Old saves (path only) restore within page 0 only.
+- Select all = loaded rows only (`loadedIndexes`). Count pill shows the total, not "loaded / total".
+- Server gallery fcbe953 (live 8899): /thumbs reads a batch 8 at a time; /xalbum list kept 120 s. 25 random landings:
+  page median 0.02 s (max 3.0 s on a list rebuild), first 30 thumbs median 0.18 s (max 1.3 s).
+- NOT checked on a phone. Not built: rows kept on the phone (Immich has them in a local DB, zero network per landing),
+  blurry colour placeholder (thumbhash). Owner is weighing a fork of the Immich app instead; asked to try this IPA first.
+- IPA `ios apps\MixGallery\MixGallery.ipa` = af4f39b; previous `past versions\MixGallery 0.9 13c5f2e.ipa`. Build repo private.
+
+## NEXT: finish the Immich-style grid (item 1 DONE in af4f39b, items 2-6 still open)
 Owner wants grid thumbs instant and smooth on big albums (unlabeled api best riz ~25k, V5 ass pinup), like Immich.
 Half done in d2c24a9 + gallery 7ef66f5/b92b18c (entry below). Left to do, in this order:
 1. Random-access pages (the real Immich model, `mobile/lib/domain/services/timeline.service.dart`: total known up
