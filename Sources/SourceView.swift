@@ -666,7 +666,7 @@ struct GridScreen: View {
             Text("\(selected.count) images, saved to temp file lists, mix gallery slideshow txts")
         }
         .fullScreenCover(item: $opened) { o in
-            ViewerRepresentable(rows: model.rows, start: o.index, isV3: source.v3, autoplay: o.autoplay,
+            ViewerRepresentable(rows: model.rows, start: o.index, isV3: source.v3, allLabels: source.kind == .xalbum, autoplay: o.autoplay,
                                 session: o.token,
                                 pose: source.albumName ?? "", selected: selected,
                                 onSelectionChanged: { s in
@@ -1125,7 +1125,7 @@ struct GridScreen: View {
         let real = op == "add" && labels.contains { !LabelCatalog.shared.isMeta($0) }
         let paths = selectedRows.map { $0.p }
         guard !paths.isEmpty, !labels.isEmpty else { show("Nothing selected"); return }
-        if op == "add" { labels.forEach { RecentLabels.push($0) } }
+        if op == "add" { RecentLabels.push(labels) }
         let title = (op == "add" ? "Label " : "Unlabel ") + labels.joined(separator: ", ")
         show(title + ": \(paths.count)...")
         Task { @MainActor in

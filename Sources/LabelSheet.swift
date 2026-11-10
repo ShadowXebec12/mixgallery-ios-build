@@ -5,14 +5,19 @@ import SwiftUI
 enum RecentLabels {
     private static let key = "recentLabels"
     static var list: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
-    static func push(_ l: String) {
-        UserDefaults.standard.set(Array(([l] + list.filter { $0 != l }).prefix(5)), forKey: key)
-        LabelHistory.record(l)
+    static func push(_ l: String) { push([l]) }
+    /// One apply action: these labels become one history entry (a combo when more than one).
+    static func push(_ ls: [String]) {
+        guard !ls.isEmpty else { return }
+        var cur = list
+        for l in ls { cur = [l] + cur.filter { $0 != l } }
+        UserDefaults.standard.set(Array(cur.prefix(10)), forKey: key)
+        LabelHistory.record(ls)
     }
 }
 
-/// Label sheet Recent tab: every label added from the app with its time. Labels added within 2
-/// minutes of each other are one combo. Pins are combos (or single labels) kept at the top.
+/// Label sheet Recent tab: every label added from the app with its time. A combo is only the
+/// labels applied together in one action. Pins are combos (or single labels) kept at the top.
 /// The lists are also written on the PC (Temp\dopus_live_label_recent / _combos / _pins .txt) so
 /// the DOpus label button can show the same recents.
 enum LabelHistory {
@@ -30,15 +35,10 @@ enum LabelHistory {
         (UserDefaults.standard.array(forKey: pinKey) as? [[String]]) ?? []
     }
 
-    static func record(_ l: String) {
-        var e = entries
-        if var last = e.last, Date().timeIntervalSince(last.t) < 120 {
-            if !last.labels.contains(l) { last.labels.append(l) }
-            last.t = Date()
-            e[e.count - 1] = last
-        } else {
-            e.append(Entry(labels: [l], t: Date()))
-        }
+    static func record(_ ls: [String]) {
+        var e = entries, uniq: [String] = []
+        for l in ls where !uniq.contains(l) { uniq.append(l) }
+        e.append(Entry(labels: uniq, t: Date()))
         if e.count > 300 { e.removeFirst(e.count - 300) }
         if let d = try? JSONEncoder().encode(e) { UserDefaults.standard.set(d, forKey: key) }
         sync()

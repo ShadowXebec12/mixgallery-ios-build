@@ -16,6 +16,8 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
     let rows: [Row]
     let start: Int
     var isV3: Bool = false
+    /// Unlabeled albums: show every label the file has (meta ones too), not the row's pose tags
+    var allLabels: Bool = false
     var autoplay: Bool = false
     /// Opened.token: same token = the same open of the viewer being rebuilt, resume where it was.
     var session: UUID? = nil
@@ -39,6 +41,7 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
         }
         vc.session = session
         vc.isV3 = isV3
+        vc.allLabels = allLabels
         vc.autoplay = autoplay
         vc.pose = pose
         vc.selected = selected
@@ -210,6 +213,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     /// The image the open viewer is on, so a rebuilt viewer resumes there (#74 item 14).
     static var resume: (token: UUID, path: String)?
     var isV3 = false
+    var allLabels = false
     var autoplay = false
     var pose = ""
     var selected: Set<Int> = []
@@ -682,7 +686,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                 m.labels = m.labels.filter { !removes.contains($0) } + adds.filter { !m.labels.contains($0) }
                 self.store(r.p, m)
             }
-            adds.forEach { RecentLabels.push($0) }
+            RecentLabels.push(adds)
             self.renderMeta()
             let n = targets.count == 1 ? "" : " on \(targets.count) images"
             self.toast(bad == 0 ? "Labels saved" + n : "\(bad) image(s) queued to retry")
@@ -721,7 +725,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     }
 
     private func meta(for r: Row) -> Meta {
-        metaCache[r.p] ?? Meta(mix: r.mid ?? "", char: "", fz: r.fz ?? "", labels: r.labels, quick: [], loaded: false)
+        metaCache[r.p] ?? Meta(mix: r.mid ?? "", char: "", fz: r.fz ?? "", labels: allLabels ? [] : r.labels, quick: [], loaded: false)
     }
 
     private func store(_ p: String, _ m: Meta) {
@@ -764,11 +768,11 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         }
         if !m.fz.isEmpty { chip("Prompt " + m.fz + " ›", "viewer-chip-prompt", .prompt(m.fz), on: true) }
         let catalog = LabelCatalog.shared
-        if Prefs.chipPose && catalogReady {
+        if (Prefs.chipPose || allLabels) && catalogReady {
             // label_groups.txt order: Pose, Secondary pose, Framing, Model, Request type, Cross model gen
             // first (each group its own color), then every other label as before
             let groups = LabelGroups.shared
-            let pose = m.labels.filter { !Self.isStyleLabel($0) && (!catalog.isMeta($0) || groups.chipRank($0) != nil) }
+            let pose = m.labels.filter { !Self.isStyleLabel($0) && (allLabels || !catalog.isMeta($0) || groups.chipRank($0) != nil) }
             for l in pose.sorted(by: { (groups.chipRank($0) ?? Int.max) < (groups.chipRank($1) ?? Int.max) }) {
                 chip(l, "viewer-chip-label-" + l, .label(l), bg: groups.chipColor(l))
             }
@@ -779,7 +783,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             let cs = m.chars.isEmpty ? (m.char.isEmpty ? [] : [m.char]) : m.chars
             for c in cs { chip(c, "viewer-chip-char-" + c, .char(c)) }
         }
-        if Prefs.chipStyle {
+        if Prefs.chipStyle || allLabels {
             for l in m.labels where Self.isStyleLabel(l) { chip(l, "viewer-chip-label-" + l, .label(l)) }
         }
         chipFlow.set(chips)
@@ -808,7 +812,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         metaTask?.cancel()
         guard let r = currentRow else { return }
         let wantPrompt = Prefs.chipMix || Prefs.chipChar
-        let wantLabels = Prefs.chipPose || Prefs.chipStyle || !labelButtons.isEmpty
+        let wantLabels = allLabels || Prefs.chipPose || Prefs.chipStyle || !labelButtons.isEmpty
         let wantQuick = !quickKeys.isEmpty
         if metaCache[r.p]?.loaded == true && (catalogReady || !wantLabels) { return }
         guard wantPrompt || wantLabels || wantQuick else { return }
