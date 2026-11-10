@@ -28,6 +28,8 @@ struct Row: Decodable, Identifiable, Hashable {
     /// image of a mix that is not in any pose dir (mix view extras)
     var nopose = false
     var id: String { p }
+    /// A grid slot whose row has not been fetched yet (GridModel random access): empty path.
+    var isBlank: Bool { p.isEmpty }
 
     enum K: String, CodingKey { case p, n, s, h, pid, mid, stars, d, labels, fz, album, pid3, nopose }
 

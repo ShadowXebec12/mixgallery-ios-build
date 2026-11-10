@@ -35,13 +35,17 @@ struct GridRepresentable: UIViewControllerRepresentable {
     @Binding var selected: Set<Int>
     let onOpen: (Int) -> Void
     let onNearEnd: () -> Void
+    /// Random access: the first and last row on screen, so the model fetches the pages around them.
+    var onNeed: ((Int, Int) -> Void)? = nil
     let onBeginSelect: (Int) -> Void
     let onFavToggle: (Int) -> Void
     var onSwipeUp: (() -> Void)? = nil
     var onCopied: ((String) -> Void)? = nil
-    var onTopChanged: ((String) -> Void)? = nil
+    var onTopChanged: ((String, Int) -> Void)? = nil
     /// Set once after the first page lands to jump back to where the user was.
     var restoreTo: String? = nil
+    /// Row number of `restoreTo` when it was saved: used when that part of the album is not loaded yet.
+    var restoreIndex: Int? = nil
     /// Prompt id / global results: a header above each album's run of images.
     var groupByAlbum: Bool = false
     /// Star count badge on every rated tile (Unlabeled albums), even with tile buttons off.
@@ -55,6 +59,8 @@ struct GridRepresentable: UIViewControllerRepresentable {
     var rowsVersion: Int? = nil
     /// GridModel.gridTotal: the grid lays out this many tiles at once; rows fill in as pages arrive.
     var total: Int? = nil
+    /// GridModel.sparse: `rows` has a slot for every image, blank until its page is fetched.
+    var sparse: Bool = false
 
     func makeUIViewController(context: Context) -> GridVC {
         let vc = GridVC()
@@ -77,7 +83,12 @@ struct GridRepresentable: UIViewControllerRepresentable {
         vc.onCopied = onCopied
         vc.onTopChanged = onTopChanged
         vc.onNeedMoreForRestore = onNearEnd
-        if let r = restoreTo, vc.pendingRestore == nil, vc.restoreDone == false { vc.pendingRestore = r }
+        vc.onNeed = onNeed
+        vc.sparse = sparse
+        if let r = restoreTo, vc.pendingRestore == nil, vc.restoreDone == false {
+            vc.pendingRestore = r
+            vc.pendingRestoreIndex = restoreIndex
+        }
         vc.isV3 = isV3
         vc.groupByAlbum = groupByAlbum
         vc.starBadges = starBadges
@@ -339,9 +350,13 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     var onSwipeUp: (() -> Void)?
     var onCopied: ((String) -> Void)?
     /// Path of the image at the top of the grid, reported when scrolling stops.
-    var onTopChanged: ((String) -> Void)?
+    var onTopChanged: ((String, Int) -> Void)?
+    var onNeed: ((Int, Int) -> Void)?
+    /// `rows` has one slot per image of the album; a slot whose page is not fetched yet is a blank row.
+    var sparse = false
     /// Image to scroll back to once it shows up in a loaded page (set on restore).
     var pendingRestore: String?
+    var pendingRestoreIndex: Int?
     private(set) var restoreDone = false
     var groupByAlbum = false
     var starBadges = false
@@ -358,6 +373,9 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             starts.append(i); titles.append(rows[i].album ?? "")
         }
     }
+
+    /// Row `i` exists and is loaded (not a blank slot).
+    private func has(_ i: Int) -> Bool { i >= 0 && i < rows.count && !rows[i].isBlank }
 
     private func flat(_ p: IndexPath) -> Int { (p.section < starts.count ? starts[p.section] : 0) + p.item }
 
@@ -520,7 +538,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     private func index(at pt: CGPoint) -> Int? {
         guard let p = cv.indexPathForItem(at: pt) else { return nil }
         let i = flat(p)
-        return i < rows.count ? i : nil
+        return has(i) ? i : nil
     }
 
     @objc private func rangePan(_ g: UIPanGestureRecognizer) {
@@ -663,7 +681,17 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         // or cells keep showing the old images and look like repeats (#6)
         let isAppend = !groupByAlbum && old > 0 && new.count > old
             && new[0].p == oldRows[0].p && new[old - 1].p == oldRows[old - 1].p
-        if isAppend && items == oldItems {
+        if sparse && !regroup && !groupByAlbum && old > 0 && items == oldItems && new.count == old {
+            // every slot is already laid out: a page landed (or the order changed), so only the
+            // tiles on screen need a look. No reloadData, the grid does not flash or jump.
+            let reordered = new[0].p != oldRows[0].p
+            for case let cell as ThumbCell in cv.visibleCells {
+                guard let p = cv.indexPath(for: cell) else { continue }
+                let i = flat(p)
+                if has(i) { fill(cell, i) } else { cell.blank() }
+            }
+            if reordered { cv.setContentOffset(CGPoint(x: 0, y: -cv.adjustedContentInset.top), animated: false) }
+        } else if isAppend && items == oldItems {
             // the whole album is already laid out: give the blank tiles on screen their image
             for case let cell as ThumbCell in cv.visibleCells {
                 guard let p = cv.indexPath(for: cell) else { continue }
@@ -694,6 +722,19 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             restoreDone = true
             return
         }
+        if sparse {
+            // not in a loaded page: go to the row number it had; its page loads once it is on screen
+            if let i = pendingRestoreIndex, i > 0, i < itemTotal {
+                cv.layoutIfNeeded()
+                let target = ip(i)
+                if target.section < cv.numberOfSections, target.item < cv.numberOfItems(inSection: target.section) {
+                    cv.scrollToItem(at: target, at: .top, animated: false)
+                }
+            }
+            pendingRestore = nil
+            restoreDone = true
+            return
+        }
         restoreTries += 1
         if restoreTries > 8 {          // about 8 pages deep; past that, just stay at the top
             pendingRestore = nil
@@ -704,7 +745,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     }
 
     private func decorate(_ cell: ThumbCell, _ i: Int) {
-        guard i < rows.count else { return }
+        guard has(i) else { return }
         let r = rows[i]
         cell.chipOrder = tileOrder
         cell.decorate(selected: selected.contains(i),
@@ -729,7 +770,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     /// Copy chip over a tile: the fields on the row are instant, the prompt sections need one
     /// fetch for that image (the same /prompt call the prompt sheet makes).
     private func copyField(_ id: String, at i: Int) {
-        guard i < rows.count else { return }
+        guard has(i) else { return }
         let r = rows[i]
         switch id {
         case "name": Clip.copy(r.n); onCopied?("Copied filename"); return
@@ -811,8 +852,8 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     }
 
     private func reportTop() {
-        guard let top = cv.indexPathsForVisibleItems.min(), flat(top) < rows.count else { return }
-        onTopChanged?(rows[flat(top)].p)
+        guard let top = cv.indexPathsForVisibleItems.min(), has(flat(top)) else { return }
+        onTopChanged?(rows[flat(top)].p, flat(top))
     }
 
     func scrollViewDidEndDecelerating(_ sv: UIScrollView) { reportTop() }
@@ -860,7 +901,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "c", for: indexPath) as! ThumbCell
         let i = flat(indexPath)
-        if i < rows.count { fill(cell, i) } else { cell.blank() }
+        if has(i) { fill(cell, i) } else { cell.blank() }
         return cell
     }
 
@@ -880,7 +921,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     private let keepAhead = 1000
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        if flat(indexPath) >= rows.count - keepAhead { onNearEnd?() }
+        if !sparse && flat(indexPath) >= rows.count - keepAhead { onNearEnd?() }
     }
 
     // MARK: look-ahead (Immich-style: thumbs for the next screens load before you scroll to them)
@@ -904,17 +945,18 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         guard let lo = vis.min(), let hi = vis.max() else { return }
         // one page arrives at a time: after each one (and on every scroll) ask again until the rows
         // are keepAhead past the screen. Tiles on screen can be past the loaded rows (blank), so clamp.
-        if flat(hi) >= rows.count - keepAhead && rows.count < itemTotal { onNearEnd?() }
+        if !sparse && flat(hi) >= rows.count - keepAhead && rows.count < itemTotal { onNearEnd?() }
         let first = min(flat(lo), rows.count - 1), last = min(flat(hi), rows.count - 1)
         if !force && abs(first - lastLookFirst) < max(columns, 1) { return }
         lastLookFirst = first
+        if sparse { onNeed?(first, last) }
         let screen = max(last - first + 1, columns * 4)
         let fwd = Array(stride(from: last + 1, to: min(rows.count, last + 1 + screen * 6), by: 1))
         let back = first > 0 ? Array(stride(from: first - 1, through: max(0, first - screen * 2), by: -1)) : []
         let upFwd = first > 0 ? Array(stride(from: first - 1, through: max(0, first - screen * 6), by: -1)) : []
         let upBack = Array(stride(from: last + 1, to: min(rows.count, last + 1 + screen * 2), by: 1))
         let idx = scrollingDown ? fwd + back : upFwd + upBack
-        ImageLoader.shared.setLookahead(idx.map { rows[$0].p })
+        ImageLoader.shared.setLookahead(idx.compactMap { rows[$0].isBlank ? nil : rows[$0].p })
     }
 
     // MARK: layout
@@ -930,14 +972,14 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         let i = flat(indexPath)
-        guard i < rows.count else { return }
+        guard has(i) else { return }
         if selecting { toggleSelection(i) } else { onOpen?(i) }
     }
 
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath,
                         point: CGPoint) -> UIContextMenuConfiguration? {
         let i = flat(indexPath)
-        guard i < rows.count else { return nil }
+        guard has(i) else { return nil }
         let r = rows[i]
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             // Settings > Order > Grid long press menu: the first 6 switched-on entries.

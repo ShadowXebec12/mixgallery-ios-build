@@ -22,7 +22,111 @@ final class GridModel: ObservableObject {
     private var gen = 0
     private var fetch: (Int) async throws -> ([Row], Int)
 
-    init(fetch: @escaping (Int) async throws -> ([Row], Int)) { self.fetch = fetch }
+    // Random access (Immich's timeline: total known up front, rows loaded by position). After page 0
+    // `rows` holds one slot per image of the album; slots not fetched yet are blank rows (empty path).
+    // The grid says which rows are on screen (`need`) and only the pages around them are fetched,
+    // nearest first, so a jump to the end of a 30k album costs one page, not every page before it.
+    static let per = 200
+    private(set) var sparse = false
+    /// False for views with album headers (they need every row in order): those keep paging in order.
+    private var allowSparse: Bool
+    private var want: ClosedRange<Int>?
+    private var focus = 0
+    private var flying = Set<Int>()
+    private var tries: [Int: Int] = [:]
+
+    init(sparse: Bool = true, fetch: @escaping (Int) async throws -> ([Row], Int)) {
+        self.allowSparse = sparse
+        self.fetch = fetch
+    }
+
+    /// "12,345" when every slot is laid out, "400 / 12,345" while paging in order.
+    var countText: String {
+        sparse ? total.formatted() : "\(rows.count.formatted()) / \(total.formatted())"
+    }
+
+    /// Rows `first...last` are on screen: fetch their pages plus one page before and two after.
+    func need(_ first: Int, _ last: Int) {
+        guard sparse, !rows.isEmpty else { return }
+        let per = Self.per
+        let lo = max(0, first - per) / per
+        let hi = max(lo, min(rows.count - 1, max(last, first) + 2 * per) / per)
+        let w = lo...hi
+        if w != want {
+            want = w
+            tries = tries.filter { w.contains($0.key) }     // a page that failed is tried again when you come back
+        }
+        focus = max(0, (first + last) / 2) / per
+        pump()
+    }
+
+    private func pageBlank(_ pg: Int) -> Bool {
+        let a = pg * Self.per
+        guard a < rows.count else { return false }
+        let b = min(rows.count, a + Self.per)
+        return rows[a].isBlank || rows[b - 1].isBlank || rows[a..<b].contains(where: { $0.isBlank })
+    }
+
+    private func pump() {
+        guard sparse, let w = want else { return }
+        while flying.count < 3 {
+            let open = w.filter { !flying.contains($0) && (tries[$0] ?? 0) < 3 && pageBlank($0) }
+            guard let pg = open.min(by: { abs($0 - focus) < abs($1 - focus) }) else { return }
+            flying.insert(pg)
+            tries[pg, default: 0] += 1
+            Task { await loadPage(pg) }
+        }
+    }
+
+    private func loadPage(_ pg: Int) async {
+        let g = gen
+        let got = try? await fetch(pg)
+        guard g == gen else { return }
+        flying.remove(pg)
+        guard let (r, serverTotal) = got else {
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard let self = self, g == self.gen else { return }
+                self.pump()
+            }
+            return
+        }
+        let per = Self.per, a = pg * per
+        var t = max(serverTotal, 0)
+        if r.count < per && a + r.count < t { t = a + r.count }      // the list ends here, whatever the total said
+        if t < rows.count {
+            rows.removeSubrange(t...)
+        } else if t > rows.count {
+            rows.append(contentsOf: [Row](repeating: Row(path: ""), count: t - rows.count))
+        }
+        if total != t { total = t }
+        let n = min(r.count, max(0, rows.count - a))
+        if n > 0 { rows.replaceSubrange(a..<(a + n), with: r[0..<n]) }
+        pump()
+    }
+
+    /// First row of the unbroken run of loaded rows that holds row `i` (the viewer gets that run).
+    func runStart(_ i: Int) -> Int {
+        guard i >= 0, i < rows.count else { return 0 }
+        var a = i
+        while a > 0 && !rows[a - 1].isBlank { a -= 1 }
+        return a
+    }
+
+    /// Loaded rows from `base` up to the first blank slot after `i`.
+    func run(from base: Int, through i: Int) -> [Row] {
+        guard sparse else { return rows }
+        guard base >= 0, base < rows.count else { return [] }
+        var b = min(max(i, base), rows.count - 1)
+        while b < rows.count && !rows[b].isBlank { b += 1 }
+        if base == 0 && b == rows.count { return rows }
+        return Array(rows[base..<b])
+    }
+
+    /// Indexes of the rows that are loaded (Select all).
+    var loadedIndexes: Set<Int> {
+        sparse ? Set(rows.indices.filter { !rows[$0].isBlank }) : Set(rows.indices)
+    }
 
     /// Re-sort what is already on screen, so a sort change looks instant while the server answer
     /// is still in flight. Only the keys that can be worked out from the rows themselves; anything
@@ -50,40 +154,61 @@ final class GridModel: ObservableObject {
 
     /// Point the model at a new query (a sort change) without blanking the grid: the rows that are
     /// already there stay visible until the first page of the new order arrives.
-    func reload(fetch newFetch: @escaping (Int) async throws -> ([Row], Int)) {
+    func reload(sparse newSparse: Bool? = nil, fetch newFetch: @escaping (Int) async throws -> ([Row], Int)) {
         fetch = newFetch
+        if let s = newSparse { allowSparse = s }
         gen += 1
         page = 0
         done = false
         failures = 0
         error = nil
+        flying = []
+        tries = [:]
+        want = nil
         loading = true      // set now: a near-end scroll before the Task starts would append page 0 again (#6)
-        Task { await replaceFirstPage() }
+        Task { await firstPage() }
     }
 
-    private func replaceFirstPage() async {
+    /// Page 0 of the current query replaces whatever is shown. With a full first page and more to
+    /// come, every other image of the album gets a blank slot right away (random access from here on).
+    private func firstPage() async {
         loading = true
         let g = gen
-        defer { if g == gen { loading = false } }
         do {
             let (r, t) = try await fetch(0)
             guard g == gen else { return }
+            failures = 0
             total = t
-            rows = r
+            sparse = allowSparse && r.count == Self.per && t > r.count
+            rows = sparse ? r + [Row](repeating: Row(path: ""), count: t - r.count) : r
             page = r.isEmpty ? 0 : 1
-            done = r.isEmpty || rows.count >= t
+            done = r.isEmpty || r.count >= t
+            loading = false
         } catch {
-            self.error = error.localizedDescription
+            guard g == gen else { return }
+            failures += 1
+            if failures >= 4 || !rows.isEmpty {
+                self.error = error.localizedDescription
+                loading = false
+            } else {
+                // nothing on screen yet: try again shortly (loading stays true, the spinner stays)
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    guard let self = self, g == self.gen else { return }
+                    await self.firstPage()
+                }
+            }
         }
     }
 
     func loadFirst() async {
         guard rows.isEmpty, !loading else { return }
-        await run()
+        await firstPage()
     }
 
+    /// In-order paging (views with album headers, or a server that sends short pages).
     func loadMore() {
-        guard !loading, !done else { return }
+        guard !sparse, !loading, !done else { return }
         loading = true      // set now, not inside the Task, or a second near-end call fetches the same page
         Task { await run() }
     }
@@ -91,8 +216,9 @@ final class GridModel: ObservableObject {
     /// Drop rows that no longer belong in this view (for example images that just got labeled).
     func remove(paths: Set<String>) {
         let before = rows.count
-        rows.removeAll { paths.contains($0.p) }
+        rows.removeAll { !$0.isBlank && paths.contains($0.p) }
         total = max(0, total - (before - rows.count))
+        tries = [:]         // slots moved up: a page that now has a blank slot at its end is fetched again
     }
 
     private func run() async {
@@ -134,6 +260,8 @@ final class GridModel: ObservableObject {
 struct Opened: Identifiable {
     let index: Int
     var autoplay = false
+    /// First row of the loaded run the viewer was opened on: the viewer's row 0 is the grid's row `base`.
+    var base = 0
     /// One open of the viewer: if SwiftUI rebuilds the viewer while it is open (a label change or
     /// sheet re-renders the screen), it resumes on the image you were on, not the start (#74 item 14)
     let token = UUID()
@@ -489,7 +617,8 @@ struct GridScreen: View {
         self.captions = captions
         _selecting = selecting
         _autoplay = autoplay
-        _model = StateObject(wrappedValue: GridModel(fetch: { page in try await fetchPage(source, page) }))
+        _model = StateObject(wrappedValue: GridModel(sparse: !(source.isIdSearch && source.filter.sort.isEmpty),
+                                                   fetch: { page in try await fetchPage(source, page) }))
     }
 
     var body: some View {
@@ -504,15 +633,17 @@ struct GridScreen: View {
                               selected: $selected,
                               onOpen: { i in
                                   API.v5 = source.v5 == true      // the viewer's lookups follow this view's version
-                                  opened = Opened(index: i)
+                                  opened = Opened(index: i, base: model.runStart(i))
                               },
                               onNearEnd: { model.loadMore() },
+                              onNeed: { a, b in model.need(a, b) },
                               onBeginSelect: { i in selected.insert(i); selecting = true },
                               onFavToggle: { i in toggleFav(i) },
                               onSwipeUp: onSwipeUp,
                               onCopied: { m in toast = m },
-                              onTopChanged: { p in SessionState.saveAnchor(p, for: source) },
+                              onTopChanged: { p, i in SessionState.saveAnchor(p, index: i, for: source) },
                               restoreTo: SessionState.anchor(for: source),
+                              restoreIndex: SessionState.anchorIndex(for: source),
                               groupByAlbum: source.isIdSearch
                                   && source.filter.sort.isEmpty,
                               starBadges: source.kind == .xalbum,
@@ -520,7 +651,8 @@ struct GridScreen: View {
                               revealPath: revealPath,
                               revealToken: revealToken,
                               rowsVersion: model.rowsVersion,
-                              total: model.gridTotal)
+                              total: model.gridTotal,
+                              sparse: model.sparse)
             if model.rows.isEmpty {
                 if let e = model.error {
                     Text(e).foregroundColor(.secondary).multilineTextAlignment(.center).padding()
@@ -534,7 +666,7 @@ struct GridScreen: View {
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
                 if showCount && model.total > 0 && !selecting {
-                    Text("\(model.rows.count.formatted()) / \(model.total.formatted())" + hiddenNote)
+                    Text(model.countText + hiddenNote)
                         .font(.caption2.monospacedDigit())
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -612,7 +744,7 @@ struct GridScreen: View {
             // so build the request from newSort (else every change fetched the previous sort)
             var src = source
             src.filter.sort = newSort
-            model.reload(fetch: { page in try await fetchPage(src, page) })
+            model.reload(sparse: !(src.isIdSearch && newSort.isEmpty), fetch: { page in try await fetchPage(src, page) })
         }
         .task {
             await model.loadFirst()
@@ -629,7 +761,11 @@ struct GridScreen: View {
         }
         .onChange(of: autoplay) { on in
             guard on else { return }
-            if !model.rows.isEmpty { opened = Opened(index: selected.min() ?? 0, autoplay: true) }
+            if !model.rows.isEmpty {
+                let k = selected.min() ?? 0
+                let i = k < model.rows.count && !model.rows[k].isBlank ? k : 0
+                opened = Opened(index: i, autoplay: true, base: model.runStart(i))
+            }
             autoplay = false
         }
         .onReceive(NotificationCenter.default.publisher(for: .genStatus)) { n in
@@ -666,11 +802,17 @@ struct GridScreen: View {
             Text("\(selected.count) images, saved to temp file lists, mix gallery slideshow txts")
         }
         .fullScreenCover(item: $opened) { o in
-            ViewerRepresentable(rows: model.rows, start: o.index, isV3: source.v3, autoplay: o.autoplay,
+            // the viewer gets the unbroken run of loaded rows around the opened image; its row 0 is
+            // the grid's row o.base, so every index crossing over is shifted by that
+            let vrows = model.run(from: o.base, through: o.index)
+            let vend = o.base + vrows.count
+            ViewerRepresentable(rows: vrows, start: o.index - o.base, isV3: source.v3, autoplay: o.autoplay,
                                 session: o.token,
-                                pose: source.albumName ?? "", selected: selected,
+                                pose: source.albumName ?? "",
+                                selected: Set(selected.compactMap { $0 >= o.base && $0 < vend ? $0 - o.base : nil }),
                                 onSelectionChanged: { s in
-                                    selected = s
+                                    selected = Set(s.map { $0 + o.base })
+                                        .union(selected.filter { $0 < o.base || $0 >= vend })
                                     if !s.isEmpty { selecting = true }
                                 },
                                 onFilter: { f in
@@ -679,9 +821,10 @@ struct GridScreen: View {
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onViewerFilter(f) }
                                 },
                                 onClose: { opened = nil },
-                                onNearEnd: { model.loadMore() },
+                                onNearEnd: { model.loadMore(); model.need(vend, vend) },
                                 onCloseAt: { i in
-                                    if i < model.rows.count { revealPath = model.rows[i].p; revealToken += 1 }
+                                    let k = i + o.base
+                                    if k < model.rows.count { revealPath = model.rows[k].p; revealToken += 1 }
                                 })
                 .ignoresSafeArea()
                 .background(ClearCoverBackground())   // the grid shows through while swiping to close
@@ -716,7 +859,7 @@ struct GridScreen: View {
                 Text("\(selected.count) selected").font(.subheadline.weight(.semibold))
                     .accessibilityIdentifier("batch-count")
                 Spacer()
-                Button { selected = Set(0..<model.rows.count) } label: { Image(systemName: "checkmark.circle") }
+                Button { selected = model.loadedIndexes } label: { Image(systemName: "checkmark.circle") }
                     .accessibilityIdentifier("pill-selectall")
                 Button { selecting = false } label: { Image(systemName: "xmark.circle") }
                     .accessibilityIdentifier("pill-exit")
@@ -916,7 +1059,7 @@ struct GridScreen: View {
     @ViewBuilder
     private func batchItem(_ id: String) -> some View {
         switch id {
-        case "selectAll": chip("Select all", "checkmark.circle") { selected = Set(0..<model.rows.count) }
+        case "selectAll": chip("Select all", "checkmark.circle") { selected = model.loadedIndexes }
         case "clear": chip("Clear", "xmark.circle") { selected = [] }
         case "copy":
             Menu {
@@ -981,9 +1124,9 @@ struct GridScreen: View {
 
     /// Grid long press entries that act on one image: run the selection action on just that image.
     private func gridMenuAction(_ id: String, _ i: Int) {
-        guard i < model.rows.count else { return }
+        guard i < model.rows.count, !model.rows[i].isBlank else { return }
         if id == "slideshow" {
-            slidePlay = SlidePlay(rows: Array(model.rows[i...]), v3: source.v3)
+            slidePlay = SlidePlay(rows: Array(model.rows[i...].prefix(while: { !$0.isBlank })), v3: source.v3)
             return
         }
         let keep = selected
@@ -1014,7 +1157,7 @@ struct GridScreen: View {
     }
 
     private var selectedRows: [Row] {
-        selected.sorted().compactMap { $0 < model.rows.count ? model.rows[$0] : nil }
+        selected.sorted().compactMap { $0 < model.rows.count && !model.rows[$0].isBlank ? model.rows[$0] : nil }
     }
 
     /// Remove the just-labeled images from this untagged / unlabeled view.
@@ -1037,7 +1180,7 @@ struct GridScreen: View {
     }
 
     private func toggleFav(_ i: Int) {
-        guard i < model.rows.count else { return }
+        guard i < model.rows.count, !model.rows[i].isBlank else { return }
         let r = model.rows[i]
         let v3 = source.v3
         let now = !ratings.isFav(r.p, v3: v3)

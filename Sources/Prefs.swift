@@ -375,16 +375,28 @@ enum SessionState {
 
     /// The anchor is the image path at the top of the grid, kept per source so switching albums
     /// and coming back lands in the right spot. One entry per source, capped so it cannot grow.
-    static func saveAnchor(_ path: String, for source: Source) {
+    /// Stored as "index<TAB>path" (older saves: just the path). The index lets a big album jump
+    /// straight back to the spot before that part of it has been fetched.
+    static func saveAnchor(_ path: String, index: Int? = nil, for source: Source) {
         guard !path.isEmpty else { return }
         var map = UserDefaults.standard.dictionary(forKey: anchorKey) as? [String: String] ?? [:]
-        map[key(source)] = path
-        if map.count > 40 { map = [key(source): path] }
+        let value = index.map { String($0) + "\t" + path } ?? path
+        map[key(source)] = value
+        if map.count > 40 { map = [key(source): value] }
         UserDefaults.standard.set(map, forKey: anchorKey)
     }
 
+    static func anchorIndex(for source: Source) -> Int? {
+        guard let v = (UserDefaults.standard.dictionary(forKey: anchorKey) as? [String: String])?[key(source)],
+              let cut = v.firstIndex(of: "\t") else { return nil }
+        return Int(v[v.startIndex..<cut])
+    }
+
     static func anchor(for source: Source) -> String? {
-        (UserDefaults.standard.dictionary(forKey: anchorKey) as? [String: String])?[key(source)]
+        guard let v = (UserDefaults.standard.dictionary(forKey: anchorKey) as? [String: String])?[key(source)]
+        else { return nil }
+        guard let cut = v.firstIndex(of: "\t") else { return v }
+        return String(v[v.index(after: cut)...])
     }
 
     private static let sortKey = "album_sorts"
