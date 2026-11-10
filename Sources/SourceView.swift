@@ -12,6 +12,12 @@ final class GridModel: ObservableObject {
     @Published var error: String?
     private var page = 0
     private var done = false
+    /// Failed page fetches in a row. A page is retried a few times before the list is called finished
+    /// (one timeout used to end the album for good: "the thumbs just stop").
+    private var failures = 0
+    /// How many tiles the grid lays out: the whole album as soon as page 0 gave the total (Immich-style,
+    /// rows fill in as pages arrive), or just the loaded rows once the server has no more.
+    var gridTotal: Int { done ? rows.count : max(total, rows.count) }
     /// Bumped on every reload so a page from the old query can't land in the new list.
     private var gen = 0
     private var fetch: (Int) async throws -> ([Row], Int)
@@ -49,6 +55,7 @@ final class GridModel: ObservableObject {
         gen += 1
         page = 0
         done = false
+        failures = 0
         error = nil
         loading = true      // set now: a near-end scroll before the Task starts would append page 0 again (#6)
         Task { await replaceFirstPage() }
@@ -96,6 +103,7 @@ final class GridModel: ObservableObject {
             let (r, t) = try await fetch(page)
             guard g == gen else { return }
             total = t
+            failures = 0
             if r.isEmpty {
                 done = true
             } else {
@@ -106,8 +114,19 @@ final class GridModel: ObservableObject {
                 if rows.count >= t { done = true }
             }
         } catch {
-            self.error = error.localizedDescription
-            done = true
+            guard g == gen else { return }
+            failures += 1
+            if failures >= 4 {
+                self.error = error.localizedDescription
+                done = true
+            } else {
+                // try the same page again shortly (loading is false again by then)
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    guard let self = self, g == self.gen else { return }
+                    self.loadMore()
+                }
+            }
         }
     }
 }
@@ -500,7 +519,8 @@ struct GridScreen: View {
                               onMenuAction: { id, i in gridMenuAction(id, i) },
                               revealPath: revealPath,
                               revealToken: revealToken,
-                              rowsVersion: model.rowsVersion)
+                              rowsVersion: model.rowsVersion,
+                              total: model.gridTotal)
             if model.rows.isEmpty {
                 if let e = model.error {
                     Text(e).foregroundColor(.secondary).multilineTextAlignment(.center).padding()
