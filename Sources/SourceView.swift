@@ -493,7 +493,7 @@ struct GridScreen: View {
                               onCopied: { m in toast = m },
                               onTopChanged: { p in SessionState.saveAnchor(p, for: source) },
                               restoreTo: SessionState.anchor(for: source),
-                              groupByAlbum: source.kind == .global && !source.filter.pids.isEmpty
+                              groupByAlbum: source.isIdSearch
                                   && source.filter.sort.isEmpty,
                               starBadges: source.kind == .xalbum,
                               onMenuAction: { id, i in gridMenuAction(id, i) },

@@ -141,6 +141,11 @@ struct Source: Hashable, Codable {
     }
 
     var supportsFilters: Bool { kind == .album || kind == .label || kind == .global }
+    /// Every-album search for a prompt id, mix id or character (chips, Everywhere): shown with a pose
+    /// album header above each album's images, sorted inside each album, like the web gallery.
+    var isIdSearch: Bool {
+        kind == .global && (!filter.pids.isEmpty || !filter.mixes.isEmpty || !filter.chars.isEmpty)
+    }
     var supportsSort: Bool { supportsFilters || kind == .xalbum || kind == .posetag }   // #74 item 11
     /// Unlabeled album in "Unrated" mode: a rated image leaves the grid.
     var hidesRated: Bool { kind == .xalbum && (rated ?? "unrated") == "unrated" }
@@ -206,7 +211,7 @@ private func fetchPageScoped(_ s: Source, _ page: Int) async throws -> ([Row], I
         if let e = s.filter.expr { items.append(("expr", e)) }
         if !s.v3 && !s.filter.series.isEmpty {
             items.append(("group", "char"))      // a series search is grouped by character, like the web gallery
-        } else if !s.filter.sort.isEmpty {
+        } else if !s.filter.sort.isEmpty && !s.isIdSearch {
             items.append(("flat", "1"))          // a sort across every album is one list, not one per album
         }
         let r = try await API.get(RowsResponse.self, "/search", items: items)
