@@ -2,6 +2,23 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-11-10 - Unlabeled Filters, grouped label sheet, multi-select labels, id search headers (IPA 5b85529, CI run 42752527257)
+Plain summary: one IPA with this session's fixes plus the Search checkbox branch (merged, compiles).
+- a1e81fe Unlabeled album: Filters button opens FilterSheet (UnlabeledTab `xfilter`, `applyFilters`); xalbum fetch
+  sends every filter key; `fetchFacets` case .xalbum (server /facets source=xalbum). Album options stay on "Album ▾".
+- 7ba93ab selection label button / Add label... / grid long-press Add label = `TabbedLabelSheet` (label_groups tabs);
+  ticks = labels on every selected image; `batchLabel([String], op)`, undo per label. Remove label... is still flat.
+- 58deea6 viewer: label sheet and "+ Label" recents work on every selected image when there is a selection.
+- prompt id chip: hold = This view / Everywhere / Copy; Settings toggle "Prompt id chip opens every album".
+- 5b85529 `Source.isIdSearch` (global + pid / mix / char): album headers, and a sort no longer sends flat=1 there
+  (server sorts inside each album).
+- Merged search-multiselect (43f4202, 5338534) fast-forward.
+- Server gallery a6fdbb6 (live 8899): sorts missing last + case-insensitive character, V5 chars, char chips without char gen.
+- IPA `ios apps\MixGallery\MixGallery.ipa` = 5b85529; previous `past versions\MixGallery 0.9 38708db.ipa`. Build repo private again.
+- Still open from #79: edge tap (Settings toggle on, not reproduced, not changed), Filters sheet tabs vs label_groups.txt,
+  drawer All filters greyed outside albums, "0 selected" pill, Cancel in label search, character fallback misses
+  some single-name V5 prompts.
+
 ## 2026-11-09 (late night) - Search facet checkboxes + OR group brackets, 43f4202 (branch search-multiselect, NOT COMPILED)
 Plain summary: every Search facet opens a checkbox sheet, so several characters and several poses can be ticked at once.
 - 43f4202 `SearchTab.swift` only. `FacetPickerSheet` is multi-select (tick rows, Done applies). Char, Series, Mix use it,
