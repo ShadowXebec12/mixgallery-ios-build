@@ -20,27 +20,24 @@ struct DrawerAllFilters: View {
     private let sectionOf = ["Inpaint": "Inpaint", "Frame": "Framing", "Male": "Male", "Body": "Body", "Scene": "Scene"]
 
     private var q: String { query.trimmingCharacters(in: .whitespaces) }
-    private var f: FilterState { current?.filter ?? FilterState() }
+    /// The view the picks change: the open one when it takes filters, else All albums of the same
+    /// version (#79: the drawer was greyed out everywhere else; a pick now opens All albums with it).
+    private var target: Source {
+        if let s = current, s.supportsFilters { return s }
+        return Source(kind: .global, name: "", v3: current?.v3 ?? false, v5: current?.v5)
+    }
+    private var f: FilterState { target.filter }
     private var expanded: Set<String> { Set(expandedRaw.split(separator: ",").map(String.init)) }
 
     var body: some View {
-        if let s = current, s.supportsFilters {
-            List {
-                header(s)
-                ForEach(OrderList.drawerGroups.visible, id: \.self) { g in group(g) }
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .task(id: s.identityIgnoringSort) { await load(s) }
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("All filters works on an album, a label or All albums view.")
-                Text("Open one of those (Albums tab) and come back here.")
-            }
-            .font(.footnote).foregroundColor(.secondary)
-            .padding(16)
-            Spacer()
+        let s = target
+        List {
+            header(s)
+            ForEach(OrderList.drawerGroups.visible, id: \.self) { g in group(g) }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .task(id: s.identityIgnoringSort) { await load(s) }
     }
 
     // MARK: header: scope line + match any / all
@@ -283,7 +280,7 @@ struct DrawerAllFilters: View {
     // MARK: apply + load
 
     private func edit(_ change: (inout FilterState) -> Void) {
-        guard var s = current else { return }
+        var s = target
         change(&s.filter)
         onFilter(s)
     }
@@ -304,7 +301,7 @@ struct DrawerAllFilters: View {
         await mixStore.load()
         do {
             let r = try await fetchFacets(s)
-            if s.identityIgnoringSort == current?.identityIgnoringSort { facets = r; err = "" }
+            if s.identityIgnoringSort == target.identityIgnoringSort { facets = r; err = "" }
         } catch is CancellationError {
         } catch {
             err = "Counts: " + error.localizedDescription
