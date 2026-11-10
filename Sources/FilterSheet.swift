@@ -19,12 +19,16 @@ struct FilterSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     // sorting is not in here: it has its own button at the top right of the grid
-    private let tabs = ["Pose", "Meta", "Inpaint", "Frame", "Male",
-                        "Body", "Scene", "Style", "Chars", "Series",
-                        "Mixes", "Chunks", "Quick", "Text", "Dates"]
-    /// label section tabs and the LabelGroups name they read from
-    private let sectionOf = ["Inpaint": "Inpaint", "Frame": "Framing", "Male": "Male", "Body": "Body", "Scene": "Scene"]
-    private var labelTabs: Set<String> { Set(["Pose", "Meta"] + Array(sectionOf.keys)) }
+    /// Label tabs = the tabs of label_groups.txt, in file order (the canonical grouping), then
+    /// "Ungrouped" for labels in this view that no group lists. Then the non-label tabs.
+    private static let ungrouped = "Ungrouped"
+    private var groupTabNames: [String] { groups.tabs.map { $0.0 } }
+    private var labelTabNames: [String] { groupTabNames + [Self.ungrouped] }
+    private var tabs: [String] {
+        labelTabNames + (groupTabNames.contains("Style") ? [] : ["Style"])
+            + ["Chars", "Series", "Mixes", "Chunks", "Quick", "Text", "Dates"]
+    }
+    private var labelTabs: Set<String> { Set(labelTabNames) }
     private var chipTabs: Set<String> { labelTabs.union(["Style", "Quick"]) }
 
     @ObservedObject private var groups = LabelGroups.shared
@@ -219,9 +223,8 @@ struct FilterSheet: View {
     // MARK: badges
 
     private func badge(_ t: String) -> Int {
+        if labelTabs.contains(t) { return labelPicks(sectionNames(t)) }
         switch t {
-        case "Pose": return labelPicks(poseNames(all: true))
-        case "Meta": return labelPicks(metaNames(all: true))
         case "Style": return draft.styles.count
         case "Chars": return draft.chars.count
         case "Series": return draft.series.count
@@ -250,45 +253,61 @@ struct FilterSheet: View {
         return counts
     }
 
-    private var sectionSet: Set<String> {
-        Set(groups.tabs.filter { sectionOf.values.contains($0.0) }.flatMap { $0.1 })
-    }
+    /// every label some label_groups.txt tab lists
+    private var groupedSet: Set<String> { Set(groups.tabs.flatMap { $0.1 }) }
 
     private func sorted(_ names: [String]) -> [String] {
         let c = labelCounts
         return names.sorted { (c[$0] ?? 0) != (c[$1] ?? 0) ? (c[$0] ?? 0) > (c[$1] ?? 0) : $0 < $1 }
     }
 
-    private func poseNames(all: Bool = false) -> [String] {
-        let sec = sectionSet
-        return sorted(labelCounts.keys.filter { !sec.contains($0) && !catalog.isMeta($0) })
-    }
-
-    private func metaNames(all: Bool = false) -> [String] {
-        let sec = sectionSet
-        return sorted(labelCounts.keys.filter { !sec.contains($0) && catalog.isMeta($0) })
-    }
-
+    /// One label tab: its labels in label_groups.txt order (subgroups included), only those in this
+    /// view or picked. "Ungrouped" = labels here that no group lists, most used first.
     private func sectionNames(_ t: String) -> [String] {
-        let names = groups.tabs.first { $0.0 == (sectionOf[t] ?? t) }?.1 ?? []
-        let c = facets.labels
-        return names.filter { (c[$0] ?? 0) > 0 || draft.include.contains($0) || draft.exclude.contains($0) }
+        let c = labelCounts
+        let noCounts = facets.labels.isEmpty      // no counts for this view (e.g. Search with nothing typed): show all
+        let keep: (String) -> Bool = { noCounts || (c[$0] ?? 0) > 0 || draft.include.contains($0) || draft.exclude.contains($0) }
+        if t == Self.ungrouped {
+            let g = groupedSet
+            return sorted(c.keys.filter { !g.contains($0) && keep($0) })
+        }
+        var seen = Set<String>()
+        return (groups.tabs.first { $0.0 == t }?.1 ?? []).filter { keep($0) && seen.insert($0).inserted }
     }
 
     // MARK: chip tabs
+
+    @ViewBuilder
+    private var labelTabContent: some View {
+                VStack(alignment: .leading, spacing: 10) {
+                    if tab == "Inpaint" {
+                        let all = groups.inpaintNeeded
+                        let on = !all.isEmpty && all.allSatisfy { draft.exclude.contains($0) }
+                        Toggle("Exclude all inpaint needed", isOn: Binding(get: { on }, set: { v in
+                            draft.include.removeAll { all.contains($0) }
+                            draft.exclude.removeAll { all.contains($0) }
+                            if v { draft.exclude += all }
+                        }))
+                        .font(.footnote)
+                        .accessibilityIdentifier("filter-exclude-inpaint")
+                    }
+                    chipCloud(sectionNames(tab).map { labelChip($0) },
+                              empty: loading ? "Loading..." : "None of these in this view")
+                }
+    }
 
     @ViewBuilder
     private var chipContent: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
         if labelTabs.contains(tab) && !q.isEmpty {
             // search covers every label tab at once
-            let hits = sorted(Array(Set(poseNames() + metaNames() + sectionOf.keys.flatMap { sectionNames($0) }))
+            let hits = sorted(Array(Set(labelTabNames.flatMap { sectionNames($0) }))
                 .filter { $0.localizedCaseInsensitiveContains(q) })
             chipCloud(hits.map { labelChip($0) }, empty: "No label matches")
+        } else if labelTabs.contains(tab) {
+            labelTabContent
         } else {
             switch tab {
-            case "Pose": chipCloud(poseNames().map { labelChip($0) }, empty: loading ? "Loading..." : "No tags for this view")
-            case "Meta": chipCloud(metaNames().map { labelChip($0) }, empty: loading ? "Loading..." : "No meta labels here")
             case "Style":
                 let rows = facetRows(facets.styles, \.styles)
                 chipCloud(rows.map { r in
@@ -309,21 +328,7 @@ struct FilterSheet: View {
                     }
                 }, empty: "")
             default:
-                VStack(alignment: .leading, spacing: 10) {
-                    if tab == "Inpaint" {
-                        let all = groups.inpaintNeeded
-                        let on = !all.isEmpty && all.allSatisfy { draft.exclude.contains($0) }
-                        Toggle("Exclude all inpaint needed", isOn: Binding(get: { on }, set: { v in
-                            draft.include.removeAll { all.contains($0) }
-                            draft.exclude.removeAll { all.contains($0) }
-                            if v { draft.exclude += all }
-                        }))
-                        .font(.footnote)
-                        .accessibilityIdentifier("filter-exclude-inpaint")
-                    }
-                    chipCloud(sectionNames(tab).map { labelChip($0) },
-                              empty: loading ? "Loading..." : "None of these in this view")
-                }
+                EmptyView()
             }
         }
     }
