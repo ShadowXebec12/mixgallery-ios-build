@@ -41,7 +41,9 @@ and only the pages around the screen are fetched (nearest first, 3 at once), so 
   page median 0.02 s (max 3.0 s on a list rebuild), first 30 thumbs median 0.18 s (max 1.3 s).
 - NOT checked on a phone. Not built: rows kept on the phone (Immich has them in a local DB, zero network per landing),
   blurry colour placeholder (thumbhash). Owner is weighing a fork of the Immich app instead; asked to try this IPA first.
-- IPA `ios apps\MixGallery\MixGallery.ipa` = af4f39b; previous `past versions\MixGallery 0.9 13c5f2e.ipa`. Build repo private.
+- IPA `ios apps\MixGallery\MixGallery.ipa` = be4da86 (CI run 42878607575) = af4f39b + fix/80-labels-chips merged (one conflict:
+  the ViewerRepresentable line, now `rows: vrows` + `allLabels:`). Previous `past versions\MixGallery 0.9 af4f39b.ipa`,
+  before the grid change `past versions\MixGallery 0.9 13c5f2e.ipa`. Build repo private.
 
 ## NEXT: finish the Immich-style grid (item 1 DONE in af4f39b, items 2-6 still open)
 Owner wants grid thumbs instant and smooth on big albums (unlabeled api best riz ~25k, V5 ass pinup), like Immich.
