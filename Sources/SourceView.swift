@@ -657,7 +657,11 @@ struct GridScreen: View {
                 .background(ClearCoverBackground())   // the grid shows through while swiping to close
         }
         .sheet(isPresented: $showLabelPicker) {
-            LabelPickerSheet(v3: source.v3, title: "Add label") { label in batchLabel(label, "add") }
+            // same grouped sheet as the viewer (label_groups.txt tabs, Recent): a check = on every selected image
+            TabbedLabelSheet(current: commonLabels) { adds, removes in
+                if !adds.isEmpty { batchLabel(adds, "add") }
+                if !removes.isEmpty { batchLabel(removes, "remove") }
+            }
         }
         .sheet(isPresented: $showRemoveLabelPicker) {
             LabelPickerSheet(v3: source.v3, title: "Remove label") { label in batchLabel(label, "remove") }
@@ -1078,36 +1082,45 @@ struct GridScreen: View {
         }
     }
 
-    private func batchLabel(_ label: String, _ op: String) {
-        let real = op == "add" && !LabelCatalog.shared.isMeta(label)
+    /// Labels every selected image already has (the grouped label sheet shows these as on).
+    private var commonLabels: Set<String> {
+        let rs = selectedRows
+        guard let first = rs.first else { return [] }
+        return rs.dropFirst().reduce(Set(first.labels)) { $0.intersection($1.labels) }
+    }
+
+    private func batchLabel(_ label: String, _ op: String) { batchLabel([label], op) }
+
+    private func batchLabel(_ labels: [String], _ op: String) {
+        let real = op == "add" && labels.contains { !LabelCatalog.shared.isMeta($0) }
         let paths = selectedRows.map { $0.p }
-        guard !paths.isEmpty else { show("Nothing selected"); return }
-        if op == "add" { RecentLabels.push(label) }
-        let title = (op == "add" ? "Label " : "Unlabel ") + label
+        guard !paths.isEmpty, !labels.isEmpty else { show("Nothing selected"); return }
+        if op == "add" { labels.forEach { RecentLabels.push($0) } }
+        let title = (op == "add" ? "Label " : "Unlabel ") + labels.joined(separator: ", ")
         show(title + ": \(paths.count)...")
         Task { @MainActor in
             var done: [String] = []
             var failed: [String] = []
             var queued = 0                  // of the failed ones: really waiting in the retry queue
-            var changed: [String] = []      // paths where the label really flipped (undo touches only these)
+            var changed: [String: [String]] = [:]   // label -> paths where it really flipped (undo touches only these)
             var i = 0
             while i < paths.count {
                 let chunk = Array(paths[i..<min(i + 100, paths.count)])
                 do {
-                    let d = try await API.postJSON("/label_batch", ["paths": chunk, "labels": [label], "op": op], timeout: 180)
+                    let d = try await API.postJSON("/label_batch", ["paths": chunk, "labels": labels, "op": op], timeout: 180)
                     let res = (d["results"] as? [String: Any]) ?? [:]
                     for p in chunk {
                         if (res[p] as? Bool) ?? true { done.append(p) } else { failed.append(p) }
                     }
-                    for pair in (d["changes"] as? [[String]]) ?? [] where pair.count == 2 { changed.append(pair[0]) }
+                    for pair in (d["changes"] as? [[String]]) ?? [] where pair.count == 2 { changed[pair[1], default: []].append(pair[0]) }
                 } catch {
-                    LabelRetry.shared.enqueue(paths: chunk, labels: [label], op: op, error: error)
+                    LabelRetry.shared.enqueue(paths: chunk, labels: labels, op: op, error: error)
                     failed += chunk
                     if !LabelRetry.isPermanent(error) { queued += chunk.count }
                 }
                 i += 100
             }
-            if !changed.isEmpty { LabelUndo.shared.record(paths: changed, labels: [label], op: op) }
+            for (l, ps) in changed { LabelUndo.shared.record(paths: ps, labels: [l], op: op) }
             removedSinceBatch = 0
             if real && !done.isEmpty {
                 NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": done])
