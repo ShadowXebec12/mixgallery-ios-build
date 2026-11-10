@@ -2,12 +2,16 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
-## 2026-11-10 - sort fix + Labels Clear (branch fix/sort-stale, IPA fff2a2e, CI run 42836139057)
+## 2026-11-10 - sort fix + Labels Clear (webapp-port 13c5f2e, IPA 13c5f2e, CI run 42840045725)
 Plain summary: sorts no longer apply the previous sort (newest gave oldest, late sort); Labels sheet has Clear.
 - 854ca1e SourceView sort onChange built the request from the pre-change `source` (old sort): now uses newSort.
 - fff2a2e TabbedLabelSheet Clear (top left): drops this sheet's picks only (staged = current).
-- NOT merged into webapp-port (another session works there). IPA `ios apps\MixGallery\MixGallery.ipa`; previous `past versions\MixGallery 0.9 2647d35.ipa`.
-- Server: /xalbum filtered+sorted list cache on branch fix/xalbum-sort-cache (gallery repo), not live yet.
+- d048252 merged into webapp-port as 13c5f2e, so this IPA also carries the grid work (d2c24a9, f52d82f).
+  IPA `ios apps\MixGallery\MixGallery.ipa`; previous `past versions\MixGallery 0.9 fff2a2e.ipa`.
+  Build repo set private again; NEXT item 7 below is done.
+- Server: nothing left to deploy. Live b92b18c already reuses the /xalbum filtered list, so on 8899 a sort
+  switch is 0.05-0.34 s and a page 0.02-0.04 s (was 0.6-1.9 s per request). My extra cache branch
+  (gallery `fix/xalbum-sort-cache`, cd87913) is redundant, left unmerged.
 
 ## NEXT: finish the Immich-style grid (owner asked 2026-11-10, NOT DONE, start here)
 Owner wants grid thumbs instant and smooth on big albums (unlabeled api best riz ~25k, V5 ass pinup), like Immich.
