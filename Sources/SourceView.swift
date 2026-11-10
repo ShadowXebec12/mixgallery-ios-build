@@ -442,6 +442,7 @@ struct GridScreen: View {
     @ObservedObject private var hiddenCounts = HiddenCounts.shared
     @State private var opened: Opened?
     @State private var selected: Set<Int> = []
+    @State private var hadSelection = false     // a selection existed since select mode started
     @State private var toast: String?
     @State private var showLabelPicker = false
     @State private var showPosePicker = false
@@ -596,7 +597,13 @@ struct GridScreen: View {
         }
         // the shared version flag follows the view on screen (fetches no longer set it)
         .onAppear { API.v5 = source.v5 == true }
-        .onChange(of: selecting) { on in if !on { selected = [] } }
+        .onChange(of: selecting) { on in if !on { selected = []; hadSelection = false } }
+        // #79: once a selection is cleared (after labeling, Clear, the X) the "0 selected" bar is
+        // pointless, so select mode ends; opening select mode with nothing picked keeps it
+        .onChange(of: selected) { s in
+            if !s.isEmpty { hadSelection = true }
+            else if hadSelection { hadSelection = false; selecting = false }
+        }
         .onChange(of: autoplay) { on in
             guard on else { return }
             if !model.rows.isEmpty { opened = Opened(index: selected.min() ?? 0, autoplay: true) }
@@ -1193,6 +1200,8 @@ struct LabelPickerSheet: View {
 
     var body: some View {
         NavigationStack {
+            VStack(spacing: 6) {
+            LabelSearchBar(text: $query, prompt: "Filter labels")
             List {
                 ForEach(catalog.names.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }, id: \.self) { n in
                     Button { onPick(n); dismiss() } label: {
@@ -1207,7 +1216,7 @@ struct LabelPickerSheet: View {
                 }
             }
             .listStyle(.plain)
-            .searchable(text: $query, prompt: "Filter labels")
+            }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
         }
@@ -1238,6 +1247,8 @@ struct PosePickerSheet: View {
 
     var body: some View {
         NavigationStack {
+            VStack(spacing: 6) {
+            LabelSearchBar(text: $query, prompt: "Filter labels")
             List {
                 let r = recent.filter(keep)
                 if !r.isEmpty { Section("Recent") { ForEach(r, id: \.self) { row($0) } } }
@@ -1249,7 +1260,7 @@ struct PosePickerSheet: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .searchable(text: $query, prompt: "Filter labels")
+            }
             .navigationTitle("Pose label")
             .navigationBarTitleDisplayMode(.inline)
         }

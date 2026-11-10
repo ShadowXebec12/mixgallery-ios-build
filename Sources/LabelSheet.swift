@@ -208,6 +208,7 @@ struct TabbedLabelSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 8) {
+                LabelSearchBar(text: $query, prompt: "Search all labels")
                 if query.isEmpty {
                     // all tabs on screen, wrapping onto a second row
                     WrapLayout(spacing: 6) {
@@ -238,11 +239,9 @@ struct TabbedLabelSheet: View {
                     }
                 }
             }
-            .searchable(text: $query, prompt: "Search all labels")
             .navigationTitle("Labels")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(changes == 0 ? "Save" : "Save (\(changes))") {
                         let adds = staged.subtracting(current).sorted()
@@ -392,5 +391,28 @@ struct WrapLayout: Layout {
             x += sz.width + spacing
             rowH = max(rowH, sz.height)
         }
+    }
+}
+
+/// Search field for the label sheets: magnifier, text, clear X. Unlike .searchable it has no Cancel
+/// button next to it (#74 item 16, #79).
+struct LabelSearchBar: View {
+    @Binding var text: String
+    var prompt: String
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundColor(.secondary)
+            TextField(prompt, text: $text)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+                .submitLabel(.search)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 12)
     }
 }

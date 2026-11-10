@@ -90,6 +90,8 @@ struct LabelsSheet: View {
 
     var body: some View {
         NavigationStack {
+            VStack(spacing: 6) {
+            LabelSearchBar(text: $query, prompt: "Filter labels")
             List {
                 if !status.isEmpty {
                     Text(status).font(.footnote).foregroundColor(.secondary)
@@ -137,7 +139,7 @@ struct LabelsSheet: View {
                     }
                 }
             }
-            .searchable(text: $query, prompt: "Filter labels")
+            }
             .navigationTitle("Labels")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
