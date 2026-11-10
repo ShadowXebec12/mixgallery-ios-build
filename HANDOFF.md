@@ -2,6 +2,18 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-11-10 (later) - #79 regressions fixed, IPA f84c97f (CI run 42753409861)
+Plain summary: edge tap works again and the rest of #79 is done.
+- 46ed1d4 edge tap: the fd48019 crash guard checked `isTracking`, which is still true when a tap fires, so EVERY
+  edge tap was dropped; also willTransitionTo no longer sets pagerBusy (could stick). Guard = dragging/decelerating.
+- 164e8e8 Filters sheet label tabs = label_groups.txt tabs in file order (subgroups inside), plus "Ungrouped";
+  Style tab only when label_groups has none. No counts for the view (Search with nothing) = whole groups shown.
+- 3204410 drawer All filters on every view: when the open view takes no filters, picks open All albums.
+- f84c97f `LabelSearchBar` replaces .searchable in the label sheets (Tabbed, Add/Remove label, Pose label, viewer
+  Labels): no Cancel. Select mode ends when a selection is cleared (no "0 selected" bar).
+- IPA `ios apps\MixGallery\MixGallery.ipa` = f84c97f; previous `past versions\MixGallery 0.9 5b85529.ipa`.
+- Not changed: drawer All filters groups still use the old section map (not label_groups tabs).
+
 ## 2026-11-10 - Unlabeled Filters, grouped label sheet, multi-select labels, id search headers (IPA 5b85529, CI run 42752527257)
 Plain summary: one IPA with this session's fixes plus the Search checkbox branch (merged, compiles).
 - a1e81fe Unlabeled album: Filters button opens FilterSheet (UnlabeledTab `xfilter`, `applyFilters`); xalbum fetch
