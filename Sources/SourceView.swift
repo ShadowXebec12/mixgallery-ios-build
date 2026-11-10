@@ -588,7 +588,10 @@ struct GridScreen: View {
         // wrong "newest" that then reshuffled when the real page landed - #73.)
         .onChange(of: source.filter.sort) { newSort in
             SessionState.saveSort(newSort, for: source)     // per-album sort, reused next time it opens
-            let src = source
+            // onChange gets the view state from BEFORE the change: `source` still has the old sort,
+            // so build the request from newSort (else every change fetched the previous sort)
+            var src = source
+            src.filter.sort = newSort
             model.reload(fetch: { page in try await fetchPage(src, page) })
         }
         .task {
