@@ -2,6 +2,12 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-11-09 (late night) - app icon, 38708db (IPA 38708db, CI run 42716450228)
+Plain summary: the noir film strip icon is in a built IPA now. 38708db adds Sources/Assets.xcassets/AppIcon.appiconset (AppIcon-1024.png) and points project.yml at it; CI run 42716450228 succeeded 22:59.
+- Checked the artifact itself: Payload/MixGallery.app has AppIcon60x60@2x.png, AppIcon76x76@2x~ipad.png and Assets.car (104 KB). The previous IPA (3221820) had no Assets.car and no AppIcon files at all, so the blank icon on the phone was the build, not the phone.
+- IPA `ios apps\MixGallery\MixGallery.ipa` = 38708db (2,587,672 bytes). Previous copy in `past versions\MixGallery 0.9 3221820.ipa`.
+- Not installed on the phone yet; sideload the new IPA to see the icon.
+
 ## 2026-11-09 (late night) - leftovers from the #78 list, 522d540..3221820 (IPA 3221820, CI run 42714489833)
 IPA `ios apps\MixGallery\MixGallery.ipa` = 3221820 (also holds the review fixes ff37eda..80bccad); previous in `past versions\MixGallery 0.9 06e811b.ipa`.
 Plain summary: Discard button, faster viewer chips, "N hidden" in Search and the UI test file are done; server parts live on 8899.
