@@ -910,9 +910,11 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
 
     /// UIKit aborts the app if setViewControllers runs while the pager is still settling a swipe
     /// (crash 2026-11-09: edge tap during a swipe), so a jump is dropped until the pager is idle.
+    /// Not isTracking: a tap's action runs while the finger still counts as tracking, so checking it
+    /// dropped EVERY edge tap (regression from fd48019). Only a real swipe (dragging / settling) blocks.
     private var pagerIdle: Bool {
         guard !pagerBusy, let s = pagerScroll else { return !pagerBusy }
-        return !s.isDragging && !s.isDecelerating && !s.isTracking
+        return !s.isDragging && !s.isDecelerating
     }
 
     func goTo(_ i: Int, animated: Bool) {
@@ -1307,7 +1309,8 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
 
     func pageViewController(_ pageViewController: UIPageViewController,
                             willTransitionTo pendingViewControllers: [UIViewController]) {
-        pagerBusy = true
+        // no pagerBusy here: UIKit can skip didFinishAnimating for a tiny cancelled swipe, which left
+        // the flag stuck and edge taps dead; the swipe itself shows up as dragging / decelerating
         if playing { setPlaying(false) }   // the user took over
     }
 
