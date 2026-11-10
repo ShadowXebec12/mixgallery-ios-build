@@ -53,6 +53,8 @@ struct GridRepresentable: UIViewControllerRepresentable {
     var revealToken: Int = 0
     /// GridModel.rowsVersion: lets the grid skip its full pass over the rows when they did not change.
     var rowsVersion: Int? = nil
+    /// GridModel.gridTotal: the grid lays out this many tiles at once; rows fill in as pages arrive.
+    var total: Int? = nil
 
     func makeUIViewController(context: Context) -> GridVC {
         let vc = GridVC()
@@ -82,6 +84,7 @@ struct GridRepresentable: UIViewControllerRepresentable {
         vc.showCaptions = UserDefaults.standard.bool(forKey: "tileCaptions")
         vc.setMode(shape: shape, columns: columns, tileButtons: tileButtons, ratingsVersion: ratingsVersion,
                    selecting: selecting, selected: selected)
+        vc.total = total ?? 0
         vc.apply(rows, version: rowsVersion)
         if let p = revealPath, revealToken != vc.revealToken {
             vc.revealToken = revealToken
@@ -258,6 +261,18 @@ final class ThumbCell: UICollectionViewCell {
     /// orange "no pose" tag: this mix image is not in any pose dir
     func setNoPose(_ on: Bool) { noPose.isHidden = !on }
 
+    /// A tile whose row has not arrived yet: plain dark square, nothing left over from the cell's last use.
+    func blank() {
+        ImageLoader.shared.cancel(token)
+        token = nil
+        key = ""
+        iv.image = nil
+        decorate(selected: false, buttons: false, fav: false, starCount: 0)
+        setNoPose(false)
+        setCaption(nil)
+        setBorder(nil, width: 0)
+    }
+
     @objc private func heartTapped() { onHeart?() }
     @objc private func pickTapped() { onPick?() }
 
@@ -380,9 +395,14 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         bands = out
     }
 
+    /// Tiles laid out. With a known album total (and no album headers) that is the whole album from the
+    /// first page on, so the scroll bar spans it and you never run into the end of the loaded rows.
+    var total = 0
+    private var itemTotal: Int { groupByAlbum ? rows.count : max(rows.count, total) }
+
     private func count(_ s: Int) -> Int {
         guard s < starts.count else { return 0 }
-        return (s + 1 < starts.count ? starts[s + 1] : rows.count) - starts[s]
+        return (s + 1 < starts.count ? starts[s + 1] : itemTotal) - starts[s]
     }
 
     private var cv: UICollectionView!
@@ -481,7 +501,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     /// Top = first image; End = last loaded image (the next page loads from there as usual).
     private func jump(top: Bool) {
         guard !rows.isEmpty else { return }
-        cv.scrollToItem(at: ip(top ? 0 : rows.count - 1), at: top ? .top : .bottom, animated: false)
+        cv.scrollToItem(at: ip(top ? 0 : itemTotal - 1), at: top ? .top : .bottom, animated: false)
         showJumpButtons()
     }
 
@@ -620,12 +640,14 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
 
     private var appliedVersion: Int?
     private var appliedGroup = false
+    private var appliedItems = 0
 
     /// Called on every SwiftUI update (toasts, selection, ratings...). With a version from the model,
     /// an update that did not touch the rows returns at once instead of comparing every row again.
     func apply(_ new: [Row], version: Int? = nil) {
         let regroup = groupByAlbum != appliedGroup
-        if let v = version, v == appliedVersion, !regroup, new.count == rows.count { return }
+        let items = groupByAlbum ? new.count : max(new.count, total)
+        if let v = version, v == appliedVersion, !regroup, new.count == rows.count, items == appliedItems { return }
         let oldRows = rows
         let old = oldRows.count
         rows = new
@@ -634,15 +656,25 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         guard isViewLoaded else { return }
         appliedVersion = version
         appliedGroup = groupByAlbum
+        let oldItems = appliedItems
+        appliedItems = items
         // only insert when the new list is the old one plus more at the end; any other change
         // (re-sort, replaced first page, same count but different images) needs a full reload,
         // or cells keep showing the old images and look like repeats (#6)
         let isAppend = !groupByAlbum && old > 0 && new.count > old
             && new[0].p == oldRows[0].p && new[old - 1].p == oldRows[old - 1].p
-        if isAppend {
+        if isAppend && items == oldItems {
+            // the whole album is already laid out: give the blank tiles on screen their image
+            for case let cell as ThumbCell in cv.visibleCells {
+                guard let p = cv.indexPath(for: cell) else { continue }
+                let i = flat(p)
+                if i >= old && i < new.count { fill(cell, i) }
+            }
+        } else if isAppend && oldItems == old && items == new.count {
             let paths = (old..<new.count).map { IndexPath(item: $0, section: 0) }
             cv.performBatchUpdates({ self.cv.insertItems(at: paths) }, completion: nil)
-        } else if regroup || new.count != old || old == 0 || zip(new, oldRows).contains(where: { $0.p != $1.p }) {
+        } else if regroup || items != oldItems || new.count != old || old == 0
+                    || zip(new, oldRows).contains(where: { $0.p != $1.p }) {
             cv.reloadData()
         }
         tryRestore()
@@ -828,22 +860,27 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "c", for: indexPath) as! ThumbCell
         let i = flat(indexPath)
-        if i < rows.count {
-            cell.configure(path: rows[i].p, fit: shape == .fit)
-            decorate(cell, i)
-            cell.onHeart = { [weak self] in self?.onFavToggle?(i) }
-            cell.onPick = { [weak self] in
-                guard let self = self else { return }
-                if !self.selecting { self.onBeginSelect?(i) } else { self.toggleSelection(i) }
-            }
-            cell.onCopy = { [weak self] id in self?.copyField(id, at: i) }
-        }
+        if i < rows.count { fill(cell, i) } else { cell.blank() }
         return cell
     }
 
+    private func fill(_ cell: ThumbCell, _ i: Int) {
+        cell.configure(path: rows[i].p, fit: shape == .fit)
+        decorate(cell, i)
+        cell.onHeart = { [weak self] in self?.onFavToggle?(i) }
+        cell.onPick = { [weak self] in
+            guard let self = self else { return }
+            if !self.selecting { self.onBeginSelect?(i) } else { self.toggleSelection(i) }
+        }
+        cell.onCopy = { [weak self] id in self?.copyField(id, at: i) }
+    }
+
+    /// Rows are kept this far ahead of the last tile on screen (5 pages), so their thumbs are loading
+    /// long before you get there.
+    private let keepAhead = 1000
+
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        // ask for the next page a whole page early, so its rows (and thumbs) are there before you are
-        if flat(indexPath) >= rows.count - 200 { onNearEnd?() }
+        if flat(indexPath) >= rows.count - keepAhead { onNearEnd?() }
     }
 
     // MARK: look-ahead (Immich-style: thumbs for the next screens load before you scroll to them)
@@ -865,7 +902,10 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         guard isViewLoaded, !rows.isEmpty else { return }
         let vis = cv.indexPathsForVisibleItems
         guard let lo = vis.min(), let hi = vis.max() else { return }
-        let first = flat(lo), last = min(flat(hi), rows.count - 1)
+        // one page arrives at a time: after each one (and on every scroll) ask again until the rows
+        // are keepAhead past the screen. Tiles on screen can be past the loaded rows (blank), so clamp.
+        if flat(hi) >= rows.count - keepAhead && rows.count < itemTotal { onNearEnd?() }
+        let first = min(flat(lo), rows.count - 1), last = min(flat(hi), rows.count - 1)
         if !force && abs(first - lastLookFirst) < max(columns, 1) { return }
         lastLookFirst = first
         let screen = max(last - first + 1, columns * 4)
