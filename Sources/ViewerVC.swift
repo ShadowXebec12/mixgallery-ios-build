@@ -613,9 +613,19 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     /// "+ Label" dropdown: the last 5 labels added (check = on this image, tap toggles), then More...
     private func recentLabelMenu() -> [UIMenuElement] {
         guard let r = currentRow else { return [] }
-        let have = Set(meta(for: r).labels)
+        // with a selection the recents work on every selected image (check = on all of them)
+        let targets = labelTargets
+        let multi = !selected.isEmpty
+        let have = multi ? targets.dropFirst().reduce(Set(meta(for: targets.first ?? r).labels)) { $0.intersection(meta(for: $1).labels) }
+                         : Set(meta(for: r).labels)
         var items: [UIMenuElement] = RecentLabels.list.map { l in
-            UIAction(title: l, state: have.contains(l) ? .on : .off) { [weak self] _ in self?.toggleLabel(l) }
+            UIAction(title: l, state: have.contains(l) ? .on : .off) { [weak self] _ in
+                if multi {
+                    self?.applyLabels(targets, adds: have.contains(l) ? [] : [l], removes: have.contains(l) ? [l] : [])
+                } else {
+                    self?.toggleLabel(l)
+                }
+            }
         }
         items.append(UIAction(title: "More...", image: UIImage(systemName: "tag")) { [weak self] _ in
             self?.showLabelSheet()
@@ -623,40 +633,67 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         return items
     }
 
+    /// The label sheet works on every selected image when there is a selection, else on this image.
+    private var labelTargets: [Row] {
+        let sel = selected.sorted().filter { $0 >= 0 && $0 < rows.count }.map { rows[$0] }
+        if !sel.isEmpty { return sel }
+        return currentRow.map { [$0] } ?? []
+    }
+
     private func showLabelSheet() {
-        guard let r = currentRow else { return }
-        let have = Set(meta(for: r).labels)
+        let targets = labelTargets
+        guard let first = targets.first else { return }
+        // a check = on every target image
+        let have = targets.dropFirst().reduce(Set(meta(for: first).labels)) { $0.intersection(meta(for: $1).labels) }
         let sheet = TabbedLabelSheet(current: have) { [weak self] adds, removes in
-            self?.applyLabels(r, adds: adds, removes: removes)
+            self?.applyLabels(targets, adds: adds, removes: removes)
         }
         let host = UIHostingController(rootView: sheet)
         host.modalPresentationStyle = .pageSheet
         present(host, animated: true)
+        if targets.count > 1 { toast("Labels for \(targets.count) selected images") }
     }
 
-    /// Save from the label sheet: one /label_batch call per op, for this image only.
-    private func applyLabels(_ r: Row, adds: [String], removes: [String]) {
+    /// Save from the label sheet: /label_batch per op (100 paths a call), for every target image.
+    private func applyLabels(_ targets: [Row], adds: [String], removes: [String]) {
+        let paths = targets.map { $0.p }
         Task { @MainActor in
             var bad = 0
             for (list, op) in [(adds, "add"), (removes, "remove")] where !list.isEmpty {
-                do {
-                    let d = try await API.postJSON("/label_batch", ["paths": [r.p], "labels": list, "op": op])
-                    let real = ((d["changes"] as? [[String]]) ?? []).compactMap { $0.count == 2 ? $0[1] : nil }
-                    if !real.isEmpty { LabelUndo.shared.record(paths: [r.p], labels: real, op: op) }
-                } catch {
-                    bad += list.count
-                    LabelRetry.shared.enqueue(paths: [r.p], labels: list, op: op, error: error)
+                var i = 0
+                while i < paths.count {
+                    let chunk = Array(paths[i..<min(i + 100, paths.count)])
+                    do {
+                        let d = try await API.postJSON("/label_batch", ["paths": chunk, "labels": list, "op": op], timeout: 180)
+                        var changed: [String: [String]] = [:]
+                        for pair in (d["changes"] as? [[String]]) ?? [] where pair.count == 2 {
+                            changed[pair[1], default: []].append(pair[0])
+                        }
+                        for (l, ps) in changed { LabelUndo.shared.record(paths: ps, labels: [l], op: op) }
+                    } catch {
+                        bad += chunk.count
+                        LabelRetry.shared.enqueue(paths: chunk, labels: list, op: op, error: error)
+                    }
+                    i += 100
                 }
             }
-            var m = self.meta(for: r)
-            m.labels = m.labels.filter { !removes.contains($0) } + adds.filter { !m.labels.contains($0) }
-            self.store(r.p, m)
+            for r in targets {
+                var m = self.meta(for: r)
+                m.labels = m.labels.filter { !removes.contains($0) } + adds.filter { !m.labels.contains($0) }
+                self.store(r.p, m)
+            }
             adds.forEach { RecentLabels.push($0) }
-            if self.currentRow?.p == r.p { self.renderMeta() }
-            self.toast(bad == 0 ? "Labels saved" : "\(bad) label change(s) queued to retry")
+            self.renderMeta()
+            let n = targets.count == 1 ? "" : " on \(targets.count) images"
+            self.toast(bad == 0 ? "Labels saved" + n : "\(bad) image(s) queued to retry")
             let real = adds.filter { !LabelCatalog.shared.isMeta($0) }
             if !real.isEmpty {
-                NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": [r.p]])
+                NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": paths])
+            }
+            if targets.count > 1 && bad == 0 && Prefs.clearSelAfterLabel {
+                self.selected.removeAll()
+                self.onSelectionChanged?(self.selected)
+                self.updateChrome()
             }
         }
     }
