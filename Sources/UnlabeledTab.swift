@@ -59,6 +59,8 @@ struct UnlabeledTab: View {
     }()
     @State private var err = ""
     @State private var showOptions = false
+    @State private var showFilters = false
+    @State private var xfilter = FilterState()   // Filters sheet picks for this album (chars, labels, fav, ...)
     @State private var path: [Source] = []
     @State private var showAlbum = false
     // pose labels drawer (layout B) for this album: sidebar button or left-edge swipe, filters in place
@@ -76,7 +78,7 @@ struct UnlabeledTab: View {
                 .navigationDestination(for: Source.self) { s in PushedSource(source: s) }
         }
         .task { await loadAlbums() }
-        .onChange(of: albumName) { _ in tag = ""; xchar = ""; xlabel = ""; xpick.tags = []; xpick.sub = nil; rebuild(); Task { await loadTags() } }
+        .onChange(of: albumName) { _ in tag = ""; xchar = ""; xlabel = ""; xfilter = FilterState(); xpick.tags = []; xpick.sub = nil; rebuild(); Task { await loadTags() } }
         .onChange(of: xpick.matchAll) { _ in if xpick.tags.count > 1 { rebuild() } }
         .onAppear { xpick.onApply = { _ in rebuild() } }
         .onChange(of: rated) { _ in rebuild(); Task { await loadTags() } }
@@ -84,6 +86,7 @@ struct UnlabeledTab: View {
         .onChange(of: xchar) { _ in rebuild() }
         .onChange(of: xlabel) { _ in rebuild() }
         .sheet(isPresented: $showOptions) { XAlbumOptionsSheet(chars: chars, xchar: $xchar, xlabel: $xlabel) }
+        .sheet(isPresented: $showFilters) { FilterSheet(source: source) { s in applyFilters(s.filter) } }
     }
 
     /// One folder album's images, with the album / rating / pose bar on top.
@@ -95,7 +98,7 @@ struct UnlabeledTab: View {
             }
             SourceView(source: $source,
                        onSidebar: { withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) { drawerOpen = true } },
-                       onFiltersTap: { showOptions = true })
+                       onFiltersTap: { showFilters = true })
         }
         .overlay { XAlbumPoseDrawer(album: albumName, pick: xpick, open: $drawerOpen) }
     }
@@ -152,12 +155,33 @@ struct UnlabeledTab: View {
         var s = Source(kind: .xalbum, name: albumName)
         s.rated = rated
         s.pose = tag.isEmpty ? nil : tag
-        s.filter.chars = xchar.isEmpty ? [] : [xchar]
-        // Album options Impaint/body label, then the drawer's poses (+ its framing / secondary sub-row)
-        s.filter.include = (xlabel.isEmpty ? [] : [xlabel]) + xpick.tags + (xpick.sub.map { [$0] } ?? [])
-        s.filter.labelOr = !xpick.matchAll && xpick.sub == nil && xlabel.isEmpty && xpick.tags.count > 1
+        s.filter = xfilter
+        s.filter.chars = (xchar.isEmpty ? [] : [xchar]) + xfilter.chars.filter { $0 != xchar }
+        // Album options Impaint/body label, then the drawer's poses (+ its framing / secondary sub-row),
+        // then the Filters sheet's labels
+        let own = (xlabel.isEmpty ? [] : [xlabel]) + xpick.tags + (xpick.sub.map { [$0] } ?? [])
+        s.filter.include = own + xfilter.include.filter { !own.contains($0) }
+        s.filter.labelOr = xfilter.labelOr
+            || (xfilter.include.isEmpty && !xpick.matchAll && xpick.sub == nil && xlabel.isEmpty && xpick.tags.count > 1)
         s.filter.sort = source.filter.sort
         source = s
+    }
+
+    /// Filters sheet Apply: picks that belong to Album options or the drawer stay there (removing one in the
+    /// sheet turns it off there too), the rest is kept as this album's sheet filter.
+    private func applyFilters(_ f: FilterState) {
+        if !xchar.isEmpty && !f.chars.contains(xchar) { xchar = "" }
+        if !xlabel.isEmpty && !f.include.contains(xlabel) { xlabel = "" }
+        xpick.tags = xpick.tags.filter { f.include.contains($0) }
+        if let sb = xpick.sub, !f.include.contains(sb) { xpick.sub = nil }
+        let own = Set((xlabel.isEmpty ? [] : [xlabel]) + xpick.tags + (xpick.sub.map { [$0] } ?? []))
+        var x = f
+        x.chars.removeAll { $0 == xchar }
+        x.include.removeAll { own.contains($0) }
+        x.sort = ""
+        xfilter = x
+        source.filter.sort = f.sort
+        rebuild()
     }
 
     // MARK: top bar: album, rating, pose, options

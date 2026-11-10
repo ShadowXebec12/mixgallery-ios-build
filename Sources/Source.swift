@@ -248,12 +248,8 @@ private func fetchPageScoped(_ s: Source, _ page: Int) async throws -> ([Row], I
         var items: [(String, String)] = [("name", s.name), ("rated", s.rated ?? "unrated"),
                                          ("page", String(page)), ("per", "200")]
         if let t = s.pose, !t.isEmpty { items.append(("tag", t)) }
-        if let c = s.filter.chars.first { items.append(("char", c)) }
-        s.filter.mixes.forEach { items.append(("mix", $0)) }
-        s.filter.pids.forEach { items.append(("pid", $0)) }
-        s.filter.include.forEach { items.append(("label", $0)) }
-        if s.filter.labelOr && s.filter.include.count > 1 { items.append(("label_mode", "or")) }   // drawer Match any
-        if !s.filter.sort.isEmpty { items.append(("sort", s.filter.sort)) }
+        // chips, drawer (Match any = label_mode=or) and the Filters sheet: every filter key, sort included
+        items += s.filter.items()
         let r = try await API.get(RowsResponse.self, "/xalbum", items: items)
         return (r.rows, r.total ?? r.rows.count)
     }
@@ -294,6 +290,9 @@ func fetchFacets(_ s: Source) async throws -> FacetsResponse {
     case .label:
         items = [("label", s.name), ("source", "label")]
         if let p = s.pose { items.append(("pose", p)) }
+    case .xalbum:
+        items = [("name", s.name), ("source", "xalbum"), ("rated", s.rated ?? "unrated")]
+        if let t = s.pose, !t.isEmpty { items.append(("tag", t)) }
     case .global:
         // counting every album at once is only sensible once something narrows it
         if !s.filter.isActive { return FacetsResponse() }
