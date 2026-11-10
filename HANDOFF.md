@@ -2,6 +2,23 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## NEXT: finish the Immich-style grid (owner asked 2026-11-10, NOT DONE, start here)
+Owner wants grid thumbs instant and smooth on big albums (unlabeled api best riz ~25k, V5 ass pinup), like Immich.
+Half done in d2c24a9 + gallery 7ef66f5/b92b18c (entry below). Left to do, in this order:
+1. Random-access pages (the real Immich model, `mobile/lib/domain/services/timeline.service.dart`: total known up
+   front, assets loaded by (index, count) window around the screen). Now `GridModel` only appends page N+1, so a drag
+   to the end of a 25k album loads ~125 pages first. Needs sparse rows (page -> rows) in `GridModel`, and every
+   `rows[i]` user checked: GridVC, ViewerVC, selection indexes, `remove(paths:)`, restore/reveal. Server pages are
+   already random access (`page=`), 0.02-0.04 s each.
+2. Time and fix the routes not checked: `/pose` (4.5 albums), `/labelfilter`, `/search`, `/posetag_imgs`,
+   `/unlabeled` (curl -w %{time_total}, cold and warm). Look for per-row `os.path.isfile` / `os.stat`.
+3. First-ever thumb of an image still costs a stat (0.4-1.2 s per 30): warm `_SRC` for a whole album in the
+   background when its first page is asked (now only the next 4 pages), or a one-time night sweep (ask first, hours).
+4. First page of an album after a server restart is 2-8 s (lazy index load): add to the startup prewarm.
+5. Find why one os.stat in `Downloads\NAI gens` costs ~0.12 s (bimodal: some files 0 ms, some 150-200 ms, repeatable).
+6. Phone check of d2c24a9 (blank tiles filling in, scroll bar, retry). Not run on a phone yet.
+7. Build repo `ShadowXebec12/mixgallery-ios-build` was left PUBLIC (another session was building): set it private.
+
 ## 2026-11-10 (grid) - whole album laid out at once, rows kept ahead, IPA d2c24a9 (CI run 42836487967)
 Plain summary: the grid stall was mostly the server (gallery 7ef66f5, b92b18c: pages 21-27 s -> 0.04 s, see
 FABLE_HANDOFF). App side, after reading Immich's timeline code (total known up front, assets loaded by window):
