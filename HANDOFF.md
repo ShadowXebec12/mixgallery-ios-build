@@ -2,6 +2,17 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-11-10 (grid) - whole album laid out at once, rows kept ahead, IPA d2c24a9 (CI run 42836487967)
+Plain summary: the grid stall was mostly the server (gallery 7ef66f5, b92b18c: pages 21-27 s -> 0.04 s, see
+FABLE_HANDOFF). App side, after reading Immich's timeline code (total known up front, assets loaded by window):
+- d2c24a9 `GridModel.gridTotal` -> `GridVC.total`: the grid shows every tile of the album from page 0 (blank until its
+  row arrives, `ThumbCell.blank()`), so the scroll bar spans the album. Not with album headers (id search).
+- Rows are kept 1000 (5 pages) past the last tile on screen (`keepAhead`); each page that lands asks for the next.
+- A failed page is retried 3 times (1.5 s apart) before the list ends; one timeout used to end the album.
+- Pages still load in order (no random access): dragging to the end of a 25k album loads ~125 pages first.
+- IPA `ios apps\MixGallery\MixGallery.ipa` = d2c24a9; previous `past versions\MixGallery 0.9 2647d35.ipa`.
+  Build repo left PUBLIC: another session's build (fix/sort-stale) was running on it.
+
 ## 2026-11-10 (later) - #79 regressions fixed, IPA f84c97f (CI run 42753409861)
 Plain summary: edge tap works again and the rest of #79 is done.
 - 46ed1d4 edge tap: the fd48019 crash guard checked `isTracking`, which is still true when a tap fires, so EVERY
