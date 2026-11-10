@@ -16,8 +16,25 @@ struct DrawerAllFilters: View {
     @ObservedObject private var catalog = LabelCatalog.shared
     @ObservedObject private var mixStore = MixStore.shared
 
-    /// Filters tab name -> LabelGroups section name (same map as FilterSheet)
-    private let sectionOf = ["Inpaint": "Inpaint", "Frame": "Framing", "Male": "Male", "Body": "Body", "Scene": "Scene"]
+    /// The old fixed label groups in Settings > Order. Where the first of them sits, the drawer shows the
+    /// label_groups.txt tabs instead (file order, same as the Filters sheet and label sheet), then Ungrouped.
+    private static let oldLabelIds: Set<String> = ["Pose", "Meta", "Inpaint", "Frame", "Male", "Body", "Scene"]
+    private static let ungrouped = "Ungrouped"
+    private var groupTabNames: [String] { groups.tabs.map { $0.0 } }
+
+    private var drawerGroupIds: [String] {
+        var out: [String] = [], placed = false
+        for id in OrderList.drawerGroups.visible {
+            if Self.oldLabelIds.contains(id) {
+                if !placed { out += groupTabNames + [Self.ungrouped]; placed = true }
+            } else if id == "Style" && groupTabNames.contains("Style") {
+                continue                      // label_groups has its own Style tab
+            } else {
+                out.append(id)
+            }
+        }
+        return out
+    }
 
     private var q: String { query.trimmingCharacters(in: .whitespaces) }
     /// The view the picks change: the open one when it takes filters, else All albums of the same
@@ -33,7 +50,7 @@ struct DrawerAllFilters: View {
         let s = target
         List {
             header(s)
-            ForEach(OrderList.drawerGroups.visible, id: \.self) { g in group(g) }
+            ForEach(drawerGroupIds, id: \.self) { g in group(g) }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -166,9 +183,7 @@ struct DrawerAllFilters: View {
         return counts
     }
 
-    private var sectionSet: Set<String> {
-        Set(groups.tabs.filter { sectionOf.values.contains($0.0) }.flatMap { $0.1 })
-    }
+    private var groupedSet: Set<String> { Set(groups.tabs.flatMap { $0.1 }) }
 
     private func byCount(_ map: [String: Int]) -> [(key: String, value: Int)] {
         map.filter { match($0.key) }
@@ -207,6 +222,18 @@ struct DrawerAllFilters: View {
     }
 
     private func rowsFor(_ g: String) -> [RowSpec] {
+        if let names = groups.tabs.first(where: { $0.0 == g })?.1 {
+            // a label_groups.txt tab: file order, only labels in this view (or picked)
+            let c = facets.labels, none = c.isEmpty
+            var seen = Set<String>()
+            return names.filter { (none || (c[$0] ?? 0) > 0 || f.include.contains($0) || f.exclude.contains($0))
+                                  && match($0) && seen.insert($0).inserted }
+                .map { labelRow($0, c[$0] ?? 0) }
+        }
+        if g == Self.ungrouped {
+            let g2 = groupedSet
+            return byCount(labelCounts.filter { !g2.contains($0.key) }).map { labelRow($0.key, $0.value) }
+        }
         switch g {
         case "Chars": return listRows(facets.chars, \.chars, "char")
         case "Series": return listRows(facets.series, \.series, "series")
@@ -215,11 +242,6 @@ struct DrawerAllFilters: View {
                             sub: { id in mixStore.title(for: id) == id ? nil : id })
         case "Chunks": return listRows(facets.chunks, \.chunks, "chunk")
         case "Style": return listRows(facets.styles, \.styles, "style")
-        case "Pose", "Meta":
-            let sec = sectionSet
-            let meta = g == "Meta"
-            return byCount(labelCounts.filter { !sec.contains($0.key) && catalog.isMeta($0.key) == meta })
-                .map { labelRow($0.key, $0.value) }
         case "Quick":
             return QuickTags.all.filter { match($0.title) }.map { qt in
                 let st = f.qt.contains(qt.key) ? 1 : (f.qtExclude.contains(qt.key) ? 2 : 0)
@@ -235,12 +257,7 @@ struct DrawerAllFilters: View {
             }
         case "Text", "Dates": return []
         default:
-            // label sections: Inpaint / Frame / Male / Body / Scene
-            let names = groups.tabs.first { $0.0 == (sectionOf[g] ?? g) }?.1 ?? []
-            let c = facets.labels
-            return names.filter { ((c[$0] ?? 0) > 0 || f.include.contains($0) || f.exclude.contains($0)) && match($0) }
-                .sorted { (c[$0] ?? 0) != (c[$1] ?? 0) ? (c[$0] ?? 0) > (c[$1] ?? 0) : $0 < $1 }
-                .map { labelRow($0, c[$0] ?? 0) }
+            return []
         }
     }
 
