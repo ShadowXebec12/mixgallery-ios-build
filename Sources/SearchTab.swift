@@ -155,10 +155,30 @@ struct SearchHistorySheet: View {
 struct FacetPickerSheet: View {
     let title: String
     let list: [CountedName]
-    let onPick: (CountedName) -> Void
+    /// every ticked row, in the order they were ticked (called once, on Done)
+    let onDone: ([CountedName]) -> Void
+    @State private var picked: [String]
     @State private var q = ""
     @State private var az = false
     @Environment(\.dismiss) private var dismiss
+
+    /// selected = lowercased ids already in the search, shown ticked
+    init(title: String, list: [CountedName], selected: Set<String>, onDone: @escaping ([CountedName]) -> Void) {
+        self.title = title
+        self.list = list
+        self.onDone = onDone
+        _picked = State(initialValue: list.filter { selected.contains($0.id.lowercased()) }.map { $0.id })
+    }
+
+    private func toggle(_ id: String) {
+        if let i = picked.firstIndex(of: id) { picked.remove(at: i) } else { picked.append(id) }
+    }
+
+    private func finish() {
+        let byId = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        onDone(picked.compactMap { byId[$0] })
+        dismiss()
+    }
 
     private var shown: [CountedName] {
         let base = list.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }
@@ -174,8 +194,10 @@ struct FacetPickerSheet: View {
                 }
                 .pickerStyle(.segmented)
                 ForEach(shown) { c in
-                    Button { onPick(c); dismiss() } label: {
+                    Button { toggle(c.id) } label: {
                         HStack {
+                            Image(systemName: picked.contains(c.id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundColor(picked.contains(c.id) ? .accentColor : .secondary)
                             Text(c.name).lineLimit(2)
                             Spacer()
                             Text(c.count.formatted()).font(.footnote).foregroundColor(.secondary)
@@ -188,7 +210,13 @@ struct FacetPickerSheet: View {
             .searchable(text: $q, prompt: "Search " + title.lowercased())
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(picked.isEmpty ? "Done" : "Done (\(picked.count))") { finish() }
+                        .accessibilityIdentifier("facet-done")
+                }
+            }
         }
     }
 }
@@ -222,12 +250,22 @@ struct SearchTerm: Codable, Hashable, Identifiable {
     }
 
     static func text(_ terms: [SearchTerm]) -> String {
-        var out = ""
-        for (i, t) in terms.enumerated() {
-            if i > 0 { out += t.op == "or" ? " OR " : (t.op == "not" ? " NOT " : " AND ") }
-            else if t.op == "not" { out += "NOT " }
-            out += t.display
+        // same grouping as exprJSON; an OR group gets brackets when something else is ANDed / NOTed with it
+        var groups: [[String]] = []
+        var nots: [String] = []
+        for t in terms {
+            switch t.op {
+            case "not": nots.append(t.display)
+            case "or" where !groups.isEmpty: groups[groups.count - 1].append(t.display)
+            default: groups.append([t.display])
+            }
         }
+        let wrap = groups.count > 1 || !nots.isEmpty
+        var out = groups.map { (g: [String]) -> String in
+            let s = g.joined(separator: " OR ")
+            return g.count > 1 && wrap ? "(" + s + ")" : s
+        }.joined(separator: " AND ")
+        for n in nots { out += (out.isEmpty ? "NOT " : " NOT ") + n }
         return out
     }
 }
@@ -368,7 +406,8 @@ struct SearchTab: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("search-op-\(i)")
                     }
-                    Button { terms.remove(at: i); fixFirst(); rebuild() } label: {
+                    if opensGroup(i) { groupMark("(") }
+                    Button { removeTerm(i) } label: {
                         HStack(spacing: 4) {
                             Text(t.display).lineLimit(1).strikethrough(t.op == "not")
                             Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
@@ -383,6 +422,7 @@ struct SearchTab: View {
                         if i > 0 { Button("AND") { setOp(i, "and") }; Button("OR") { setOp(i, "or") } }
                         Button("NOT") { setOp(i, "not") }
                     }
+                    if closesGroup(i) { groupMark(")") }
                 }
                 TextField(terms.isEmpty ? "Search all albums" : "Add...", text: $query)
                     .textInputAutocapitalization(.never)
@@ -433,34 +473,96 @@ struct SearchTab: View {
         .padding(.horizontal, 12).padding(.vertical, 8)
         .task { await labelGroups.loadFile() }
         .sheet(item: Binding(get: { facetSheet.map { FacetKind(id: $0) } }, set: { facetSheet = $0?.id })) { k in
-            switch k.id {
-            case "char":
-                FacetPickerSheet(title: "Characters", list: catalog.chars) { c in
-                    addTerm(SearchTerm(kind: "char", value: c.name, op: "and", title: c.name))
-                }
-            case "series":
-                FacetPickerSheet(title: "Series", list: catalog.series) { c in
-                    addTerm(SearchTerm(kind: "series", value: c.key.isEmpty ? c.name : c.key, op: "and", title: c.name))
-                }
-            default:
-                FacetPickerSheet(title: "Mixes", list: mixStore.items.map { CountedName(name: $0.name ?? $0.id, count: $0.count, key: $0.id) }) { c in
-                    addTerm(SearchTerm(kind: "mix", value: c.key.isEmpty ? c.name : c.key, op: "and", title: c.name))
-                }
-            }
+            facetSheetView(k.id)
         }
     }
 
-    /// one label group of label_groups.txt (with its subgroups) as a facet menu, counts from the catalog
-    private func groupMenu(_ title: String, _ group: String) -> some View {
+    /// the checkbox sheet of one facet: char | series | mix | label:<group of label_groups.txt>
+    @ViewBuilder
+    private func facetSheetView(_ id: String) -> some View {
+        if id.hasPrefix("label:") {
+            let group = String(id.dropFirst(6))
+            let list = groupList(group)
+            let low = Set(list.map { $0.name.lowercased() })
+            FacetPickerSheet(title: group, list: list, selected: selected("label", low)) { setFacet("label", low, $0) }
+        } else if id == "char" {
+            FacetPickerSheet(title: "Characters", list: catalog.chars, selected: selected("char", nil)) { setFacet("char", nil, $0) }
+        } else if id == "series" {
+            FacetPickerSheet(title: "Series", list: catalog.series, selected: selected("series", nil)) { setFacet("series", nil, $0) }
+        } else {
+            FacetPickerSheet(title: "Mixes",
+                             list: mixStore.items.map { CountedName(name: $0.name ?? $0.id, count: $0.count, key: $0.id) },
+                             selected: selected("mix", nil)) { setFacet("mix", nil, $0) }
+        }
+    }
+
+    /// the labels of one group of label_groups.txt (with its subgroups), counts from the catalog
+    private func groupList(_ group: String) -> [CountedName] {
         let names = labelGroups.fileOrder.filter { $0 == group || $0.hasPrefix(group + " / ") }
             .flatMap { labelGroups.fileGroups[$0] ?? [] }
         let low = Set(names.map { $0.lowercased() })
-        let list = catalog.labels.filter { low.contains($0.name.lowercased()) }
-        return Menu {
-            ForEach(list) { c in
-                Button("\(c.name)  \(c.count)") { addTerm(SearchTerm(kind: "label", value: c.name, op: "and")) }
+        return catalog.labels.filter { low.contains($0.name.lowercased()) }
+    }
+
+    /// one label group as a facet chip; opens its checkbox sheet
+    private func groupMenu(_ title: String, _ group: String) -> some View {
+        let low = Set(groupList(group).map { $0.name.lowercased() })
+        return Button { facetSheet = "label:" + group } label: {
+            facet(title + " ▾", on: terms.contains { $0.kind == "label" && low.contains($0.value.lowercased()) })
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// is this term one of a facet's own (not a NOT term; among = the facet's lowercased values, nil = whole kind)
+    private func inFacet(_ t: SearchTerm, _ kind: String, _ among: Set<String>?) -> Bool {
+        t.kind == kind && t.op != "not" && (among == nil || among!.contains(t.value.lowercased()))
+    }
+
+    private func selected(_ kind: String, _ among: Set<String>?) -> Set<String> {
+        Set(terms.filter { inFacet($0, kind, among) }.map { $0.value.lowercased() })
+    }
+
+    /// Done on a facet sheet: its ticked rows replace that facet's terms, as ONE OR group at the end.
+    private func setFacet(_ kind: String, _ among: Set<String>?, _ picks: [CountedName]) {
+        let newIds = Set(picks.map { kind + ":" + $0.id })
+        var out: [SearchTerm] = []
+        var promote = false          // a group's first term was dropped: the next OR term leads the group
+        for var t in terms {
+            if inFacet(t, kind, among) || newIds.contains(t.id) {
+                if t.op == "and" { promote = true }
+                continue
             }
-        } label: { facet(title + " ▾", on: terms.contains { $0.kind == "label" && low.contains($0.value.lowercased()) }) }
+            if t.op != "not" {
+                if promote && t.op == "or" { t.op = "and" }
+                promote = false
+            }
+            out.append(t)
+        }
+        for (i, c) in picks.enumerated() {
+            out.append(SearchTerm(kind: kind, value: c.id, op: i == 0 ? "and" : "or", title: kind == "label" ? nil : c.name))
+        }
+        terms = out
+        fixFirst()
+        rebuild()
+    }
+
+    /// the chip x: when the removed term led an OR group, the next term leads it instead
+    private func removeTerm(_ i: Int) {
+        guard i < terms.count else { return }
+        let was = terms.remove(at: i)
+        if was.op == "and", let j = terms[i...].firstIndex(where: { $0.op != "not" }), terms[j].op == "or" {
+            terms[j].op = "and"
+        }
+        fixFirst()
+        rebuild()
+    }
+
+    // brackets around an OR group in the term bar
+    private func nextOp(_ i: Int) -> String? { terms[(i + 1)...].first { $0.op != "not" }?.op }
+    private func opensGroup(_ i: Int) -> Bool { terms[i].op == "and" && nextOp(i) == "or" }
+    private func closesGroup(_ i: Int) -> Bool { terms[i].op == "or" && nextOp(i) != "or" }
+    private func groupMark(_ s: String) -> some View {
+        Text(s).font(.system(size: 17, weight: .semibold)).foregroundColor(.green)
     }
 
     private func pickerMenu(_ title: String, _ list: [CountedName], _ kind: String) -> some View {
