@@ -2,6 +2,18 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-11-09 (late night) - Search facet checkboxes + OR group brackets, 43f4202 (branch search-multiselect, NOT COMPILED)
+Plain summary: every Search facet opens a checkbox sheet, so several characters and several poses can be ticked at once.
+- 43f4202 `SearchTab.swift` only. `FacetPickerSheet` is multi-select (tick rows, Done applies). Char, Series, Mix use it,
+  and Pose / Secondary / Framing / Male / Model / Request now open the same sheet instead of a tap-once menu.
+- Ticks in one facet become ONE OR group appended at the end (`setFacet`); facets AND together, so
+  (mikasa OR nobara OR makima) AND (frontal OR ass). Reopening a facet shows its terms ticked; unticking removes them.
+  NOT terms are never touched by a sheet.
+- Term bar draws green ( ) around an OR group; `SearchTerm.text` writes the same brackets. Removing the first chip of
+  a group makes the next one lead it (`removeTerm`), so the rest does not fall into the group before.
+- No server change, same code for 4.5 / V3 / V5. Version and Favorites chips unchanged.
+- Not compiled, not in an IPA: the "Mix gallery issues" session merges this branch and does the one build.
+
 ## 2026-11-09 (late night) - app icon, 38708db (IPA 38708db, CI run 42716450228)
 Plain summary: the noir film strip icon is in a built IPA now. 38708db adds Sources/Assets.xcassets/AppIcon.appiconset (AppIcon-1024.png) and points project.yml at it; CI run 42716450228 succeeded 22:59.
 - Checked the artifact itself: Payload/MixGallery.app has AppIcon60x60@2x.png, AppIcon76x76@2x~ipad.png and Assets.car (104 KB). The previous IPA (3221820) had no Assets.car and no AppIcon files at all, so the blank icon on the phone was the build, not the phone.
