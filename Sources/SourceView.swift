@@ -806,7 +806,8 @@ struct GridScreen: View {
             // the grid's row o.base, so every index crossing over is shifted by that
             let vrows = model.run(from: o.base, through: o.index)
             let vend = o.base + vrows.count
-            ViewerRepresentable(rows: vrows, start: o.index - o.base, isV3: source.v3, autoplay: o.autoplay,
+            ViewerRepresentable(rows: vrows, start: o.index - o.base, isV3: source.v3,
+                                allLabels: source.kind == .xalbum, autoplay: o.autoplay,
                                 session: o.token,
                                 pose: source.albumName ?? "",
                                 selected: Set(selected.compactMap { $0 >= o.base && $0 < vend ? $0 - o.base : nil }),
@@ -1268,7 +1269,7 @@ struct GridScreen: View {
         let real = op == "add" && labels.contains { !LabelCatalog.shared.isMeta($0) }
         let paths = selectedRows.map { $0.p }
         guard !paths.isEmpty, !labels.isEmpty else { show("Nothing selected"); return }
-        if op == "add" { labels.forEach { RecentLabels.push($0) } }
+        if op == "add" { RecentLabels.push(labels) }
         let title = (op == "add" ? "Label " : "Unlabel ") + labels.joined(separator: ", ")
         show(title + ": \(paths.count)...")
         Task { @MainActor in

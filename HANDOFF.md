@@ -2,6 +2,13 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+
+## 2026-11-10 - #80 labels/chips (branch fix/80-labels-chips, 2ae01ca, NOT COMPILED)
+- Label combos: one apply action = one history entry (was: anything within 2 min merged). Recent dropdown keeps 10.
+- Unlabeled albums (xalbum): viewer shows every real label incl. meta (todd, V5...) from /imglabels, not the row's WD pose tags.
+- Web app (gallery_fable_build a93ae6b): "+ Label > More" tabs follow label_groups.txt.
+- Still open: v5/v3 unlabeled albums have no fuzzy prompt id at all (fz blank server-side), rating in single viewer applies to current only, quicktag/rating retry queue.
+
 ## 2026-11-10 - sort fix + Labels Clear (webapp-port 13c5f2e, IPA 13c5f2e, CI run 42840045725)
 Plain summary: sorts no longer apply the previous sort (newest gave oldest, late sort); Labels sheet has Clear.
 - 854ca1e SourceView sort onChange built the request from the pre-change `source` (old sort): now uses newSort.
