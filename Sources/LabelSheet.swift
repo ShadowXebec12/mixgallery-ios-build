@@ -242,6 +242,12 @@ struct TabbedLabelSheet: View {
             .navigationTitle("Labels")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                // Clear: untick every label on screen (Save then removes the ones the image had)
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Clear") { staged = [] }
+                        .disabled(staged.isEmpty)
+                        .accessibilityIdentifier("labelsheet-clear")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(changes == 0 ? "Save" : "Save (\(changes))") {
                         let adds = staged.subtracting(current).sorted()
