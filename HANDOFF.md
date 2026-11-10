@@ -2,6 +2,13 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-11-10 - sort fix + Labels Clear (branch fix/sort-stale, IPA fff2a2e, CI run 42836139057)
+Plain summary: sorts no longer apply the previous sort (newest gave oldest, late sort); Labels sheet has Clear.
+- 854ca1e SourceView sort onChange built the request from the pre-change `source` (old sort): now uses newSort.
+- fff2a2e TabbedLabelSheet Clear (top left): drops this sheet's picks only (staged = current).
+- NOT merged into webapp-port (another session works there). IPA `ios apps\MixGallery\MixGallery.ipa`; previous `past versions\MixGallery 0.9 2647d35.ipa`.
+- Server: /xalbum filtered+sorted list cache on branch fix/xalbum-sort-cache (gallery repo), not live yet.
+
 ## NEXT: finish the Immich-style grid (owner asked 2026-11-10, NOT DONE, start here)
 Owner wants grid thumbs instant and smooth on big albums (unlabeled api best riz ~25k, V5 ass pinup), like Immich.
 Half done in d2c24a9 + gallery 7ef66f5/b92b18c (entry below). Left to do, in this order:
