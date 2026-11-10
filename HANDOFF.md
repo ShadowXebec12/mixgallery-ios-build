@@ -12,7 +12,8 @@ Plain summary: edge tap works again and the rest of #79 is done.
 - f84c97f `LabelSearchBar` replaces .searchable in the label sheets (Tabbed, Add/Remove label, Pose label, viewer
   Labels): no Cancel. Select mode ends when a selection is cleared (no "0 selected" bar).
 - IPA `ios apps\MixGallery\MixGallery.ipa` = f84c97f; previous `past versions\MixGallery 0.9 5b85529.ipa`.
-- Not changed: drawer All filters groups still use the old section map (not label_groups tabs).
+- 2647d35 (IPA, CI run 42754404030): drawer All filters label groups = label_groups.txt tabs + Ungrouped (where the old
+  Pose/Meta/... ids sat in Settings > Order). Previous IPA in `past versions` as f84c97f.
 
 ## 2026-11-10 - Unlabeled Filters, grouped label sheet, multi-select labels, id search headers (IPA 5b85529, CI run 42752527257)
 Plain summary: one IPA with this session's fixes plus the Search checkbox branch (merged, compiles).
