@@ -7,6 +7,15 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+
+## 2026-11-11 - Label sheet Swap pose (c3a2277, IPA c3a2277, CI run 42995985044)
+Plain summary: Labels sheet has Add / Swap pose; Swap lists the images' Pose / Framing / Secondary pose labels
+(on any selected image, with counts), all start kept, tap marks one for removal; pick new pose, tap Swap.
+- TabbedLabelSheet(current:, have:) + swapMode/swapRemove; callers pass per-image counts (SourceView labelCounts /
+  sheetHave from /imglabels_batch, ViewerVC meta labels). NOT checked on a phone (compiled in CI).
+- IPA has everything from this session (#82, Hide posed, PC clip hashes, Swap). Old `past versions\MixGallery 0.9 96b2c6a.ipa`.
+  Build repo private.
+
 ## 2026-11-11 - PC clip sends hashes (96b2c6a, IPA 96b2c6a, CI run 42993498714)
 Plain summary: PC clip of many files no longer times out; the server finds NAI gens files from the hash DB.
 - App sends hashes[] with paths (timeout 120 s). Server gallery 76d2d13: one SQLite query, no exiftool, no stat.
