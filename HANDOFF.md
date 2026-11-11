@@ -8,6 +8,11 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-11 - Batch PC clip / label send every selected image (abf1ada, no IPA yet)
+Plain summary: a selection running onto grid pages not loaded yet sent only the loaded rows (39 of 60).
+`GridModel.fill(_:)` loads those pages first; batchLabel and batchPcClip await it. Not compiled; sent to the thumb session for its IPA.
+Open: batchImmich and batchGen still use selectedRows without fill. Server: `/facets` UnboundLocalError (local `_xa_labels` at gallery_server.py:7305).
+
 ## 2026-11-11 - Label sheet Swap pose (c3a2277, IPA c3a2277, CI run 42995985044)
 Plain summary: Labels sheet has Add / Swap pose; Swap lists the images' Pose / Framing / Secondary pose labels
 (on any selected image, with counts), all start kept, tap marks one for removal; pick new pose, tap Swap.
