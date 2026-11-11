@@ -150,6 +150,25 @@ final class GridModel: ObservableObject {
         return Array(rows[base..<b])
     }
 
+    /// Fetch every page that still has a blank slot among `idx`, so a batch action gets every selected
+    /// image (a drag-select across pages not loaded yet used to send only the loaded ones: 39 of 60).
+    func fill(_ idx: Set<Int>) async {
+        guard sparse else { return }
+        for _ in 0..<20 {
+            let pages = Set(idx.filter { $0 < rows.count && rows[$0].isBlank }.map { serverIndex($0) / Self.per })
+            if pages.isEmpty { return }
+            let todo = pages.filter { !flying.contains($0) }
+            if todo.isEmpty {
+                try? await Task.sleep(nanoseconds: 300_000_000)   // someone else is already fetching it
+                continue
+            }
+            for pg in todo.sorted() {
+                flying.insert(pg)
+                await loadPage(pg)
+            }
+        }
+    }
+
     /// Indexes of the rows that are loaded (Select all).
     var loadedIndexes: Set<Int> {
         sparse ? Set(rows.indices.filter { !rows[$0].isBlank }) : Set(rows.indices)
@@ -1404,12 +1423,15 @@ struct GridScreen: View {
 
     private func batchLabel(_ labels: [String], _ op: String) {
         let real = op == "add" && labels.contains { !LabelCatalog.shared.isMeta($0) }
-        let paths = selectedRows.map { $0.p }
-        guard !paths.isEmpty, !labels.isEmpty else { show("Nothing selected"); return }
+        guard !selected.isEmpty, !labels.isEmpty else { show("Nothing selected"); return }
         if op == "add" { RecentLabels.push(labels) }
         let title = (op == "add" ? "Label " : "Unlabel ") + labels.joined(separator: ", ")
-        show(title + ": \(paths.count)...")
+        let want = selected
         Task { @MainActor in
+            await model.fill(want)
+            let paths = selectedRows.map { $0.p }
+            guard !paths.isEmpty else { show("Nothing selected"); return }
+            show(title + ": \(paths.count)...")
             var done: [String] = []
             var failed: [String] = []
             var queued = 0                  // of the failed ones: really waiting in the retry queue
@@ -1492,12 +1514,15 @@ struct GridScreen: View {
     }
 
     private func batchPcClip() {
-        let rows = selectedRows
-        let paths = rows.map { $0.p }
-        guard !paths.isEmpty else { show("Nothing selected"); return }
-        // hashes let the server find the NAI gens file without reading each image (60 files were timing out)
-        let hashes = rows.map { $0.h ?? "" }
+        guard !selected.isEmpty else { show("Nothing selected"); return }
+        let want = selected
         Task { @MainActor in
+            await model.fill(want)
+            let rows = selectedRows
+            let paths = rows.map { $0.p }
+            guard !paths.isEmpty else { show("Nothing selected"); return }
+            // hashes let the server find the NAI gens file without reading each image (60 files were timing out)
+            let hashes = rows.map { $0.h ?? "" }
             do {
                 try await API.postJSON("/clip_paths_pc", ["paths": paths, "hashes": hashes, "paste": false], timeout: 120)
                 show("PC clipboard: \(paths.count) files")
