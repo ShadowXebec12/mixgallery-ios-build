@@ -917,7 +917,21 @@ struct GridScreen: View {
                     .accessibilityIdentifier("pill-pose")
                 group("body", "person.fill", bodyMenu) { repeatLabelish("body") }
                 group("gen", "wand.and.stars", genMenu) { repeatGen() }
-                group("labels", "tag", labelsMenu) { openSheet(pose: false) }
+                // tap = the last 10 labels (like the viewer's + Label), More... = the full sheet
+                Menu {
+                    let have = source.kind == .xalbum ? Set<String>() : commonLabels
+                    ForEach(Array(RecentLabels.list.prefix(10)), id: \.self) { l in
+                        Button {
+                            batchLabel(l, have.contains(l) ? "remove" : "add")
+                        } label: {
+                            if have.contains(l) { Label(l, systemImage: "checkmark") } else { Text(l) }
+                        }
+                    }
+                    Button { openSheet(pose: false) } label: { Label("More...", systemImage: "tag") }
+                    Divider()
+                    labelsMenu
+                } label: { pillIcon("tag", "labels") }
+                    .accessibilityIdentifier("pill-labels")
                 Menu { moreMenu } label: { pillIcon("ellipsis", "more") }
                     .accessibilityIdentifier("pill-more")
                 Button { batchPcClip() } label: { pillIcon("doc.on.clipboard", "clip") }

@@ -225,6 +225,7 @@ struct TabbedLabelSheet: View {
     @State private var staged: Set<String> = []
     @State private var openSubs: Set<String> = []
     @State private var pinTick = 0
+    @State private var allRecentCombos = false
     @State private var badgeFor: String?
     @State private var badgeText = ""
     @State private var showCombos = false
@@ -421,7 +422,13 @@ struct TabbedLabelSheet: View {
             if !pins.isEmpty { header("Pinned") }
             ForEach(pins, id: \.self) { p in recentRow(p, nil) }
             if !combos.isEmpty { header("Recent combos") }
-            ForEach(combos.prefix(30), id: \.self) { e in recentRow(e.labels, e.t) }
+            ForEach(combos.prefix(allRecentCombos ? 30 : 5), id: \.self) { e in recentRow(e.labels, e.t) }
+            if combos.count > 5 && !allRecentCombos {
+                Button("More (\(min(combos.count, 30) - 5))") { allRecentCombos = true }
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .accessibilityIdentifier("labelsheet-recent-combos-more")
+            }
             if !singles.isEmpty { header("Recent labels") }
             ForEach(singles.prefix(60), id: \.self) { e in recentRow(e.labels, e.t) }
             Button { LabelHistory.sync() } label: {
