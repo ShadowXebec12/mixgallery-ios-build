@@ -4,6 +4,7 @@ extension Notification.Name {
     /// userInfo["paths"]: [String] of images that just received a real (non-meta) label.
     static let imagesLabeled = Notification.Name("imagesLabeled")
     static let restoreSelection = Notification.Name("restoreSelection")
+    static let refreshGrid = Notification.Name("refreshGrid")
 }
 
 // MARK: - What a viewer gesture can do

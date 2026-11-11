@@ -469,6 +469,9 @@ struct SourceView: View {
             if let open = onOpenMixCards {
                 Button { open() } label: { Label("Mix card view", systemImage: "square.grid.2x2") }
             }
+            Button {
+                NotificationCenter.default.post(name: .refreshGrid, object: nil)
+            } label: { Label("Refresh", systemImage: "arrow.clockwise") }
             Divider()
             Button { autoplay = true } label: { Label("Slideshow", systemImage: "play.rectangle") }
             Button { bookmarks.toggle(source) } label: {
@@ -641,8 +644,8 @@ struct GridScreen: View {
         self.captions = captions
         _selecting = selecting
         _autoplay = autoplay
-        _model = StateObject(wrappedValue: GridModel(sparse: !(source.isIdSearch && source.filter.sort.isEmpty),
-                                                   fetch: { page in try await fetchPage(source, page) }))
+        _model = StateObject(wrappedValue: GridModel(sparse: gridSparse(source, source.filter.sort),
+                                                   fetch: { page in try await gridFetch(source, page) }))
     }
 
     var body: some View {
@@ -668,8 +671,8 @@ struct GridScreen: View {
                               onTopChanged: { p, i in SessionState.saveAnchor(p, index: i, for: source) },
                               restoreTo: SessionState.anchor(for: source),
                               restoreIndex: SessionState.anchorIndex(for: source),
-                              groupByAlbum: source.isIdSearch
-                                  && source.filter.sort.isEmpty,
+                              groupByAlbum: (source.isIdSearch && source.filter.sort.isEmpty)
+                                  || labelSortKey(source.filter.sort) != nil,
                               starBadges: source.kind == .xalbum,
                               onMenuAction: { id, i in gridMenuAction(id, i) },
                               revealPath: revealPath,
@@ -768,7 +771,7 @@ struct GridScreen: View {
             // so build the request from newSort (else every change fetched the previous sort)
             var src = source
             src.filter.sort = newSort
-            model.reload(sparse: !(src.isIdSearch && newSort.isEmpty), fetch: { page in try await fetchPage(src, page) })
+            model.reload(sparse: gridSparse(src, newSort), fetch: { page in try await gridFetch(src, page) })
         }
         .task {
             await model.loadFirst()
@@ -808,9 +811,19 @@ struct GridScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: .genStatus)) { n in
             if opened == nil, let t = n.userInfo?["text"] as? String { show(t) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .refreshGrid)) { _ in
+            // View menu > Refresh: labels, label groups and this grid fetched again
+            let src = source
+            Task { @MainActor in
+                await LabelGroups.shared.reload()
+                captionTick += 1
+            }
+            model.reload(fetch: { page in try await gridFetch(src, page) })
+            show("Refreshing...")
+        }
         .onReceive(NotificationCenter.default.publisher(for: .excludePresetsChanged)) { _ in
             let src = source
-            model.reload(fetch: { page in try await fetchPage(src, page) })
+            model.reload(fetch: { page in try await gridFetch(src, page) })
         }
         .onReceive(NotificationCenter.default.publisher(for: .imagesRated)) { n in
             guard source.hidesRated, let ps = n.userInfo?["paths"] as? [String] else { return }
@@ -917,7 +930,7 @@ struct GridScreen: View {
                     .accessibilityIdentifier("pill-pose")
                 group("body", "person.fill", bodyMenu) { repeatLabelish("body") }
                 group("gen", "wand.and.stars", genMenu) { repeatGen() }
-                // tap = the last 10 labels (like the viewer's + Label), More... = the full sheet
+                // tap = the full label sheet; hold = the last 10 labels (like the viewer's + Label)
                 Menu {
                     let have = source.kind == .xalbum ? Set<String>() : commonLabels
                     ForEach(Array(RecentLabels.list.prefix(10)), id: \.self) { l in
@@ -927,10 +940,8 @@ struct GridScreen: View {
                             if have.contains(l) { Label(l, systemImage: "checkmark") } else { Text(l) }
                         }
                     }
-                    Button { openSheet(pose: false) } label: { Label("More...", systemImage: "tag") }
-                    Divider()
-                    labelsMenu
-                } label: { pillIcon("tag", "labels") }
+                    Menu("More label actions") { labelsMenu }
+                } label: { pillIcon("tag", "labels") } primaryAction: { openSheet(pose: false) }
                     .accessibilityIdentifier("pill-labels")
                 Menu { moreMenu } label: { pillIcon("ellipsis", "more") }
                     .accessibilityIdentifier("pill-more")
@@ -1627,4 +1638,32 @@ struct AlbumPickerSheet: View {
             } catch { err = error.localizedDescription }
         }
     }
+}
+
+
+// MARK: - label sort headers
+
+/// "poselabel" / "metalabel" when the sort is by tags, else nil.
+func labelSortKey(_ sort: String) -> String? {
+    let k = sort.split(separator: ":").first.map(String.init) ?? ""
+    return k == "poselabel" || k == "metalabel" ? k : nil
+}
+
+/// Header views need the rows in order (no blank slots): id search without a sort and the label sorts.
+func gridSparse(_ s: Source, _ sort: String) -> Bool {
+    !((s.isIdSearch && sort.isEmpty) || labelSortKey(sort) != nil)
+}
+
+/// fetchPage, plus a header per label when sorted by tags: the row's first label of that kind
+/// goes in `album`, which the grid uses for its section headers.
+@MainActor
+func gridFetch(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
+    var (rows, total) = try await fetchPage(s, page)
+    guard let key = labelSortKey(s.filter.sort) else { return (rows, total) }
+    let cat = LabelCatalog.shared
+    for i in rows.indices {
+        let ls = rows[i].labels.filter { key == "metalabel" ? cat.isMeta($0) : !cat.isMeta($0) }
+        rows[i].album = ls.first ?? "No label"
+    }
+    return (rows, total)
 }
