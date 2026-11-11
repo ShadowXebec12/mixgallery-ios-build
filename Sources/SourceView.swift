@@ -597,6 +597,7 @@ struct FilterChips: View {
                 if !filter.hashq.isEmpty { chip("hash: " + filter.hashq, .gray) { filter.hashq = "" } }
                 if filter.fav { chip("favorites", .gray) { filter.fav = false } }
                 if filter.untagged { chip("untagged only", .gray) { filter.untagged = false } }
+                if filter.hidePosed == true { chip("no pose labels", .gray) { filter.hidePosed = nil } }
                 if !filter.dateFrom.isEmpty || !filter.dateTo.isEmpty {
                     chip(filter.dateFrom + " .. " + filter.dateTo, .gray) { filter.dateFrom = ""; filter.dateTo = "" }
                 }

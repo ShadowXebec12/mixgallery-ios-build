@@ -93,6 +93,9 @@ struct FilterSheet: View {
                 .accessibilityIdentifier("filter-fav")
             pill("Untagged", on: draft.untagged) { draft.untagged.toggle() }
                 .accessibilityIdentifier("filter-untagged")
+            // images with a Pose / Framing / Secondary pose label are left out (server side)
+            pill("Hide posed", on: draft.hidePosed == true) { draft.hidePosed = draft.hidePosed == true ? nil : true }
+                .accessibilityIdentifier("filter-hide-posed")
             // a setting, not a filter: on at once, in every view (images leave the grid once labeled)
             pill("Hide labeled", on: hideAfterLabel) { hideAfterLabel.toggle() }
                 .accessibilityIdentifier("filter-hide-after-label")
