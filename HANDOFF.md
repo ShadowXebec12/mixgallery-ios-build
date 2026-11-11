@@ -4,6 +4,9 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-10 - labels button hold menu, Refresh, label headers (IPA 67993de, CI run 42947482256)
+- Selection labels button: tap = label sheet, hold = last 10 labels + More label actions. View menu: Refresh (grid + label groups). Sort Tags (pose/meta label): section header per first label (non-sparse grid, `gridFetch` sets row.album). Server (gallery): labels of renamed album hardlinks `<nn>_<pose>_<NAI name>` found under the NAI gens name (`_labels_of`, `_row_labels`). NOT checked on a phone.
+
 ## 2026-11-10 - recent combo -> combo group (IPA 39eed05, CI run 42943710052)
 - Label sheet Recent rows: hold > Save to combo group (Ungrouped, a group, or New group...). Old IPA in past versions (8cd45fd). NOT checked on a phone.
 
