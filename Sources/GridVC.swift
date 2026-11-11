@@ -61,6 +61,9 @@ struct GridRepresentable: UIViewControllerRepresentable {
     var total: Int? = nil
     /// GridModel.sparse: `rows` has a slot for every image, blank until its page is fetched.
     var sparse: Bool = false
+    /// GridModel.thumbPath: the thumbnail of a slot whose row has not arrived yet (whole-album path list).
+    var thumbPathAt: ((Int) -> String?)? = nil
+    var pathsVersion: Int = 0
 
     func makeUIViewController(context: Context) -> GridVC {
         let vc = GridVC()
@@ -85,6 +88,7 @@ struct GridRepresentable: UIViewControllerRepresentable {
         vc.onNeedMoreForRestore = onNearEnd
         vc.onNeed = onNeed
         vc.sparse = sparse
+        vc.thumbPathAt = thumbPathAt
         if let r = restoreTo, vc.pendingRestore == nil, vc.restoreDone == false {
             vc.pendingRestore = r
             vc.pendingRestoreIndex = restoreIndex
@@ -97,6 +101,10 @@ struct GridRepresentable: UIViewControllerRepresentable {
                    selecting: selecting, selected: selected)
         vc.total = total ?? 0
         vc.apply(rows, version: rowsVersion)
+        if pathsVersion != vc.pathsVersion {
+            vc.pathsVersion = pathsVersion
+            vc.pathsChanged()
+        }
         if let p = revealPath, revealToken != vc.revealToken {
             vc.revealToken = revealToken
             DispatchQueue.main.async { vc.reveal(path: p) }
@@ -308,11 +316,14 @@ final class ThumbCell: UICollectionViewCell {
     func setNoPose(_ on: Bool) { noPose.isHidden = !on }
 
     /// A tile whose row has not arrived yet: plain dark square, nothing left over from the cell's last use.
-    func blank() {
-        ImageLoader.shared.cancel(token)
-        token = nil
-        key = ""
-        iv.image = nil
+    /// `keep`: the thumbnail this tile is about to show anyway (path list), so it is not cleared and reloaded.
+    func blank(keep: String? = nil) {
+        if keep == nil || keep != key {
+            ImageLoader.shared.cancel(token)
+            token = nil
+            key = ""
+            iv.image = nil
+        }
         decorate(selected: false, buttons: false, fav: false, starCount: 0)
         setNoPose(false)
         setCaption(nil)
@@ -729,7 +740,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             for case let cell as ThumbCell in cv.visibleCells {
                 guard let p = cv.indexPath(for: cell) else { continue }
                 let i = flat(p)
-                if has(i) { fill(cell, i) } else { cell.blank() }
+                if has(i) { fill(cell, i) } else { fillBlank(cell, i) }
             }
             if reordered { cv.setContentOffset(CGPoint(x: 0, y: -cv.adjustedContentInset.top), animated: false) }
         } else if isAppend && items == oldItems {
@@ -958,8 +969,31 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "c", for: indexPath) as! ThumbCell
         let i = flat(indexPath)
-        if has(i) { fill(cell, i) } else { cell.blank() }
+        if has(i) { fill(cell, i) } else { fillBlank(cell, i) }
         return cell
+    }
+
+    /// A slot whose row has not arrived: no buttons or labels yet, but already its thumbnail when the
+    /// album's path list knows it (Immich-style: the image is there before its details).
+    private func fillBlank(_ cell: ThumbCell, _ i: Int) {
+        let p = thumbPathAt?(i)
+        cell.blank(keep: p)
+        if let p = p { cell.configure(path: p, fit: shape == .fit) }
+    }
+
+    var thumbPathAt: ((Int) -> String?)?
+    var pathsVersion = 0
+
+    /// The album's path list arrived (or was dropped): tiles on screen still waiting for their row get
+    /// their thumbnail now, and the look-ahead starts on the rows around them.
+    func pathsChanged() {
+        guard isViewLoaded else { return }
+        for case let cell as ThumbCell in cv.visibleCells {
+            guard let at = cv.indexPath(for: cell) else { continue }
+            let i = flat(at)
+            if !has(i) { fillBlank(cell, i) }
+        }
+        updateLookahead(force: true)
     }
 
     private func fill(_ cell: ThumbCell, _ i: Int) {
@@ -1013,7 +1047,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         let upFwd = first > 0 ? Array(stride(from: first - 1, through: max(0, first - screen * 6), by: -1)) : []
         let upBack = Array(stride(from: last + 1, to: min(rows.count, last + 1 + screen * 2), by: 1))
         let idx = scrollingDown ? fwd + back : upFwd + upBack
-        ImageLoader.shared.setLookahead(idx.compactMap { rows[$0].isBlank ? nil : rows[$0].p })
+        ImageLoader.shared.setLookahead(idx.compactMap { rows[$0].isBlank ? thumbPathAt?($0) : rows[$0].p })
     }
 
     // MARK: layout

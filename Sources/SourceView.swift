@@ -52,9 +52,48 @@ final class GridModel: ObservableObject {
         return j - n
     }
 
-    init(sparse: Bool = true, fetch: @escaping (Int) async throws -> ([Row], Int)) {
+    // Whole-album thumbnail list (Immich keeps the same thing in a local database): every image path of
+    // the view in server order, asked once after page 0. A tile whose page of rows has not landed yet
+    // still knows its thumbnail, so it loads right where you stop instead of waiting for the page first.
+    private(set) var thumbPaths: [String] = []
+    /// Bumped when `thumbPaths` arrives or is dropped, so the grid gives its blank tiles their image.
+    @Published private(set) var pathsVersion = 0
+    private var pathFetch: (() async throws -> [String])?
+    private var pathTries = 0
+
+    /// Thumbnail path of grid slot `i`, when the list knows it.
+    func thumbPath(_ i: Int) -> String? {
+        guard !thumbPaths.isEmpty, i >= 0 else { return nil }
+        let s = serverIndex(i)
+        guard s < thumbPaths.count, !thumbPaths[s].isEmpty else { return nil }
+        return thumbPaths[s]
+    }
+
+    private func loadPaths() {
+        guard sparse, let f = pathFetch, pathTries < 3 else { return }
+        pathTries += 1
+        let g = gen
+        Task { [weak self] in
+            guard let got = try? await f(), let self = self, g == self.gen, self.sparse else { return }
+            // only a list that agrees with the pages: same length, same first image
+            guard got.count == self.rows.count + self.skip.count else { return }
+            if self.skip.isEmpty, let r0 = self.rows.first, !r0.isBlank, got.first != r0.p { return }
+            self.thumbPaths = got
+            self.pathsVersion &+= 1
+        }
+    }
+
+    private func dropPaths() {
+        guard !thumbPaths.isEmpty else { return }
+        thumbPaths = []
+        pathsVersion &+= 1
+    }
+
+    init(sparse: Bool = true, fetch: @escaping (Int) async throws -> ([Row], Int),
+         paths: (() async throws -> [String])? = nil) {
         self.allowSparse = sparse
         self.fetch = fetch
+        self.pathFetch = paths
     }
 
     /// "12,345" when every slot is laid out, "400 / 12,345" while paging in order.
@@ -111,6 +150,13 @@ final class GridModel: ObservableObject {
         let per = Self.per, sa = pg * per
         var st = max(serverTotal, 0)
         if r.count < per && sa + r.count < st { st = sa + r.count }  // the list ends here, whatever the total said
+        // the server's list changed since the path list was read (length, or this page starts with a
+        // different image): forget it and ask again, rather than show a thumbnail in the wrong tile
+        if !thumbPaths.isEmpty,
+           thumbPaths.count != st || (r.first.map { sa < thumbPaths.count && thumbPaths[sa] != $0.p } ?? false) {
+            dropPaths()
+            loadPaths()
+        }
         let t = max(0, st - skip.filter { $0 < st }.count)
         if t < rows.count {
             rows.removeSubrange(t...)
@@ -200,8 +246,10 @@ final class GridModel: ObservableObject {
 
     /// Point the model at a new query (a sort change) without blanking the grid: the rows that are
     /// already there stay visible until the first page of the new order arrives.
-    func reload(sparse newSparse: Bool? = nil, fetch newFetch: @escaping (Int) async throws -> ([Row], Int)) {
+    func reload(sparse newSparse: Bool? = nil, fetch newFetch: @escaping (Int) async throws -> ([Row], Int),
+                paths newPaths: (() async throws -> [String])? = nil) {
         fetch = newFetch
+        pathFetch = newPaths
         if let s = newSparse { allowSparse = s }
         gen += 1
         page = 0
@@ -232,6 +280,9 @@ final class GridModel: ObservableObject {
             page = r.isEmpty ? 0 : 1
             done = r.isEmpty || r.count >= t
             loading = false
+            thumbPaths = []
+            pathTries = 0
+            loadPaths()
         } catch {
             guard g == gen else { return }
             failures += 1
@@ -285,6 +336,8 @@ final class GridModel: ObservableObject {
             skip = Array(Set(skip + pos)).sorted()
             gone.forEach { skipPaths.insert(rows[$0].p) }
         }
+        // the server drops these too (Unlabeled / untagged / unrated views): keep the path list in step
+        if !serverKeeps && !thumbPaths.isEmpty { thumbPaths.removeAll { paths.contains($0) } }
         let before = rows.count
         rows.removeAll { !$0.isBlank && paths.contains($0.p) }
         total = max(0, total - (before - rows.count))
@@ -703,7 +756,8 @@ struct GridScreen: View {
         _selecting = selecting
         _autoplay = autoplay
         _model = StateObject(wrappedValue: GridModel(sparse: gridSparse(source, source.filter.sort),
-                                                   fetch: { page in try await gridFetch(source, page) }))
+                                                   fetch: { page in try await gridFetch(source, page) },
+                                                   paths: { try await fetchPaths(source) }))
     }
 
     var body: some View {
@@ -737,7 +791,9 @@ struct GridScreen: View {
                               revealToken: revealToken,
                               rowsVersion: model.rowsVersion,
                               total: model.gridTotal,
-                              sparse: model.sparse)
+                              sparse: model.sparse,
+                              thumbPathAt: { i in model.thumbPath(i) },
+                              pathsVersion: model.pathsVersion)
             if model.rows.isEmpty {
                 if let e = model.error {
                     Text(e).foregroundColor(.secondary).multilineTextAlignment(.center).padding()
@@ -829,7 +885,8 @@ struct GridScreen: View {
             // so build the request from newSort (else every change fetched the previous sort)
             var src = source
             src.filter.sort = newSort
-            model.reload(sparse: gridSparse(src, newSort), fetch: { page in try await gridFetch(src, page) })
+            model.reload(sparse: gridSparse(src, newSort), fetch: { page in try await gridFetch(src, page) },
+                         paths: { try await fetchPaths(src) })
         }
         .task {
             await model.loadFirst()
@@ -876,12 +933,12 @@ struct GridScreen: View {
                 await LabelGroups.shared.reload()
                 captionTick += 1
             }
-            model.reload(fetch: { page in try await gridFetch(src, page) })
+            model.reload(fetch: { page in try await gridFetch(src, page) }, paths: { try await fetchPaths(src) })
             show("Refreshing...")
         }
         .onReceive(NotificationCenter.default.publisher(for: .excludePresetsChanged)) { _ in
             let src = source
-            model.reload(fetch: { page in try await gridFetch(src, page) })
+            model.reload(fetch: { page in try await gridFetch(src, page) }, paths: { try await fetchPaths(src) })
         }
         .onReceive(NotificationCenter.default.publisher(for: .imagesRated)) { n in
             guard source.hidesRated, let ps = n.userInfo?["paths"] as? [String] else { return }

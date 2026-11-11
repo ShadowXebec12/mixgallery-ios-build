@@ -191,13 +191,14 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
     try await API.$v5Scope.withValue(s.v5 == true) { try await fetchPageScoped(s, page) }
 }
 
-private func fetchPageScoped(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
+/// Route + query of the views whose server list is one plain filtered + sorted list (album, label,
+/// Unlabeled group, Poses drawer, Unlabeled folder). Shared by the page fetch and `fetchPaths`.
+private func listRequest(_ s: Source, _ page: Int) -> (String, [(String, String)])? {
     switch s.kind {
     case .album:
         var items: [(String, String)] = [("name", s.name), ("page", String(page)), ("per", "200")]
         items += withPermaExclude(s.filter, keep: []).items()
-        let r = try await API.get(RowsResponse.self, s.v3 ? "/v3pose" : "/pose", items: items)
-        return (r.rows, r.total ?? r.rows.count)
+        return (s.v3 ? "/v3pose" : "/pose", items)
     case .label:
         var items: [(String, String)] = [("label", s.name), ("page", String(page)), ("per", "200")]
         if let p = s.pose { items.append(("pose", p)) }
@@ -205,8 +206,57 @@ private func fetchPageScoped(_ s: Source, _ page: Int) async throws -> ([Row], I
         var f = s.filter
         if s.pose == nil { f.include = [] }
         items += withPermaExclude(f, keep: [s.name]).items()
-        let r = try await API.get(RowsResponse.self, "/labelfilter", items: items)
+        return ("/labelfilter", items)
+    case .unlabeled:
+        // classifier-grouped images that have no label yet (the server drops them once labeled)
+        return ("/unlabeled", [("pose", s.name), ("page", String(page)), ("per", "200")])
+    case .posetag:
+        // Poses drawer: one combined pose tag per image across every album of the scope
+        var items: [(String, String)] = [("scope", s.scope ?? "v45"), ("mode", s.filter.labelOr ? "any" : "all"),
+                                         ("page", String(page)), ("per", "200")]
+        (s.tags ?? []).forEach { items.append(("tag", $0)) }
+        // chips tapped in the viewer narrow the drawer result (mix / character / prompt id)
+        // Filters sheet in the drawer view (#74 item 1): only the keys /posetag_imgs reads
+        let ptKeys: Set<String> = ["exclude", "char", "mix", "pid", "fav", "qt", "qt_exclude"]
+        items += withPermaExclude(s.filter, keep: s.tags ?? []).items().filter { ptKeys.contains($0.0) }
+        if !s.filter.sort.isEmpty { items.append(("sort", s.filter.sort)) }
+        if let sb = s.sub, !sb.isEmpty { items.append(("sub", sb)) }
+        return (s.poseBase == true ? "/pose_base_imgs" : "/posetag_imgs", items)
+    case .xalbum:
+        // the web gallery's Unlabeled folders (api char gens / ditto v4.5 / ditto v5 ...)
+        var items: [(String, String)] = [("name", s.name), ("rated", s.rated ?? "unrated"),
+                                         ("page", String(page)), ("per", "200")]
+        if let t = s.pose, !t.isEmpty { items.append(("tag", t)) }
+        // chips, drawer (Match any = label_mode=or) and the Filters sheet: every filter key, sort included
+        items += s.filter.items()
+        return ("/xalbum", items)
+    default:
+        return nil
+    }
+}
+
+struct PathsResponse: Decodable {
+    let total: Int?
+    let paths: [String]?
+}
+
+/// Every image path of the view, in the server's order, without row data (`paths=1`). Empty when
+/// the view has no such list or the server does not know `paths=1` (it then sends a normal page).
+func fetchPaths(_ s: Source) async throws -> [String] {
+    guard let (route, items) = listRequest(s, 0) else { return [] }
+    return try await API.$v5Scope.withValue(s.v5 == true) {
+        try await API.get(PathsResponse.self, route, items: items + [("paths", "1")]).paths ?? []
+    }
+}
+
+private func fetchPageScoped(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
+    if let (route, items) = listRequest(s, page) {
+        let r = try await API.get(RowsResponse.self, route, items: items)
         return (r.rows, r.total ?? r.rows.count)
+    }
+    switch s.kind {
+    case .album, .label, .unlabeled, .posetag, .xalbum:
+        return ([], 0)      // handled by listRequest above
     case .global:
         // /search answers from the server's search index (one page at a time, no scan of every album)
         var items: [(String, String)] = [("page", String(page)), ("per", "200")]
@@ -236,32 +286,6 @@ private func fetchPageScoped(_ s: Source, _ page: Int) async throws -> ([Row], I
     case .paths:
         if page > 0 { return ([], 0) }
         return (s.paths.map { Row(path: $0) }, s.paths.count)
-    case .unlabeled:
-        // classifier-grouped images that have no label yet (the server drops them once labeled)
-        let r = try await API.get(RowsResponse.self, "/unlabeled", ["pose": s.name, "page": String(page), "per": "200"])
-        return (r.rows, r.total ?? r.rows.count)
-    case .posetag:
-        // Poses drawer: one combined pose tag per image across every album of the scope
-        var items: [(String, String)] = [("scope", s.scope ?? "v45"), ("mode", s.filter.labelOr ? "any" : "all"),
-                                         ("page", String(page)), ("per", "200")]
-        (s.tags ?? []).forEach { items.append(("tag", $0)) }
-        // chips tapped in the viewer narrow the drawer result (mix / character / prompt id)
-        // Filters sheet in the drawer view (#74 item 1): only the keys /posetag_imgs reads
-        let ptKeys: Set<String> = ["exclude", "char", "mix", "pid", "fav", "qt", "qt_exclude"]
-        items += withPermaExclude(s.filter, keep: s.tags ?? []).items().filter { ptKeys.contains($0.0) }
-        if !s.filter.sort.isEmpty { items.append(("sort", s.filter.sort)) }
-        if let sb = s.sub, !sb.isEmpty { items.append(("sub", sb)) }
-        let r = try await API.get(RowsResponse.self, s.poseBase == true ? "/pose_base_imgs" : "/posetag_imgs", items: items)
-        return (r.rows, r.total ?? r.rows.count)
-    case .xalbum:
-        // the web gallery's Unlabeled folders (api char gens / ditto v4.5 / ditto v5 ...)
-        var items: [(String, String)] = [("name", s.name), ("rated", s.rated ?? "unrated"),
-                                         ("page", String(page)), ("per", "200")]
-        if let t = s.pose, !t.isEmpty { items.append(("tag", t)) }
-        // chips, drawer (Match any = label_mode=or) and the Filters sheet: every filter key, sort included
-        items += s.filter.items()
-        let r = try await API.get(RowsResponse.self, "/xalbum", items: items)
-        return (r.rows, r.total ?? r.rows.count)
     }
 }
 

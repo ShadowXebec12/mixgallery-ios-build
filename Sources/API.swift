@@ -407,6 +407,9 @@ final class ImageLoader {
             while take.count < batchSize, let p = high.popLast() {
                 if !inFlight.contains(p) && !take.contains(p) { take.append(p) }
             }
+            // look-ahead alone never fills the slots: with 2 batches out, the other 2 wait for tiles on
+            // screen, so where you stop scrolling is asked for at once instead of behind the look-ahead
+            if take.isEmpty && batches >= 2 { break }
             while take.count < batchSize, !low.isEmpty {
                 let p = low.removeFirst()
                 if !inFlight.contains(p) && !take.contains(p) && mem.object(forKey: thumbKey(p)) == nil { take.append(p) }
@@ -430,15 +433,31 @@ final class ImageLoader {
 
     private func batchDone() { q.async { self.batches -= 1; self.pump() } }
 
+    /// Paths of one batch that were not on disk (filled from several decode threads).
+    private final class Missing {
+        private let lock = NSLock()
+        private var set = Set<String>()
+        func add(_ p: String) { lock.lock(); set.insert(p); lock.unlock() }
+        func has(_ p: String) -> Bool { lock.lock(); defer { lock.unlock() }; return set.contains(p) }
+    }
+
+    /// Thumbs already on the phone are read and decoded side by side (they used to go one after the
+    /// other inside one operation: the 30th tile of a cached screen waited for the 29 before it).
     private func startBatch(_ paths: [String]) {
         let off = batchOff
-        decodeQ.addOperation {
-            var need: [String] = []
-            for p in paths {
+        let missing = Missing()
+        let group = DispatchGroup()
+        for p in paths {
+            group.enter()
+            decodeQ.addOperation {
                 if let d = try? Data(contentsOf: self.diskURL(p)), let img = Self.decode(d) { self.finish(p, img) }
-                else { need.append(p) }
+                else { missing.add(p) }
+                group.leave()
             }
-            if need.isEmpty { self.batchDone(); return }
+        }
+        group.notify(queue: q) {
+            let need = paths.filter { missing.has($0) }
+            if need.isEmpty { self.batches -= 1; self.pump(); return }
             if off { self.fetchSingles(need) } else { self.fetchBatch(need) }
         }
     }
