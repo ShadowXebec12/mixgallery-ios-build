@@ -5,6 +5,14 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+
+## 2026-11-11 - Filters "Hide posed" pill (96e7289, IPA 96e7289, CI run 42989724654)
+Plain summary: Filters has a Hide posed pill that leaves out images with any Pose / Framing / Secondary pose label.
+- App: FilterState.hidePosed (optional, old bookmarks decode) -> hideposed=1; chip "no pose labels". Server gallery c11c93f.
+- Verified on live 8899: boy and girl ass 7877 -> 21, 0 pose-labeled rows leak. NOT checked on a phone.
+  Old IPA in `past versions\MixGallery 0.9 d2c1726.ipa`. Build repo private.
+- Label write failures (gallery_errors.log): 36/38 = paths >= 260 chars skipped by DOpus; 03:41 one = DOpus 8 s timeout. Not fixed.
+
 ## 2026-11-11 - #82 repeated rows fixed (d2c1726, IPA d2c1726, CI run 42987483040)
 Plain summary: labeling with Hide after labeling in a normal album no longer makes rows repeat further down.
 - Cause: GridModel.remove shifted loaded rows up, but the server still lists those images, so later pages landed
