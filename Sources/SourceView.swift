@@ -1481,11 +1481,14 @@ struct GridScreen: View {
     }
 
     private func batchPcClip() {
-        let paths = selectedRows.map { $0.p }
+        let rows = selectedRows
+        let paths = rows.map { $0.p }
         guard !paths.isEmpty else { show("Nothing selected"); return }
+        // hashes let the server find the NAI gens file without reading each image (60 files were timing out)
+        let hashes = rows.map { $0.h ?? "" }
         Task { @MainActor in
             do {
-                try await API.postJSON("/clip_paths_pc", ["paths": paths, "paste": false])
+                try await API.postJSON("/clip_paths_pc", ["paths": paths, "hashes": hashes, "paste": false], timeout: 120)
                 show("PC clipboard: \(paths.count) files")
             } catch {
                 show("PC clip failed: " + error.localizedDescription)
