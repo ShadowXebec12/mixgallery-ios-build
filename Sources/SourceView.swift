@@ -625,6 +625,7 @@ struct GridScreen: View {
     @State private var showGen = false
     @State private var pendingRemoval: Set<String> = []
     @State private var removedSinceBatch = 0
+    @State private var sheetCurrent: Set<String>?   // real labels of the selection (Unlabeled albums)
     @State private var captionTick = 0          // +1 once label_groups.txt is in: captions need its groups
 
     init(source: Source, shape: ThumbShape, columns: Int, tileButtons: Bool, showCount: Bool, captions: Bool = false,
@@ -872,7 +873,7 @@ struct GridScreen: View {
         }
         .sheet(isPresented: $showLabelPicker) {
             // same grouped sheet as the viewer (label_groups.txt tabs, Recent): a check = on every selected image
-            TabbedLabelSheet(current: commonLabels) { adds, removes in
+            TabbedLabelSheet(current: sheetCurrent ?? commonLabels) { adds, removes in
                 if !adds.isEmpty { batchLabel(adds, "add") }
                 if !removes.isEmpty { batchLabel(removes, "remove") }
             }
@@ -911,12 +912,12 @@ struct GridScreen: View {
                 group("rate", "star", rateMenu) { if let n = Int(last("rate")) { batchRate(n) } else { batchRate(5) } }
                 group("fav", "heart", favMenu) { batchFav(last("fav") != "off") }
                 group("fix", "wrench.adjustable", fixMenu) { repeatLabelish("fix") }
-                Button { showPosePicker = true } label: { pillIcon("figure.stand", "pose") }
+                Button { openSheet(pose: true) } label: { pillIcon("figure.stand", "pose") }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("pill-pose")
                 group("body", "person.fill", bodyMenu) { repeatLabelish("body") }
                 group("gen", "wand.and.stars", genMenu) { repeatGen() }
-                group("labels", "tag", labelsMenu) { showLabelPicker = true }
+                group("labels", "tag", labelsMenu) { openSheet(pose: false) }
                 Menu { moreMenu } label: { pillIcon("ellipsis", "more") }
                     .accessibilityIdentifier("pill-more")
                 Button { batchPcClip() } label: { pillIcon("doc.on.clipboard", "clip") }
@@ -937,7 +938,7 @@ struct GridScreen: View {
             PresetPickerSheet { name in batchPreset(name) }
         }
         .sheet(isPresented: $showPosePicker) {
-            PosePickerSheet(v3: source.v3, recent: RecentLabels.list, current: commonLabels,
+            PosePickerSheet(v3: source.v3, recent: RecentLabels.list, current: sheetCurrent ?? commonLabels,
                             onPick: { l in
                                 remember("pose", "label:" + l)
                                 batchLabel(l, "add")
@@ -1002,7 +1003,7 @@ struct GridScreen: View {
         if !recent.isEmpty {
             Section("Recent") { ForEach(recent, id: \.self) { l in labelButton("pose", l) } }
         }
-        Button("Search all labels...") { showLabelPicker = true }
+        Button("Search all labels...") { openSheet(pose: false) }
         Section("Pose") {
             ForEach(groups.tabs.first { $0.0 == "Pose" }?.1 ?? [], id: \.self) { l in labelButton("pose", l) }
         }
@@ -1039,7 +1040,7 @@ struct GridScreen: View {
                       + " (\(u.paths.count))", systemImage: "arrow.uturn.backward")
             }
         }
-        Button("Add label...") { showLabelPicker = true }
+        Button("Add label...") { openSheet(pose: false) }
         Button("Remove label...") { showRemoveLabelPicker = true }
         Menu("Quick tag") {
             ForEach(QuickTags.all, id: \.key) { q in Button(q.title) { batchQuickTag(q.key) } }
@@ -1124,7 +1125,7 @@ struct GridScreen: View {
                 ForEach(QuickTags.all, id: \.key) { q in Button(q.title) { batchQuickTag(q.key) } }
             } label: { chipLabel("Quick tag", "tag") }
                 .accessibilityIdentifier("batch-QuickTag")
-        case "label": chip("Label...", "tag.circle") { showLabelPicker = true }
+        case "label": chip("Label...", "tag.circle") { openSheet(pose: false) }
         case "removeLabel": chip("Remove label...", "tag.slash") { showRemoveLabelPicker = true }
         case "gen":
             Menu {
@@ -1185,7 +1186,7 @@ struct GridScreen: View {
         case "save": batch("Save") { r in try await PhotoSaver.save(path: r.p) }
         case "gen", "addLabel":
             // these open a sheet that reads the selection, so the one image stays selected
-            if id == "gen" { showGen = true } else { showLabelPicker = true }
+            if id == "gen" { showGen = true } else { openSheet(pose: false) }
             return
         default: break
         }
@@ -1302,6 +1303,26 @@ struct GridScreen: View {
         let rs = selectedRows
         guard let first = rs.first else { return [] }
         return rs.dropFirst().reduce(Set(first.labels)) { $0.intersection($1.labels) }
+    }
+
+    /// Opens the label / pose sheet. Unlabeled albums: the rows' labels are WD pose guesses, not DOpus
+    /// labels, so the check marks come from the real labels (/imglabels_batch) instead.
+    private func openSheet(pose: Bool) {
+        let present = { if pose { showPosePicker = true } else { showLabelPicker = true } }
+        guard source.kind == .xalbum else { sheetCurrent = nil; present(); return }
+        let paths = selectedRows.map { $0.p }
+        Task { @MainActor in
+            var common: Set<String>? = nil
+            if let d = try? await API.postJSON("/imglabels_batch", ["paths": paths], timeout: 30),
+               let m = d["labels"] as? [String: [String]] {
+                for p in paths {
+                    let s = Set(m[p] ?? [])
+                    common = common.map { $0.intersection(s) } ?? s
+                }
+            }
+            sheetCurrent = common ?? []
+            present()
+        }
     }
 
     private func batchLabel(_ label: String, _ op: String) { batchLabel([label], op) }
