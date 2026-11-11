@@ -6,6 +6,14 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+
+## 2026-11-11 - PC clip sends hashes (96b2c6a, IPA 96b2c6a, CI run 42993498714)
+Plain summary: PC clip of many files no longer times out; the server finds NAI gens files from the hash DB.
+- App sends hashes[] with paths (timeout 120 s). Server gallery 76d2d13: one SQLite query, no exiftool, no stat.
+- Verified: 60 real rows -> 60 NAI gens files in 0.035 s (lookup only; the clipboard write itself not run). NOT on a phone.
+- Label "failures" of 66 files (03:52): DOpus applied all 66 (result OK verified=66) 4 s after the server's 11 s
+  wait; server now waits 30 s min (gallery 4e729dd). Old IPA `past versions\MixGallery 0.9 96e7289.ipa`.
+
 ## 2026-11-11 - Filters "Hide posed" pill (96e7289, IPA 96e7289, CI run 42989724654)
 Plain summary: Filters has a Hide posed pill that leaves out images with any Pose / Framing / Secondary pose label.
 - App: FilterState.hidePosed (optional, old bookmarks decode) -> hideposed=1; chip "no pose labels". Server gallery c11c93f.
