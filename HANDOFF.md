@@ -4,6 +4,17 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+
+## 2026-11-11 - #82 repeated rows fixed (d2c1726, IPA d2c1726, CI run 42987483040)
+Plain summary: labeling with Hide after labeling in a normal album no longer makes rows repeat further down.
+- Cause: GridModel.remove shifted loaded rows up, but the server still lists those images, so later pages landed
+  at the old offsets and repeated a block (size = images hidden). Server /pose and /thumbs verified dup-free.
+- Fix: remove(serverKeeps:) keeps hidden server positions (`skip`), maps server index <-> local slot in need /
+  pageBlank / loadPage. Unlabeled/untagged/unrated views keep the old behavior (server drops them too).
+- Verified: Python replay of the grid logic on live 8899 pages (boy and girl ass): old 5 dups, new 0, slots in order.
+  NOT checked on a phone. Old IPA in `past versions\MixGallery 0.9 67993de.ipa`. Build repo private.
+- Pending: pose label Swap option (mockup sent, waiting for go).
+
 ## 2026-11-10 - labels button hold menu, Refresh, label headers (IPA 67993de, CI run 42947482256)
 - Selection labels button: tap = label sheet, hold = last 10 labels + More label actions. View menu: Refresh (grid + label groups). Sort Tags (pose/meta label): section header per first label (non-sparse grid, `gridFetch` sets row.album). Server (gallery): labels of renamed album hardlinks `<nn>_<pose>_<NAI name>` found under the NAI gens name (`_labels_of`, `_row_labels`). NOT checked on a phone.
 
