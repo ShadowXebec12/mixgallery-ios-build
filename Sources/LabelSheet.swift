@@ -226,6 +226,8 @@ struct TabbedLabelSheet: View {
     @State private var openSubs: Set<String> = []
     @State private var pinTick = 0
     @State private var allRecentCombos = false
+    @State private var newGroupLabels: [String]?
+    @State private var newGroupName = ""
     @State private var badgeFor: String?
     @State private var badgeText = ""
     @State private var showCombos = false
@@ -310,6 +312,17 @@ struct TabbedLabelSheet: View {
             Button("Save") { if let l = badgeFor { Prefs.setLabelBadge(l, badgeText) } }
             Button("Cancel", role: .cancel) {}
         } message: { Text(badgeFor ?? "") }
+        .alert("New combo group", isPresented: Binding(get: { newGroupLabels != nil }, set: { if !$0 { newGroupLabels = nil } })) {
+            TextField("Group name", text: $newGroupName)
+            Button("Save") {
+                let g = newGroupName.trimmingCharacters(in: .whitespaces)
+                if let ls = newGroupLabels, !g.isEmpty {
+                    combos.addGroup(g)
+                    combos.add(name: "", labels: ls, group: g)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text((newGroupLabels ?? []).joined(separator: " + ")) }
         .alert("Save as combo", isPresented: $askComboName) {
             TextField("Name (optional)", text: $saveComboName)
             Button("Save") { combos.add(name: saveComboName, labels: comboPicks) }
@@ -474,6 +487,17 @@ struct TabbedLabelSheet: View {
             Button { LabelHistory.togglePin(labels); pinTick += 1 } label: {
                 Label(LabelHistory.isPinned(labels) ? "Unpin" : "Pin", systemImage: "pin")
             }
+            // keep this combo for good in one of the saved combo groups
+            Menu {
+                Button("Ungrouped") { combos.add(name: "", labels: labels) }
+                ForEach(combos.groups, id: \.self) { g in
+                    Button(g) { combos.add(name: "", labels: labels, group: g) }
+                }
+                Button {
+                    newGroupLabels = labels
+                    newGroupName = ""
+                } label: { Label("New group...", systemImage: "folder.badge.plus") }
+            } label: { Label("Save to combo group", systemImage: "square.stack.3d.up") }
         }
         .accessibilityIdentifier("labelsheet-recent-" + labels.joined(separator: "+"))
     }
