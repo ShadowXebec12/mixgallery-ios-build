@@ -13,6 +13,27 @@ Plain summary: a selection running onto grid pages not loaded yet sent only the 
 `GridModel.fill(_:)` loads those pages first; batchLabel and batchPcClip await it. Not compiled; sent to the thumb session for its IPA.
 Open: batchImmich and batchGen still use selectedRows without fill. Server: `/facets` UnboundLocalError (local `_xa_labels` at gallery_server.py:7305).
 
+## 2026-11-11 - grid thumbs from a whole-album path list (branch feat/grid-thumb-paths 8cb017c, IPA 8cb017c, CI run 43067617428)
+Plain summary: a tile no longer waits for its 200-row page before it can ask for its thumbnail. The app reads the
+album's whole path list once (`paths=1`), so wherever you stop, the tiles on screen ask for thumbs at once.
+NEEDS THE TEST SERVER: Settings > server `http://192.168.1.4:18899` (gallery `gallery_server_thumbtest.py`, 993d6fa).
+On live 8899 `paths=1` is ignored and the app behaves as before.
+- Measured first (live 8899, phone is on LAN 192.168.1.3): 30 thumbs 6-26 ms, but a `/pose` page is 350-650 ms and
+  had to land before any thumb of that spot was asked for. Immich has the asset list in a local DB (zero requests).
+- Immich code read: `mobile/ios/Runner/Images/RemoteImagesImpl.swift` (one cancellable GET per tile, URLCache),
+  `thumbnail.widget.dart` (thumbhash first, 100 ms fade), `timeline/fixed/segment.model.dart` (placeholders while flinging).
+- App: `Source.swift` `listRequest` (shared route + query of album / label / unlabeled / posetag / xalbum),
+  `fetchPaths`; `GridModel.thumbPaths` / `thumbPath(i)` / `loadPaths` (dropped and re-asked when a page disagrees,
+  kept in step by `remove`); `GridVC.fillBlank`, `pathsChanged`, look-ahead uses the list; `ThumbCell.blank(keep:)`.
+  `ImageLoader`: look-ahead alone uses at most 2 of the 4 batch slots; disk-cached thumbs of a batch decode side by side.
+- Replay on the test server (51 stops: top, bottom, every part, 25 random, bottom-to-top drag, 24 tiles each):
+  ass pinup (32,829): thumbs 624 ms -> 33 ms median (worst 63 ms); newest first 663 -> 35 ms. V5 ass pinup and
+  Unlabeled api best riz were already ~30 ms (their pages are 11-30 ms), no change there.
+- Not covered: `/search` views (All albums, id search): no path list, old behaviour. A tile showing only its
+  thumbnail cannot be tapped until its row lands. NOT checked on a phone (compiled in CI only).
+- Not built: thumbhash blur placeholder (needs a one-time pass over every thumb, ask first), path list kept on the phone.
+- Includes abf1ada. Old IPA `past versions\MixGallery 0.9 c3a2277.ipa`. Build repo private. Not merged to webapp-port.
+
 ## 2026-11-11 - Label sheet Swap pose (c3a2277, IPA c3a2277, CI run 42995985044)
 Plain summary: Labels sheet has Add / Swap pose; Swap lists the images' Pose / Framing / Secondary pose labels
 (on any selected image, with counts), all start kept, tap marks one for removal; pick new pose, tap Swap.
