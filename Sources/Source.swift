@@ -243,10 +243,27 @@ struct PathsResponse: Decodable {
 /// Every image path of the view, in the server's order, without row data (`paths=1`). Empty when
 /// the view has no such list or the server does not know `paths=1` (it then sends a normal page).
 func fetchPaths(_ s: Source) async throws -> [String] {
-    guard let (route, items) = listRequest(s, 0) else { return [] }
+    let req: (String, [(String, String)])? = s.kind == .global ? ("/search", searchItems(s, 0)) : listRequest(s, 0)
+    guard let (route, items) = req else { return [] }
     return try await API.$v5Scope.withValue(s.v5 == true) {
         try await API.get(PathsResponse.self, route, items: items + [("paths", "1")]).paths ?? []
     }
+}
+
+/// Query of a `/search` view (All albums, filtered search, id search). Shared by the page fetch and `fetchPaths`.
+private func searchItems(_ s: Source, _ page: Int) -> [(String, String)] {
+    // /search answers from the server's search index (one page at a time, no scan of every album)
+    var items: [(String, String)] = [("page", String(page)), ("per", "200")]
+    items += withPermaExclude(s.filter, keep: []).items()
+    // V5 is its own version in the search index now (ver=v5), same route as 4.5 / V3
+    if s.v5 == true { items.append(("ver", "v5")) } else if s.v3 { items.append(("ver", "v3")) }
+    if let e = s.filter.expr { items.append(("expr", e)) }
+    if !s.v3 && !s.filter.series.isEmpty {
+        items.append(("group", "char"))      // a series search is grouped by character, like the web gallery
+    } else if !s.filter.sort.isEmpty && !s.isIdSearch {
+        items.append(("flat", "1"))          // a sort across every album is one list, not one per album
+    }
+    return items
 }
 
 private func fetchPageScoped(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
@@ -258,17 +275,7 @@ private func fetchPageScoped(_ s: Source, _ page: Int) async throws -> ([Row], I
     case .album, .label, .unlabeled, .posetag, .xalbum:
         return ([], 0)      // handled by listRequest above
     case .global:
-        // /search answers from the server's search index (one page at a time, no scan of every album)
-        var items: [(String, String)] = [("page", String(page)), ("per", "200")]
-        items += withPermaExclude(s.filter, keep: []).items()
-        // V5 is its own version in the search index now (ver=v5), same route as 4.5 / V3
-        if s.v5 == true { items.append(("ver", "v5")) } else if s.v3 { items.append(("ver", "v3")) }
-        if let e = s.filter.expr { items.append(("expr", e)) }
-        if !s.v3 && !s.filter.series.isEmpty {
-            items.append(("group", "char"))      // a series search is grouped by character, like the web gallery
-        } else if !s.filter.sort.isEmpty && !s.isIdSearch {
-            items.append(("flat", "1"))          // a sort across every album is one list, not one per album
-        }
+        let items = searchItems(s, page)
         let r = try await API.get(RowsResponse.self, "/search", items: items)
         if page == 0 {
             // asked separately, after the page: counting costs the server a second search
