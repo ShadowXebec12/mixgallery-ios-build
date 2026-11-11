@@ -13,7 +13,7 @@ Plain summary: a selection running onto grid pages not loaded yet sent only the 
 `GridModel.fill(_:)` loads those pages first; batchLabel and batchPcClip await it. Not compiled; sent to the thumb session for its IPA.
 Open: batchImmich and batchGen still use selectedRows without fill. Server: `/facets` UnboundLocalError (local `_xa_labels` at gallery_server.py:7305).
 
-## 2026-11-11 - grid thumbs from a whole-album path list (branch feat/grid-thumb-paths 8cb017c, IPA 8cb017c, CI run 43067617428)
+## 2026-11-11 - grid thumbs from a whole-album path list (branch feat/grid-thumb-paths a6a03e2, IPA a6a03e2)
 Plain summary: a tile no longer waits for its 200-row page before it can ask for its thumbnail. The app reads the
 album's whole path list once (`paths=1`), so wherever you stop, the tiles on screen ask for thumbs at once.
 NEEDS THE TEST SERVER: Settings > server `http://192.168.1.4:18899` (gallery `gallery_server_thumbtest.py`, 993d6fa).
@@ -29,7 +29,13 @@ On live 8899 `paths=1` is ignored and the app behaves as before.
 - Replay on the test server (51 stops: top, bottom, every part, 25 random, bottom-to-top drag, 24 tiles each):
   ass pinup (32,829): thumbs 624 ms -> 33 ms median (worst 63 ms); newest first 663 -> 35 ms. V5 ass pinup and
   Unlabeled api best riz were already ~30 ms (their pages are 11-30 ms), no change there.
-- Not covered: `/search` views (All albums, id search): no path list, old behaviour. A tile showing only its
+- Search views added same day (a6a03e2, IPA a6a03e2, CI run 43070534928; gallery ec3f84b `search_index.search(paths_only=)`):
+  `searchItems` shared by page fetch and `fetchPaths`. All albums 190,184 paths = 1.9 s once, 2.7 MB on the wire
+  (about 30 MB in memory on the phone, not measured there); landing 514-660 ms -> 33-49 ms. Order + total equal to
+  the pages on all checked views (flat sort, grouped, label filter, V5). Id search without a sort keeps album
+  headers and in-order paging (not sparse), so it has no path list. Old IPA `past versions\MixGallery 0.9 8cb017c.ipa`.
+- First-ever thumbs of brand-new images are still built on request (V5 newest, first screen: 1.1 s once).
+- A tile showing only its
   thumbnail cannot be tapped until its row lands. NOT checked on a phone (compiled in CI only).
 - Not built: thumbhash blur placeholder (needs a one-time pass over every thumb, ask first), path list kept on the phone.
 - Includes abf1ada. Old IPA `past versions\MixGallery 0.9 c3a2277.ipa`. Build repo private. Not merged to webapp-port.
