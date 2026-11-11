@@ -667,6 +667,7 @@ struct GridScreen: View {
     @State private var pendingRemoval: Set<String> = []
     @State private var removedSinceBatch = 0
     @State private var sheetCurrent: Set<String>?   // real labels of the selection (Unlabeled albums)
+    @State private var sheetHave: [String: Int]?    // label -> images having it (Unlabeled albums, Swap pose)
     @State private var captionTick = 0          // +1 once label_groups.txt is in: captions need its groups
 
     init(source: Source, shape: ThumbShape, columns: Int, tileButtons: Bool, showCount: Bool, captions: Bool = false,
@@ -924,7 +925,7 @@ struct GridScreen: View {
         }
         .sheet(isPresented: $showLabelPicker) {
             // same grouped sheet as the viewer (label_groups.txt tabs, Recent): a check = on every selected image
-            TabbedLabelSheet(current: sheetCurrent ?? commonLabels) { adds, removes in
+            TabbedLabelSheet(current: sheetCurrent ?? commonLabels, have: sheetHave ?? labelCounts) { adds, removes in
                 if !adds.isEmpty { batchLabel(adds, "add") }
                 if !removes.isEmpty { batchLabel(removes, "remove") }
             }
@@ -1363,6 +1364,13 @@ struct GridScreen: View {
     }
 
     /// Labels every selected image already has (the grouped label sheet shows these as on).
+    /// label -> how many selected images have it (Swap pose lists labels on any of them)
+    private var labelCounts: [String: Int] {
+        var c: [String: Int] = [:]
+        for r in selectedRows { for l in Set(r.labels) { c[l, default: 0] += 1 } }
+        return c
+    }
+
     private var commonLabels: Set<String> {
         let rs = selectedRows
         guard let first = rs.first else { return [] }
@@ -1373,18 +1381,21 @@ struct GridScreen: View {
     /// labels, so the check marks come from the real labels (/imglabels_batch) instead.
     private func openSheet(pose: Bool) {
         let present = { if pose { showPosePicker = true } else { showLabelPicker = true } }
-        guard source.kind == .xalbum else { sheetCurrent = nil; present(); return }
+        guard source.kind == .xalbum else { sheetCurrent = nil; sheetHave = nil; present(); return }
         let paths = selectedRows.map { $0.p }
         Task { @MainActor in
             var common: Set<String>? = nil
+            var have: [String: Int] = [:]
             if let d = try? await API.postJSON("/imglabels_batch", ["paths": paths], timeout: 30),
                let m = d["labels"] as? [String: [String]] {
                 for p in paths {
                     let s = Set(m[p] ?? [])
                     common = common.map { $0.intersection(s) } ?? s
+                    for l in s { have[l, default: 0] += 1 }
                 }
             }
             sheetCurrent = common ?? []
+            sheetHave = have
             present()
         }
     }

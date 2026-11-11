@@ -649,7 +649,9 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         guard let first = targets.first else { return }
         // a check = on every target image
         let have = targets.dropFirst().reduce(Set(meta(for: first).labels)) { $0.intersection(meta(for: $1).labels) }
-        let sheet = TabbedLabelSheet(current: have) { [weak self] adds, removes in
+        var counts: [String: Int] = [:]
+        for t in targets { for l in Set(meta(for: t).labels) { counts[l, default: 0] += 1 } }
+        let sheet = TabbedLabelSheet(current: have, have: counts) { [weak self] adds, removes in
             self?.applyLabels(targets, adds: adds, removes: removes)
         }
         let host = UIHostingController(rootView: sheet)

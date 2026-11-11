@@ -218,6 +218,8 @@ final class LabelGroups: ObservableObject {
 /// collapsible, open when a label in them is on), search across all, tap to stage, Save applies.
 struct TabbedLabelSheet: View {
     let current: Set<String>
+    /// label -> how many of the target images have it (any image, not only all of them); feeds Swap pose
+    let have: [String: Int]
     let onSave: (_ adds: [String], _ removes: [String]) -> Void
     @ObservedObject private var groups = LabelGroups.shared
     @State private var tab = "Recent"
@@ -233,20 +235,78 @@ struct TabbedLabelSheet: View {
     @State private var showCombos = false
     @State private var saveComboName = ""
     @State private var askComboName = false
+    /// Swap pose: pick a new pose and choose which of the images' current pose labels go.
+    /// Current ones start kept; tap = mark for removal.
+    @State private var swapMode = false
+    @State private var swapRemove: Set<String> = []
     @ObservedObject private var combos = ComboStore.shared
     @Environment(\.dismiss) private var dismiss
 
-    init(current: Set<String>, onSave: @escaping (_ adds: [String], _ removes: [String]) -> Void) {
+    init(current: Set<String>, have: [String: Int] = [:],
+         onSave: @escaping (_ adds: [String], _ removes: [String]) -> Void) {
         self.current = current
+        self.have = have.isEmpty ? Dictionary(current.map { ($0, 0) }, uniquingKeysWith: { a, _ in a }) : have
         self.onSave = onSave
         _staged = State(initialValue: current)
     }
 
-    private var changes: Int { staged.symmetricDifference(current).count }
+    private var changes: Int { staged.symmetricDifference(current).count + (swapMode ? swapRemove.subtracting(current.subtracting(staged)).count : 0) }
+
+    private func isPoseLabel(_ l: String) -> Bool {
+        let g = (groups.group(of: l) ?? "").components(separatedBy: " / ")[0]
+        return g == "Pose" || g == "Framing" || g == "Secondary pose"
+    }
+
+    /// the target images' pose / framing / secondary pose labels, Pose group first
+    private var currentPoses: [String] {
+        have.keys.filter(isPoseLabel).sorted {
+            (groups.chipRank($0) ?? Int.max, $0) < (groups.chipRank($1) ?? Int.max, $1)
+        }
+    }
+
+    private var swapSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(currentPoses.isEmpty ? "No pose labels on these images" : "Tap to choose which to remove")
+                .font(.caption).foregroundColor(.secondary)
+                .padding(.horizontal, 12)
+            WrapLayout(spacing: 6) {
+                ForEach(currentPoses, id: \.self) { l in
+                    let gone = swapRemove.contains(l)
+                    let n = have[l] ?? 0
+                    Button {
+                        if gone { swapRemove.remove(l) } else { swapRemove.insert(l) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(n > 0 ? "\(l) · \(n)" : l).strikethrough(gone)
+                            Image(systemName: gone ? "xmark" : "checkmark").font(.caption2.weight(.bold))
+                        }
+                        .font(.footnote.weight(.medium))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(gone ? Color.red.opacity(0.28) : Color.white.opacity(0.12), in: Capsule())
+                        .foregroundColor(gone ? Color(red: 1, green: 0.55, blue: 0.55) : .white)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("labelsheet-swap-" + l)
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+    }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 8) {
+                Picker("Mode", selection: $swapMode) {
+                    Text("Add").tag(false)
+                    Text("Swap pose").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 12)
+                .accessibilityIdentifier("labelsheet-mode")
+                .onChange(of: swapMode) { on in
+                    if on { tab = "Pose" } else { swapRemove = [] }
+                }
+                if swapMode { swapSection }
                 LabelSearchBar(text: $query, prompt: "Search all labels")
                 if query.isEmpty {
                     // all tabs on screen, wrapping onto a second row
@@ -284,14 +344,14 @@ struct TabbedLabelSheet: View {
             .toolbar {
                 // Clear: drop the picks made in this sheet (the image's own labels are not touched)
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Clear") { staged = current }
+                    Button("Clear") { staged = current; swapRemove = [] }
                         .disabled(changes == 0)
                         .accessibilityIdentifier("labelsheet-clear")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(changes == 0 ? "Save" : "Save (\(changes))") {
+                    Button((swapMode ? "Swap" : "Save") + (changes == 0 ? "" : " (\(changes))")) {
                         let adds = staged.subtracting(current).sorted()
-                        let removes = current.subtracting(staged).sorted()
+                        let removes = current.subtracting(staged).union(swapMode ? swapRemove : []).sorted()
                         onSave(adds, removes)
                         dismiss()
                     }
