@@ -4,6 +4,9 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-10 - Unlabeled label sheets check real labels (IPA 3ba232c, CI run 42935115093)
+- Grid label/pose sheets in Unlabeled albums took check marks from row labels (WD pose guesses). Now `openSheet` fetches real labels via new server POST /imglabels_batch (gallery, live 8899). Old IPA: `past versions\MixGallery 0.9 a82472a.ipa`. NOT checked on a phone.
+
 ## 2026-11-10 - #81 + label refusals, combos, label search (webapp-port a82472a, IPA a82472a, CI run 42929937333)
 Plain summary: one skipped image no longer makes a whole label batch "refused"; pose sheet shows only Pose /
 Secondary pose / Framing (+ what the selection has, tap to remove, refresh); grid captions are only those
