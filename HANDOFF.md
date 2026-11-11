@@ -4,6 +4,9 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-10 - recent combos capped + labels button menu (IPA 8cd45fd, CI run 42941826772)
+- Label sheet Recent tab: 5 recent combos, rest behind More. Selection bar labels button: tap = menu of the last 10 labels (check = on all selected; tap toggles), More..., then the old label actions. Old IPA in past versions (3ba232c). NOT checked on a phone.
+
 ## 2026-11-10 - Unlabeled label sheets check real labels (IPA 3ba232c, CI run 42935115093)
 - Grid label/pose sheets in Unlabeled albums took check marks from row labels (WD pose guesses). Now `openSheet` fetches real labels via new server POST /imglabels_batch (gallery, live 8899). Old IPA: `past versions\MixGallery 0.9 a82472a.ipa`. NOT checked on a phone.
 
