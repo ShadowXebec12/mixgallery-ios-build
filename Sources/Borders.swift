@@ -141,7 +141,7 @@ private struct BorderLabelPicker: View {
         NavigationStack {
             List {
                 Button(BorderPrefs.allInpaintNeeded) { onPick(BorderPrefs.allInpaintNeeded); dismiss() }
-                ForEach(catalog.names.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }, id: \.self) { n in
+                ForEach(catalog.names.filter { LabelMatch.matches($0, query) }, id: \.self) { n in
                     Button(n) { onPick(n); dismiss() }
                 }
             }

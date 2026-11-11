@@ -1,6 +1,28 @@
 import UIKit
 import SwiftUI
 
+/// Label search used by every label sheet: each word of the query must appear somewhere in the
+/// label ("imp tat" finds "impaint needed tattoos"); a word with * is a wildcard ("pov*crotch", "*side").
+enum LabelMatch {
+    static func matches(_ label: String, _ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        if q.isEmpty { return true }
+        let l = label.lowercased()
+        for w in q.split(separator: " ") {
+            let word = String(w)
+            if word.contains("*") {
+                // * = any run of characters; the word may sit anywhere in the label
+                let pat = word.split(separator: "*", omittingEmptySubsequences: false)
+                    .map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: ".*")
+                if l.range(of: pat, options: .regularExpression) == nil { return false }
+            } else if !l.contains(word) {
+                return false
+            }
+        }
+        return true
+    }
+}
+
 /// The last 5 labels added from the app, newest first (the viewer's "+ Label" dropdown).
 enum RecentLabels {
     private static let key = "recentLabels"
@@ -120,6 +142,14 @@ final class LabelGroups: ObservableObject {
         loaded = !fileGroups.isEmpty     // grouping file not in yet: try again next open
     }
 
+    /// Refresh button: read /labels and label_groups.txt again.
+    func reload() async {
+        loaded = false
+        fileGroups = [:]
+        fileOrder = []
+        await load()
+    }
+
     /// labels of a tab that are not in one of its subgroups
     func ownLabels(_ tab: String) -> [String] {
         let inSub = Set((subs[tab] ?? []).flatMap { $0.1 })
@@ -195,6 +225,12 @@ struct TabbedLabelSheet: View {
     @State private var staged: Set<String> = []
     @State private var openSubs: Set<String> = []
     @State private var pinTick = 0
+    @State private var badgeFor: String?
+    @State private var badgeText = ""
+    @State private var showCombos = false
+    @State private var saveComboName = ""
+    @State private var askComboName = false
+    @ObservedObject private var combos = ComboStore.shared
     @Environment(\.dismiss) private var dismiss
 
     init(current: Set<String>, onSave: @escaping (_ adds: [String], _ removes: [String]) -> Void) {
@@ -222,11 +258,12 @@ struct TabbedLabelSheet: View {
                         }
                     }
                     .padding(.horizontal, 12)
+                    comboRow
                 }
                 ScrollView {
                     if !query.isEmpty {
                         chips(groups.tabs.flatMap { $0.1 }.reduce(into: [String]()) { a, l in if !a.contains(l) { a.append(l) } }
-                            .filter { $0.localizedCaseInsensitiveContains(query) })
+                            .filter { LabelMatch.matches($0, query) })
                     } else if tab == "Recent" {
                         recent
                     } else {
@@ -260,7 +297,62 @@ struct TabbedLabelSheet: View {
                 }
             }
         }
-        .task { await groups.load() }
+        .task {
+            await groups.load()
+            await combos.load()
+        }
+        .sheet(isPresented: $showCombos) {
+            ComboSheet { labels in labels.forEach { staged.insert($0) } }
+        }
+        .alert("Grid badge", isPresented: Binding(get: { badgeFor != nil }, set: { if !$0 { badgeFor = nil } })) {
+            TextField("1 to 3 letters, empty = none", text: $badgeText)
+            Button("Save") { if let l = badgeFor { Prefs.setLabelBadge(l, badgeText) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(badgeFor ?? "") }
+        .alert("Save as combo", isPresented: $askComboName) {
+            TextField("Name (optional)", text: $saveComboName)
+            Button("Save") { combos.add(name: saveComboName, labels: comboPicks) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(comboPicks.joined(separator: " + ")) }
+    }
+
+    /// labels a new combo is made of: the ones picked in this sheet, else everything on
+    private var comboPicks: [String] {
+        let adds = staged.subtracting(current)
+        return (adds.isEmpty ? staged : adds).sorted()
+    }
+
+    /// Combos: the first three saved ones, More (opens every combo, grouped), Save picks as combo.
+    private var comboRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Text("Combos").font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                ForEach(combos.combos.prefix(3)) { c in
+                    let allOn = c.labels.allSatisfy { staged.contains($0) }
+                    Button {
+                        if allOn { c.labels.forEach { staged.remove($0) } } else { c.labels.forEach { staged.insert($0) } }
+                    } label: {
+                        Text(c.name).font(.footnote.weight(.medium)).lineLimit(1)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(allOn ? Color.blue : Color.blue.opacity(0.25), in: Capsule())
+                            .foregroundColor(.white)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("labelsheet-combo-" + c.name)
+                }
+                Button("More (\(combos.combos.count))") { showCombos = true }
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("labelsheet-combos-more")
+                if !staged.isEmpty {
+                    Button { saveComboName = ""; askComboName = true } label: {
+                        Label("Save as combo", systemImage: "plus.circle")
+                    }
+                    .font(.footnote)
+                    .accessibilityIdentifier("labelsheet-combo-save")
+                }
+            }
+            .padding(.horizontal, 12)
+        }
     }
 
     private func chips(_ list: [String]) -> some View {
@@ -277,6 +369,15 @@ struct TabbedLabelSheet: View {
                         .foregroundColor(.white)
                 }
                 .buttonStyle(.plain)
+                .contextMenu {
+                    // style labels: a little badge over grid tiles instead of a name (#81, like HashPhotos' "P")
+                    if (groups.group(of: l) ?? "").hasPrefix("Style") {
+                        Button {
+                            badgeText = Prefs.labelBadges[l.lowercased()] ?? ""
+                            badgeFor = l
+                        } label: { Label("Set grid badge...", systemImage: "character.square") }
+                    }
+                }
                 .accessibilityIdentifier("labelsheet-" + l)
             }
         }

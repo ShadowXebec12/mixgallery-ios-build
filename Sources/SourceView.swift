@@ -214,6 +214,20 @@ final class GridModel: ObservableObject {
     }
 
     /// Drop rows that no longer belong in this view (for example images that just got labeled).
+    /// After a label change: the loaded rows carry the new labels (grid captions, borders). One rows write.
+    func updateLabels(paths: Set<String>, labels: [String], add: Bool) {
+        guard !paths.isEmpty, !labels.isEmpty, rows.contains(where: { paths.contains($0.p) }) else { return }
+        var r = rows
+        for i in r.indices where !r[i].isBlank && paths.contains(r[i].p) {
+            if add {
+                for l in labels where !r[i].labels.contains(l) { r[i].labels.append(l) }
+            } else {
+                r[i].labels.removeAll { labels.contains($0) }
+            }
+        }
+        rows = r
+    }
+
     func remove(paths: Set<String>) {
         let before = rows.count
         rows.removeAll { !$0.isBlank && paths.contains($0.p) }
@@ -330,9 +344,17 @@ struct SourceView: View {
                 }
             }
             ToolbarItemGroup(placement: .navigationBarTrailing) {
-                Button { selecting.toggle() } label: {
+                // tap = select mode on/off; hold = bring back the last selection
+                Menu {
+                    Button {
+                        NotificationCenter.default.post(name: .restoreSelection, object: nil)
+                    } label: {
+                        Label("Restore last selection (\(SelectionMemory.paths.count))", systemImage: "arrow.uturn.backward.circle")
+                    }
+                    .disabled(SelectionMemory.paths.isEmpty)
+                } label: {
                     Image(systemName: selecting ? "checkmark.circle.fill" : "checkmark.circle")
-                }
+                } primaryAction: { selecting.toggle() }
                 .accessibilityIdentifier("toolbar-select")
                 viewOptions
             }
@@ -603,6 +625,7 @@ struct GridScreen: View {
     @State private var showGen = false
     @State private var pendingRemoval: Set<String> = []
     @State private var removedSinceBatch = 0
+    @State private var captionTick = 0          // +1 once label_groups.txt is in: captions need its groups
 
     init(source: Source, shape: ThumbShape, columns: Int, tileButtons: Bool, showCount: Bool, captions: Bool = false,
          selecting: Binding<Bool>, autoplay: Binding<Bool>, onViewerFilter: @escaping (ViewerFilter) -> Void = { _ in },
@@ -628,7 +651,7 @@ struct GridScreen: View {
                               columns: columns,
                               tileButtons: tileButtons,
                               isV3: source.v3,
-                              ratingsVersion: ratings.version + (captions ? 1_000_000 : 0),
+                              ratingsVersion: ratings.version + (captions ? 1_000_000 : 0) + captionTick * 2_000_000,
                               selecting: selecting,
                               selected: $selected,
                               onOpen: { i in
@@ -750,12 +773,25 @@ struct GridScreen: View {
             await model.loadFirst()
             await ratings.refresh()
         }
+        .task {
+            await LabelGroups.shared.loadFile()
+            captionTick += 1
+        }
         // the shared version flag follows the view on screen (fetches no longer set it)
         .onAppear { API.v5 = source.v5 == true }
         .onChange(of: selecting) { on in if !on { selected = []; hadSelection = false } }
         // #79: once a selection is cleared (after labeling, Clear, the X) the "0 selected" bar is
         // pointless, so select mode ends; opening select mode with nothing picked keeps it
+        .onReceive(NotificationCenter.default.publisher(for: .restoreSelection)) { _ in
+            let want = Set(SelectionMemory.paths)
+            let idx = Set(model.rows.indices.filter { !model.rows[$0].isBlank && want.contains(model.rows[$0].p) })
+            if idx.isEmpty { show("Last selection is not in this view"); return }
+            selecting = true
+            selected = idx
+            if idx.count < want.count { show("Restored \(idx.count) of \(want.count) (rest not loaded or gone)") }
+        }
         .onChange(of: selected) { s in
+            if !s.isEmpty { SelectionMemory.paths = selectedRows.map { $0.p } }
             if !s.isEmpty { hadSelection = true }
             else if hadSelection { hadSelection = false; selecting = false }
         }
@@ -781,7 +817,11 @@ struct GridScreen: View {
             if opened == nil { flushRemovals() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .imagesLabeled)) { n in
-            guard source.hidesLabeled, let ps = n.userInfo?["paths"] as? [String] else { return }
+            // Unlabeled / untagged views drop images that got a real label; Filters > "Hide after
+            // labeling" drops any image that got any label, in every view
+            let real = (n.userInfo?["real"] as? Bool) ?? true
+            guard (source.hidesLabeled && real) || Prefs.hideAfterLabel,
+                  let ps = n.userInfo?["paths"] as? [String] else { return }
             pendingRemoval.formUnion(ps)
             if opened == nil { flushRemovals() }      // while the viewer is open, wait until it closes
         }
@@ -897,11 +937,12 @@ struct GridScreen: View {
             PresetPickerSheet { name in batchPreset(name) }
         }
         .sheet(isPresented: $showPosePicker) {
-            PosePickerSheet(v3: source.v3, recent: RecentLabels.list,
-                            poses: groups.tabs.first { $0.0 == "Pose" }?.1 ?? []) { l in
-                remember("pose", "label:" + l)
-                batchLabel(l, "add")
-            }
+            PosePickerSheet(v3: source.v3, recent: RecentLabels.list, current: commonLabels,
+                            onPick: { l in
+                                remember("pose", "label:" + l)
+                                batchLabel(l, "add")
+                            },
+                            onRemove: { l in batchLabel(l, "remove") })
         }
     }
 
@@ -1277,14 +1318,21 @@ struct GridScreen: View {
             var failed: [String] = []
             var queued = 0                  // of the failed ones: really waiting in the retry queue
             var changed: [String: [String]] = [:]   // label -> paths where it really flipped (undo touches only these)
+            var reasons: [String: Int] = [:]        // why the server refused some images -> how many
             var i = 0
             while i < paths.count {
                 let chunk = Array(paths[i..<min(i + 100, paths.count)])
                 do {
-                    let d = try await API.postJSON("/label_batch", ["paths": chunk, "labels": labels, "op": op], timeout: 180)
+                    // ok:false only means SOME images were refused: read the per-image results, never drop the chunk
+                    let d = try await API.postJSONLoose("/label_batch", ["paths": chunk, "labels": labels, "op": op], timeout: 180)
                     let res = (d["results"] as? [String: Any]) ?? [:]
+                    let why = (d["reasons"] as? [String: String]) ?? [:]
                     for p in chunk {
-                        if (res[p] as? Bool) ?? true { done.append(p) } else { failed.append(p) }
+                        if (res[p] as? Bool) ?? true { done.append(p) } else {
+                            failed.append(p)
+                            let w = (why[p] ?? "refused").replacingOccurrences(of: #" \(\d+ chars\)"#, with: "", options: .regularExpression)
+                            reasons[w, default: 0] += 1
+                        }
                     }
                     for pair in (d["changes"] as? [[String]]) ?? [] where pair.count == 2 { changed[pair[1], default: []].append(pair[0]) }
                 } catch {
@@ -1295,19 +1343,25 @@ struct GridScreen: View {
                 i += 100
             }
             for (l, ps) in changed { LabelUndo.shared.record(paths: ps, labels: [l], op: op) }
+            // grid captions follow the change at once (#81)
+            model.updateLabels(paths: Set(done), labels: labels, add: op == "add")
             removedSinceBatch = 0
-            if real && !done.isEmpty {
-                NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": done])
+            if op == "add" && !done.isEmpty {
+                NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": done, "real": real])
             }
             try? await Task.sleep(nanoseconds: 150_000_000)
             flushRemovals()
             // only whole-request failures are queued; images the server refused are not retried, so say so
             var msg = "\(title): \(done.count) done"
             if queued > 0 { msg += ", \(queued) queued to retry" }
-            if failed.count > queued { msg += ", \(failed.count - queued) refused by the server (not retried)" }
+            if failed.count > queued {
+                let why = reasons.map { "\($0.value) \($0.key)" }.sorted().joined(separator: ", ")
+                msg += ", \(failed.count - queued) skipped" + (why.isEmpty ? "" : " (\(why))")
+            }
             if removedSinceBatch > 0 { msg += ", \(removedSinceBatch) removed from this view" }
             show(msg)
-            if failed.isEmpty && Prefs.clearSelAfterLabel { selected = [] }
+            // the selection goes once the change is done; only images waiting to retry keep it
+            if queued == 0 && !done.isEmpty && Prefs.clearSelAfterLabel { selected = [] }
         }
     }
 
@@ -1370,7 +1424,7 @@ struct LabelPickerSheet: View {
             VStack(spacing: 6) {
             LabelSearchBar(text: $query, prompt: "Filter labels")
             List {
-                ForEach(catalog.names.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }, id: \.self) { n in
+                ForEach(catalog.names.filter { LabelMatch.matches($0, query) }, id: \.self) { n in
                     Button { onPick(n); dismiss() } label: {
                         HStack {
                             Image(systemName: catalog.isMeta(n) ? "tag.fill" : "tag")
@@ -1391,18 +1445,32 @@ struct LabelPickerSheet: View {
     }
 }
 
-/// Selection bar "pose": recent labels, the Pose group, then every label. A list (not a menu), so
-/// scrolling it never applies a label; a tap on a row does.
+/// Selection bar "pose" (#81): what the selection already has on top (tap = remove), recent pose
+/// labels, then the Pose, Secondary pose and Framing groups of label_groups.txt. Every other label
+/// shows only while searching. A list (not a menu), so scrolling never applies a label.
 struct PosePickerSheet: View {
     let v3: Bool
     let recent: [String]
-    let poses: [String]
+    let current: Set<String>
     let onPick: (String) -> Void
+    let onRemove: (String) -> Void
     @ObservedObject private var catalog = LabelCatalog.shared
+    @ObservedObject private var groups = LabelGroups.shared
     @State private var query = ""
+    @State private var refreshing = false
     @Environment(\.dismiss) private var dismiss
 
-    private func keep(_ n: String) -> Bool { query.isEmpty || n.localizedCaseInsensitiveContains(query) }
+    private static let groupNames = ["Pose", "Secondary pose", "Framing"]
+
+    private func keep(_ n: String) -> Bool { LabelMatch.matches(n, query) }
+
+    /// the three groups (subgroups as their own sections), in label_groups.txt order
+    private var sections: [(String, [String])] {
+        groups.fileOrder.filter { g in Self.groupNames.contains { g == $0 || g.hasPrefix($0 + " / ") } }
+            .map { ($0, groups.fileGroups[$0] ?? []) }
+    }
+
+    private var poseSet: Set<String> { Set(sections.flatMap { $0.1 }.map { $0.lowercased() }) }
 
     private func row(_ n: String) -> some View {
         Button { onPick(n); dismiss() } label: {
@@ -1417,21 +1485,62 @@ struct PosePickerSheet: View {
             VStack(spacing: 6) {
             LabelSearchBar(text: $query, prompt: "Filter labels")
             List {
-                let r = recent.filter(keep)
+                let have = current.sorted { (groups.chipRank($0) ?? 99_999, $0) < (groups.chipRank($1) ?? 99_999, $1) }
+                if !have.isEmpty {
+                    Section("On these images (tap to remove)") {
+                        ForEach(have, id: \.self) { n in
+                            Button { onRemove(n); dismiss() } label: {
+                                HStack {
+                                    Text(n)
+                                    Spacer()
+                                    Image(systemName: "minus.circle").foregroundColor(.red)
+                                }.contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("pose-have-" + n)
+                        }
+                    }
+                }
+                let ps = poseSet
+                let r = recent.filter { keep($0) && ps.contains($0.lowercased()) }
                 if !r.isEmpty { Section("Recent") { ForEach(r, id: \.self) { row($0) } } }
-                let p = poses.filter(keep)
-                if !p.isEmpty { Section("Pose") { ForEach(p, id: \.self) { row($0) } } }
-                let shown = Set(r + p)
-                Section("All labels") {
-                    ForEach(catalog.names.filter { keep($0) && !shown.contains($0) }, id: \.self) { row($0) }
+                ForEach(sections, id: \.0) { s in
+                    let list = s.1.filter(keep)
+                    if !list.isEmpty { Section(s.0) { ForEach(list, id: \.self) { row($0) } } }
+                }
+                if !query.isEmpty {
+                    let other = catalog.names.filter { keep($0) && !ps.contains($0.lowercased()) }
+                    if !other.isEmpty { Section("Other labels") { ForEach(other, id: \.self) { row($0) } } }
+                }
+                if sections.isEmpty {
+                    Text(refreshing ? "Loading..." : "No label groups yet: tap refresh")
+                        .font(.footnote).foregroundColor(.secondary)
                 }
             }
             .listStyle(.insetGrouped)
             }
             .navigationTitle("Pose label")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        refreshing = true
+                        Task { @MainActor in
+                            await groups.reload()
+                            await catalog.load(v3: v3)
+                            refreshing = false
+                        }
+                    } label: {
+                        if refreshing { ProgressView() } else { Image(systemName: "arrow.clockwise") }
+                    }
+                    .accessibilityIdentifier("pose-refresh")
+                }
+            }
         }
-        .task { await catalog.load(v3: v3) }
+        .task {
+            await groups.load()
+            await catalog.load(v3: v3)
+        }
     }
 }
 

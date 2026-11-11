@@ -460,7 +460,7 @@ struct XAlbumPoseDrawer: View {
             .padding(.horizontal, 14)
             if !err.isEmpty { Text(err).font(.footnote).foregroundColor(.secondary) }
             List {
-                let shown = rows.filter { query.isEmpty || $0.tag.localizedCaseInsensitiveContains(query) }
+                let shown = rows.filter { LabelMatch.matches($0.tag, query) }
                 if shown.isEmpty {
                     Text(rows.isEmpty && err.isEmpty ? "Loading labels..." : "No matching labels")
                         .font(.footnote).foregroundColor(.secondary).listRowBackground(Color.clear)

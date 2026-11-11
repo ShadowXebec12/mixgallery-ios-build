@@ -153,7 +153,11 @@ final class LabelRetry: ObservableObject {
         defer { busy = false }
         let it = items[i]
         do {
-            try await API.postJSON("/label_batch", ["paths": it.op.paths, "labels": it.op.labels, "op": it.op.op])
+            // the server answered: images it refused (too-long path, gone file) cannot be helped by a retry
+            let d = try await API.postJSONLoose("/label_batch", ["paths": it.op.paths, "labels": it.op.labels, "op": it.op.op])
+            if let n = d["failed"] as? Int, n > 0 {
+                ClientLog.log("label", "retry \(it.op.op) \(it.op.labels): \(n) of \(it.op.paths.count) refused by the server")
+            }
             items.removeAll { $0.op == it.op }
         } catch {
             guard let j = items.firstIndex(where: { $0.op == it.op }) else { return }

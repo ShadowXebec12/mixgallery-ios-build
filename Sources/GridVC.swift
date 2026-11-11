@@ -115,6 +115,7 @@ final class ThumbCell: UICollectionViewCell {
     private let stars = UILabel()
     private let noPose = UILabel()
     private let caption = UILabel()
+    private let badge = UILabel()
     private var token: ThumbToken?
     private var key = ""
     var onHeart: (() -> Void)?
@@ -195,10 +196,20 @@ final class ThumbCell: UICollectionViewCell {
         caption.textColor = .white
         caption.backgroundColor = UIColor(white: 0, alpha: 0.6)
         caption.lineBreakMode = .byTruncatingTail
+        caption.numberOfLines = 3              // long names wrap onto more rows (HashPhotos style, #81)
         caption.isHidden = true
         caption.frame = CGRect(x: 0, y: contentView.bounds.height - 14, width: contentView.bounds.width, height: 14)
-        caption.autoresizingMask = [.flexibleTopMargin, .flexibleWidth]
         contentView.addSubview(caption)
+
+        // badges for labels the user gave one (e.g. "P"), top left
+        badge.font = .systemFont(ofSize: 10, weight: .bold)
+        badge.textColor = .black
+        badge.backgroundColor = UIColor(white: 0.92, alpha: 0.9)
+        badge.textAlignment = .center
+        badge.layer.cornerRadius = 4
+        badge.clipsToBounds = true
+        badge.isHidden = true
+        contentView.addSubview(badge)
 
         // The web gallery's P / Mix / B / B+ / Act / F / M copy row. Off by default; which chips
         // appear and in what order comes from Settings > Order > Buttons over each image.
@@ -262,6 +273,30 @@ final class ThumbCell: UICollectionViewCell {
     func setCaption(_ text: String?) {
         caption.text = text.map { " " + $0 }
         caption.isHidden = (text ?? "").isEmpty
+        layoutCaption()
+    }
+
+    func setBadges(_ texts: [String]) {
+        let t = texts.reduce(into: [String]()) { a, x in if !a.contains(x) { a.append(x) } }.joined(separator: " ")
+        badge.text = t
+        badge.isHidden = t.isEmpty
+        if !t.isEmpty {
+            let w = max(16, (t as NSString).size(withAttributes: [.font: badge.font!]).width + 8)
+            badge.frame = CGRect(x: 4, y: 4, width: w, height: 16)
+        }
+    }
+
+    /// caption height follows its text: 1 to 3 rows at the bottom of the tile
+    private func layoutCaption() {
+        guard !caption.isHidden else { return }
+        let w = contentView.bounds.width
+        let h = min(caption.sizeThatFits(CGSize(width: w, height: 60)).height + 2, 40)
+        caption.frame = CGRect(x: 0, y: contentView.bounds.height - h, width: w, height: h)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layoutCaption()
     }
 
     func setBorder(_ c: UIColor?, width: CGFloat) {
@@ -642,10 +677,16 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         selecting = newSelecting
         selected = newSelected
         lastRatings = ratingsVersion
-        let before = tileShown
+        let before = tileShown, beforeBadges = badges
         refreshTileButtonPrefs()
-        let prefsChanged = before != tileShown
+        let prefsChanged = before != tileShown || beforeBadges != badges
         guard isViewLoaded else { return }
+        // the selection bar sits over the bottom of the grid: leave room so the last rows can scroll above it (#81)
+        let inset: CGFloat = selecting ? 150 : 0
+        if cv.contentInset.bottom != inset {
+            cv.contentInset.bottom = inset
+            cv.verticalScrollIndicatorInsets.bottom = inset
+        }
         if relayout {
             layout.invalidateLayout()
             cv.reloadData()
@@ -754,13 +795,28 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
                       starCount: RatingsStore.shared.star(r.p, fallback: r.stars),
                       shown: tileShown, starBadge: starBadges)
         cell.setNoPose(r.nopose)
-        // labels never show together with the tile buttons (they would overlap)
-        cell.setCaption(showCaptions && !tileButtons
-                        ? r.labels.filter { !LabelCatalog.shared.isMeta($0) }.joined(separator: " · ") : nil)
+        // labels never show together with the tile buttons (they would overlap). Only Pose /
+        // Secondary pose / Framing labels are names (#81); others with a badge show as that badge
+        cell.setCaption(showCaptions && !tileButtons ? Self.captionLabels(r.labels).joined(separator: ", ") : nil)
+        cell.setBadges(r.labels.compactMap { badges[$0.lowercased()] })
         cell.setBorder(borderMode == "off" ? nil
                        : BorderPrefs.color(labels: r.labels, band: i < bands.count ? bands[i] : nil,
                                            mode: borderMode, rules: borderRules),
                        width: borderWidth)
+    }
+
+    /// label -> badge text (Prefs.labelBadges), refreshed with the tile prefs
+    private var badges: [String: String] = [:]
+
+    /// The label groups whose labels are shown as names over tiles.
+    @MainActor
+    static func captionLabels(_ labels: [String]) -> [String] {
+        let g = LabelGroups.shared
+        let keep = labels.filter { l in
+            guard let grp = g.group(of: l) else { return false }
+            return ["Pose", "Secondary pose", "Framing"].contains { grp == $0 || grp.hasPrefix($0 + " / ") }
+        }
+        return keep.sorted { (g.chipRank($0) ?? 99_999) < (g.chipRank($1) ?? 99_999) }
     }
 
     /// Cached once per apply(), not read from UserDefaults for every cell.
@@ -819,6 +875,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     func refreshTileButtonPrefs() {
         tileOrder = OrderList.tileButtons.current
         tileShown = Set(OrderList.tileButtons.visible)
+        badges = Prefs.labelBadges
     }
 
     private func toggleSelection(_ i: Int) {

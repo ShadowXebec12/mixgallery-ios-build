@@ -433,7 +433,7 @@ struct PosesDrawer: View {
                     }
                 }
                 if !err.isEmpty { Text(err).font(.footnote).foregroundColor(.red) }
-                List(tags.filter { query.isEmpty || $0.tag.localizedCaseInsensitiveContains(query) }, id: \.tag) { t in
+                List(tags.filter { LabelMatch.matches($0.tag, query) }, id: \.tag) { t in
                     Button {
                         if picked.contains(t.tag) { picked.removeAll { $0 == t.tag } } else { picked.append(t.tag) }
                     } label: {

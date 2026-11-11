@@ -173,7 +173,7 @@ struct DrawerAllFilters: View {
 
     // MARK: rows per group (same grouping as the Filters sheet)
 
-    private func match(_ s: String) -> Bool { q.isEmpty || s.localizedCaseInsensitiveContains(q) }
+    private func match(_ s: String) -> Bool { LabelMatch.matches(s, q) }
 
     private var labelCounts: [String: Int] {
         var counts = facets.labels

@@ -3,6 +3,7 @@ import Foundation
 extension Notification.Name {
     /// userInfo["paths"]: [String] of images that just received a real (non-meta) label.
     static let imagesLabeled = Notification.Name("imagesLabeled")
+    static let restoreSelection = Notification.Name("restoreSelection")
 }
 
 // MARK: - What a viewer gesture can do
@@ -100,6 +101,18 @@ enum Prefs {
     static var advanceLabel: Bool { bool("viewerAdvanceLabel", false) }
     /// Grid: drop the selection once a batch label / quick tag finished without failures (#78).
     static var clearSelAfterLabel: Bool { bool("clearSelAfterLabel", true) }
+    /// Filters toggle: an image leaves the grid as soon as it gets a label (every view).
+    static var hideAfterLabel: Bool { bool("hideAfterLabel", false) }
+    /// Little badges over grid tiles for chosen labels (e.g. a style label -> "P"), label lowercased -> text.
+    static var labelBadges: [String: String] {
+        (UserDefaults.standard.dictionary(forKey: "labelBadges") as? [String: String]) ?? [:]
+    }
+    static func setLabelBadge(_ label: String, _ text: String) {
+        var d = labelBadges
+        let t = text.trimmingCharacters(in: .whitespaces)
+        if t.isEmpty { d[label.lowercased()] = nil } else { d[label.lowercased()] = String(t.prefix(3)) }
+        UserDefaults.standard.set(d, forKey: "labelBadges")
+    }
     /// The quick tags shown as buttons in the viewer, in the fixed list's order (at most five).
     static var quickTagKeys: [String] {
         let saved = Set(splitList(UserDefaults.standard.string(forKey: "viewerQuickTagKeys") ?? defaultQuickTagKeys, ","))

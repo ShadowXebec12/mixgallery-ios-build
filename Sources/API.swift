@@ -159,6 +159,23 @@ enum API {
         return (any as? [String: Any]) ?? [:]
     }
 
+    /// Like postJSON, but an `ok: false` reply comes back instead of throwing (for /label_batch,
+    /// where some images can be refused while the rest went through).
+    static func postJSONLoose(_ path: String, _ body: [String: Any], timeout: TimeInterval = 60) async throws -> [String: Any] {
+        guard let u = url(path) else { throw APIError.noServer }
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        req.timeoutInterval = timeout
+        let (d, r) = try await URLSession.shared.data(for: req)
+        let obj = (try? JSONSerialization.jsonObject(with: d) as? [String: Any]) ?? [:]
+        if let h = r as? HTTPURLResponse, h.statusCode >= 400 {
+            throw APIError.http(h.statusCode, (obj["error"] as? String) ?? (obj["err"] as? String) ?? "")
+        }
+        return obj
+    }
+
     @discardableResult
     static func postJSON(_ path: String, _ body: [String: Any], timeout: TimeInterval = 60) async throws -> [String: Any] {
         guard let u = url(path) else { throw APIError.noServer }

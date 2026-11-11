@@ -14,6 +14,7 @@ struct FilterSheet: View {
     @State private var loading = true
     @State private var err: String?
     @State private var showHide = false
+    @AppStorage("hideAfterLabel") private var hideAfterLabel = false
     @StateObject private var catalog = LabelCatalog.shared
     @StateObject private var mixStore = MixStore.shared
     @Environment(\.dismiss) private var dismiss
@@ -92,6 +93,9 @@ struct FilterSheet: View {
                 .accessibilityIdentifier("filter-fav")
             pill("Untagged", on: draft.untagged) { draft.untagged.toggle() }
                 .accessibilityIdentifier("filter-untagged")
+            // a setting, not a filter: on at once, in every view (images leave the grid once labeled)
+            pill("Hide labeled", on: hideAfterLabel) { hideAfterLabel.toggle() }
+                .accessibilityIdentifier("filter-hide-after-label")
             Spacer()
             Picker("Match", selection: $draft.labelOr) {
                 Text("All").tag(false)
@@ -167,15 +171,20 @@ struct FilterSheet: View {
     private var activeRow: some View {
         let inc = draft.include, exc = draft.exclude
         if !inc.isEmpty || !exc.isEmpty {
-            WrapLayout(spacing: 4) {
-                ForEach(inc, id: \.self) { n in
-                    miniChip("+ " + n, Color(red: 0.12, green: 0.37, blue: 0.18)) { draft.include.removeAll { $0 == n } }
+            // its own short scroll box: 15 inpaint excludes used to push the label list off screen (#81)
+            ScrollView {
+                WrapLayout(spacing: 4) {
+                    ForEach(inc, id: \.self) { n in
+                        miniChip("+ " + n, Color(red: 0.12, green: 0.37, blue: 0.18)) { draft.include.removeAll { $0 == n } }
+                    }
+                    ForEach(exc, id: \.self) { n in
+                        miniChip("- " + n, Color(red: 0.48, green: 0.14, blue: 0.14)) { draft.exclude.removeAll { $0 == n } }
+                    }
                 }
-                ForEach(exc, id: \.self) { n in
-                    miniChip("- " + n, Color(red: 0.48, green: 0.14, blue: 0.14)) { draft.exclude.removeAll { $0 == n } }
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxHeight: inc.count + exc.count > 6 ? CGFloat(66) : nil)
+            .fixedSize(horizontal: false, vertical: inc.count + exc.count <= 6)
             .padding(.horizontal, 14)
         }
     }
@@ -261,18 +270,18 @@ struct FilterSheet: View {
         return names.sorted { (c[$0] ?? 0) != (c[$1] ?? 0) ? (c[$0] ?? 0) > (c[$1] ?? 0) : $0 < $1 }
     }
 
-    /// One label tab: its labels in label_groups.txt order (subgroups included), only those in this
-    /// view or picked. "Ungrouped" = labels here that no group lists, most used first.
+    /// One label tab: every label of it in label_groups.txt order (subgroups included), also those
+    /// with 0 images in this view (#81: show all filters, not just what is in view). "Ungrouped" =
+    /// every DOpus label no group lists, most used here first.
     private func sectionNames(_ t: String) -> [String] {
-        let c = labelCounts
-        let noCounts = facets.labels.isEmpty      // no counts for this view (e.g. Search with nothing typed): show all
-        let keep: (String) -> Bool = { noCounts || (c[$0] ?? 0) > 0 || draft.include.contains($0) || draft.exclude.contains($0) }
         if t == Self.ungrouped {
             let g = groupedSet
-            return sorted(c.keys.filter { !g.contains($0) && keep($0) })
+            var all = Set(labelCounts.keys)
+            for n in catalog.names where facets.styles[n] == nil { all.insert(n) }
+            return sorted(all.filter { !g.contains($0) })
         }
         var seen = Set<String>()
-        return (groups.tabs.first { $0.0 == t }?.1 ?? []).filter { keep($0) && seen.insert($0).inserted }
+        return (groups.tabs.first { $0.0 == t }?.1 ?? []).filter { seen.insert($0).inserted }
     }
 
     // MARK: chip tabs
@@ -302,7 +311,7 @@ struct FilterSheet: View {
         if labelTabs.contains(tab) && !q.isEmpty {
             // search covers every label tab at once
             let hits = sorted(Array(Set(labelTabNames.flatMap { sectionNames($0) }))
-                .filter { $0.localizedCaseInsensitiveContains(q) })
+                .filter { LabelMatch.matches($0, q) })
             chipCloud(hits.map { labelChip($0) }, empty: "No label matches")
         } else if labelTabs.contains(tab) {
             labelTabContent

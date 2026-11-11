@@ -126,7 +126,7 @@ struct LabelsSheet: View {
                     }
                 }
                 Section("Add a label") {
-                    ForEach(catalog.names.filter { !labels.contains($0) && (query.isEmpty || $0.localizedCaseInsensitiveContains(query)) }, id: \.self) { n in
+                    ForEach(catalog.names.filter { !labels.contains($0) && LabelMatch.matches($0, query) }, id: \.self) { n in
                         Button { change(n, "add") } label: {
                             HStack {
                                 Image(systemName: "plus.circle")

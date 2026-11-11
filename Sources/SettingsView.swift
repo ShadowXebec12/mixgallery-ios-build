@@ -315,7 +315,7 @@ struct LabelButtonChooser: View {
 
     private var others: [String] {
         let p = Set(picked)
-        return catalog.names.filter { !p.contains($0) && (query.isEmpty || $0.localizedCaseInsensitiveContains(query)) }
+        return catalog.names.filter { !p.contains($0) && LabelMatch.matches($0, query) }
     }
 
     var body: some View {
