@@ -4,6 +4,9 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-10 - recent combo -> combo group (IPA 39eed05, CI run 42943710052)
+- Label sheet Recent rows: hold > Save to combo group (Ungrouped, a group, or New group...). Old IPA in past versions (8cd45fd). NOT checked on a phone.
+
 ## 2026-11-10 - recent combos capped + labels button menu (IPA 8cd45fd, CI run 42941826772)
 - Label sheet Recent tab: 5 recent combos, rest behind More. Selection bar labels button: tap = menu of the last 10 labels (check = on all selected; tap toggles), More..., then the old label actions. Old IPA in past versions (3ba232c). NOT checked on a phone.
 
