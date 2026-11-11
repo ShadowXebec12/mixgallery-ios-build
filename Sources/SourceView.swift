@@ -34,6 +34,23 @@ final class GridModel: ObservableObject {
     private var focus = 0
     private var flying = Set<Int>()
     private var tries: [Int: Int] = [:]
+    /// Server positions of rows hidden on the phone that the server still sends (Hide after labeling
+    /// in a normal album). Sorted. Local slot = server position minus the hidden ones before it, so a
+    /// page that lands later goes in the right slots instead of repeating rows (#82).
+    private var skip: [Int] = []
+    private var skipPaths = Set<String>()
+
+    private func serverIndex(_ i: Int) -> Int {
+        var s = i
+        for h in skip { if h <= s { s += 1 } else { break } }
+        return s
+    }
+
+    private func localIndex(_ j: Int) -> Int {
+        var n = 0
+        for h in skip { if h < j { n += 1 } else { break } }
+        return j - n
+    }
 
     init(sparse: Bool = true, fetch: @escaping (Int) async throws -> ([Row], Int)) {
         self.allowSparse = sparse
@@ -49,8 +66,8 @@ final class GridModel: ObservableObject {
     func need(_ first: Int, _ last: Int) {
         guard sparse, !rows.isEmpty else { return }
         let per = Self.per
-        let lo = max(0, first - per) / per
-        let hi = max(lo, min(rows.count - 1, max(last, first) + 2 * per) / per)
+        let lo = max(0, serverIndex(max(0, first)) - per) / per
+        let hi = max(lo, min(rows.count + skip.count - 1, serverIndex(max(last, first)) + 2 * per) / per)
         let w = lo...hi
         if w != want {
             want = w
@@ -61,9 +78,9 @@ final class GridModel: ObservableObject {
     }
 
     private func pageBlank(_ pg: Int) -> Bool {
-        let a = pg * Self.per
+        let a = localIndex(pg * Self.per)
         guard a < rows.count else { return false }
-        let b = min(rows.count, a + Self.per)
+        let b = min(rows.count, max(a + 1, localIndex((pg + 1) * Self.per)))
         return rows[a].isBlank || rows[b - 1].isBlank || rows[a..<b].contains(where: { $0.isBlank })
     }
 
@@ -91,17 +108,27 @@ final class GridModel: ObservableObject {
             }
             return
         }
-        let per = Self.per, a = pg * per
-        var t = max(serverTotal, 0)
-        if r.count < per && a + r.count < t { t = a + r.count }      // the list ends here, whatever the total said
+        let per = Self.per, sa = pg * per
+        var st = max(serverTotal, 0)
+        if r.count < per && sa + r.count < st { st = sa + r.count }  // the list ends here, whatever the total said
+        let t = max(0, st - skip.filter { $0 < st }.count)
         if t < rows.count {
             rows.removeSubrange(t...)
         } else if t > rows.count {
             rows.append(contentsOf: [Row](repeating: Row(path: ""), count: t - rows.count))
         }
         if total != t { total = t }
-        let n = min(r.count, max(0, rows.count - a))
-        if n > 0 { rows.replaceSubrange(a..<(a + n), with: r[0..<n]) }
+        if skip.isEmpty {
+            let n = min(r.count, max(0, rows.count - sa))
+            if n > 0 { rows.replaceSubrange(sa..<(sa + n), with: r[0..<n]) }
+        } else {
+            var out = rows
+            for (k, row) in r.enumerated() where !skipPaths.contains(row.p) {
+                let li = localIndex(sa + k)
+                if li >= 0 && li < out.count { out[li] = row }
+            }
+            rows = out
+        }
         pump()
     }
 
@@ -165,6 +192,8 @@ final class GridModel: ObservableObject {
         flying = []
         tries = [:]
         want = nil
+        skip = []
+        skipPaths = []
         loading = true      // set now: a near-end scroll before the Task starts would append page 0 again (#6)
         Task { await firstPage() }
     }
@@ -228,7 +257,15 @@ final class GridModel: ObservableObject {
         rows = r
     }
 
-    func remove(paths: Set<String>) {
+    /// `serverKeeps`: the server still lists these images in this view (Hide after labeling in a normal
+    /// album). Their server positions are remembered so pages loaded later still line up (#82).
+    func remove(paths: Set<String>, serverKeeps: Bool = false) {
+        if sparse && serverKeeps {
+            let gone = rows.indices.filter { !rows[$0].isBlank && paths.contains(rows[$0].p) }
+            let pos = gone.map { serverIndex($0) }
+            skip = Array(Set(skip + pos)).sorted()
+            gone.forEach { skipPaths.insert(rows[$0].p) }
+        }
         let before = rows.count
         rows.removeAll { !$0.isBlank && paths.contains($0.p) }
         total = max(0, total - (before - rows.count))
@@ -1234,7 +1271,8 @@ struct GridScreen: View {
         let n = model.rows.filter { pendingRemoval.contains($0.p) }.count
         if n > 0 {
             selected = []                 // indexes shift when rows are removed
-            model.remove(paths: pendingRemoval)
+            // views that drop these on the server too (Unlabeled, untagged, unrated) vs a normal album
+            model.remove(paths: pendingRemoval, serverKeeps: !(source.hidesLabeled || source.hidesRated))
             removedSinceBatch += n
             show("\(n) labeled, removed from this view")
         }
