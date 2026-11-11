@@ -3,6 +3,22 @@
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
+
+## 2026-11-10 - #81 + label refusals, combos, label search (webapp-port a82472a, IPA a82472a, CI run 42929937333)
+Plain summary: one skipped image no longer makes a whole label batch "refused"; pose sheet shows only Pose /
+Secondary pose / Framing (+ what the selection has, tap to remove, refresh); grid captions are only those
+groups, wrap to 3 rows and update right after labeling; style labels can get a grid badge (hold the label in
+the label sheet); Filters: picked chips scroll in their own box, label tabs list every label, "Hide labeled"
+pill; saved label combos in groups (label sheet Combos row, More, Save as combo; stored on the PC
+`gallery_fable_build\label_combos.json`); every label search takes partial words and * wildcards; hold the
+select button = restore last selection; selection bar leaves room at the bottom of the grid.
+- Cause of "28 refused": DOpus label script (`apply_gallery_label_from_queue.js`) skips paths over 259 chars
+  (JScript FileExists), server replied ok:false, `API.postJSON` threw, the app counted the whole chunk refused.
+  Now `postJSONLoose` + per-image `reasons` from the server; toast says "N skipped (path too long)".
+  Long album paths are still skipped by DOpus (not fixed: shorten the folder/file name).
+- Server gallery ab12dc6 (live 8899): /label_batch `reasons`, GET/POST /label_combos.
+- NOT checked on a phone. Old IPA in `past versions\MixGallery 0.9 be4da86.ipa`. Build repo private.
+
 ## 2026-11-10 - #80 labels/chips (branch fix/80-labels-chips, 2ae01ca, NOT COMPILED)
 - Label combos: one apply action = one history entry (was: anything within 2 min merged). Recent dropdown keeps 10.
 - Unlabeled albums (xalbum): viewer shows every real label incl. meta (todd, V5...) from /imglabels, not the row's WD pose tags.
