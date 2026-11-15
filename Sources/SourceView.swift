@@ -1055,6 +1055,17 @@ struct GridScreen: View {
                             if have.contains(l) { Label(l, systemImage: "checkmark") } else { Text(l) }
                         }
                     }
+                    // #84: pinned combos (label sheet Recent > Pinned); tap = add the whole combo
+                    let pins = LabelHistory.pins
+                    if !pins.isEmpty {
+                        Section("Combos") {
+                            ForEach(pins, id: \.self) { ls in
+                                Button { batchLabel(ls, "add") } label: {
+                                    Label(ls.joined(separator: " + "), systemImage: "pin")
+                                }
+                            }
+                        }
+                    }
                     Menu("More label actions") { labelsMenu }
                 } label: { pillIcon("tag", "labels") } primaryAction: { openSheet(pose: false) }
                     .accessibilityIdentifier("pill-labels")
