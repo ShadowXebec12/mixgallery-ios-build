@@ -11,7 +11,7 @@ final class GridModel: ObservableObject {
     @Published var loading = false
     @Published var error: String?
     private var page = 0
-    private var done = false
+    private(set) var done = false
     /// Failed page fetches in a row. A page is retried a few times before the list is called finished
     /// (one timeout used to end the album for good: "the thumbs just stop").
     private var failures = 0
@@ -1002,6 +1002,7 @@ struct GridScreen: View {
                                 },
                                 onClose: { opened = nil },
                                 onNearEnd: { model.loadMore(); model.need(vend, vend) },
+                                moreAfter: vend < model.rows.count || !model.done,
                                 onCloseAt: { i in
                                     let k = i + o.base
                                     if k < model.rows.count { revealPath = model.rows[k].p; revealToken += 1 }

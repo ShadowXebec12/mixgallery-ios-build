@@ -28,6 +28,8 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
     let onClose: () -> Void
     /// The viewer is near the last loaded image: ask the grid for its next page (#78 filmstrip "Last image").
     var onNearEnd: (() -> Void)? = nil
+    /// #84: the grid has more images after the ones handed to the viewer (not loaded yet)
+    var moreAfter: Bool = false
     /// Called just before onClose with the image the viewer was on, so the grid can scroll to it.
     var onCloseAt: ((Int) -> Void)? = nil
 
@@ -48,6 +50,7 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
         vc.onSelectionChanged = onSelectionChanged
         vc.onFilter = onFilter
         vc.onNearEnd = onNearEnd
+        vc.moreAfter = moreAfter
         vc.onClose = { [weak vc] in
             if let vc = vc { onCloseAt?(vc.index) }
             onClose()
@@ -59,6 +62,7 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
         vc.onSelectionChanged = onSelectionChanged
         vc.onFilter = onFilter
         vc.onNearEnd = onNearEnd
+        vc.moreAfter = moreAfter
         vc.appendRows(rows)
         vc.onClose = { [weak vc] in
             if let vc = vc { onCloseAt?(vc.index) }
@@ -222,6 +226,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     var onFilter: ((ViewerFilter) -> Void)?
     /// Asks the grid behind for its next page when the viewer nears the last loaded image (#78).
     var onNearEnd: (() -> Void)?
+    var moreAfter = false
     /// True while the pager is mid-swipe or mid-animation: setViewControllers then aborts the app (crash 2026-11-09).
     private var pagerBusy = false
     private var clearSelButton: UIButton!
@@ -1428,7 +1433,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         let next = g.location(in: view).x > view.bounds.midX ? index + 1 : index - 1
         guard next >= 0, next < rows.count else {
             if next >= rows.count { onNearEnd?() }   // the grid may still have pages to load
-            toast(next < 0 ? "First image" : "Last image")
+            toast(next < 0 ? "First image" : (moreAfter ? "Loading more..." : "Last image"))
             return
         }
         if playing { setPlaying(false) }
