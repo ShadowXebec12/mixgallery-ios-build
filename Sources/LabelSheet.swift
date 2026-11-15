@@ -418,7 +418,7 @@ struct TabbedLabelSheet: View {
     private var onThisFile: some View {
         if !current.isEmpty && !swapMode && query.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                header(current.count == 1 ? "On this file" : "On this file (\(current.count))")
+                header("Already on")
                 chips(current.sorted {
                     (groups.chipRank($0) ?? Int.max, $0) < (groups.chipRank($1) ?? Int.max, $1)
                 })

@@ -26,8 +26,8 @@ struct BadgeSettingsView: View {
                         Text(l)
                         Spacer()
                         Menu {
-                            ForEach(Prefs.badgeColors, id: \.name) { c in
-                                Button(c.name) { Prefs.setLabelBadgeColor(l, c.name); colors = Prefs.labelBadgeColors }
+                            ForEach(Prefs.badgeColors.map { $0.name }, id: \.self) { name in
+                                Button(name) { Prefs.setLabelBadgeColor(l, name); colors = Prefs.labelBadgeColors }
                             }
                         } label: { Text(colors[l] ?? "White").font(.footnote) }
                     }
