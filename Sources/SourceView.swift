@@ -1796,8 +1796,11 @@ func gridFetch(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
     var (rows, total) = try await fetchPage(s, page)
     guard let key = labelSortKey(s.filter.sort) else { return (rows, total) }
     let cat = LabelCatalog.shared
+    let lg = LabelGroups.shared
+    await lg.loadFile()
     for i in rows.indices {
-        let ls = rows[i].labels.filter { key == "metalabel" ? cat.isMeta($0) : !cat.isMeta($0) }
+        // #84: pose sort headers use only Pose / Framing / Secondary pose labels
+        let ls = rows[i].labels.filter { key == "metalabel" ? cat.isMeta($0) : lg.isPose($0) }
         rows[i].album = ls.first ?? "No label"
     }
     return (rows, total)

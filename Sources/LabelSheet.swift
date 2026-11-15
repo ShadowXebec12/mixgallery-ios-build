@@ -190,6 +190,12 @@ final class LabelGroups: ObservableObject {
 
     func group(of label: String) -> String? { groupOf[label.lowercased()] }
 
+    /// Pose / Framing / Secondary pose (subgroups included), from label_groups.txt
+    func isPose(_ label: String) -> Bool {
+        let g = (group(of: label) ?? "").components(separatedBy: " / ")[0]
+        return g == "Pose" || g == "Framing" || g == "Secondary pose"
+    }
+
     /// the chip group a label belongs to (most specific match: "Model / Request type" before "Model")
     private func chipIndex(_ label: String) -> Int? {
         guard let g = group(of: label) else { return nil }
