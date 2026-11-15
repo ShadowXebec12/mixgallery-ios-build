@@ -482,12 +482,11 @@ struct TabbedLabelSheet: View {
                 .buttonStyle(.plain)
                 .contextMenu {
                     // style labels: a little badge over grid tiles instead of a name (#81, like HashPhotos' "P")
-                    if (groups.group(of: l) ?? "").hasPrefix("Style") {
-                        Button {
-                            badgeText = Prefs.labelBadges[l.lowercased()] ?? ""
-                            badgeFor = l
-                        } label: { Label("Set grid badge...", systemImage: "character.square") }
-                    }
+                    // #84: any label can have a badge (colors: Settings > Label badges)
+                    Button {
+                        badgeText = Prefs.labelBadges[l.lowercased()] ?? ""
+                        badgeFor = l
+                    } label: { Label("Set grid badge...", systemImage: "character.square") }
                 }
                 .accessibilityIdentifier("labelsheet-" + l)
             }

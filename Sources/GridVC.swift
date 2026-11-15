@@ -284,7 +284,9 @@ final class ThumbCell: UICollectionViewCell {
         layoutCaption()
     }
 
-    func setBadges(_ texts: [String]) {
+    func setBadges(_ texts: [String], color: (bg: UIColor, fg: UIColor)? = nil) {
+        badge.backgroundColor = color?.bg ?? UIColor(white: 0.92, alpha: 0.9)
+        badge.textColor = color?.fg ?? .black
         let t = texts.reduce(into: [String]()) { a, x in if !a.contains(x) { a.append(x) } }.joined(separator: " ")
         badge.text = t
         badge.isHidden = t.isEmpty
@@ -809,7 +811,9 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         // labels never show together with the tile buttons (they would overlap). Only Pose /
         // Secondary pose / Framing labels are names (#81); others with a badge show as that badge
         cell.setCaption(showCaptions && !tileButtons ? Self.captionLabels(r.labels).joined(separator: ", ") : nil)
-        cell.setBadges(r.labels.compactMap { badges[$0.lowercased()] })
+        let badged = r.labels.filter { badges[$0.lowercased()] != nil }
+        cell.setBadges(badged.compactMap { badges[$0.lowercased()] },
+                       color: badged.first.map { Prefs.badgeColor($0) })
         cell.setBorder(borderMode == "off" ? nil
                        : BorderPrefs.color(labels: r.labels, band: i < bands.count ? bands[i] : nil,
                                            mode: borderMode, rules: borderRules),

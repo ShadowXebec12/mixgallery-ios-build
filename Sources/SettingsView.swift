@@ -77,6 +77,8 @@ struct SettingsView: View {
                     Toggle("Buttons over images", isOn: $tileButtons)
                     NavigationLink("Grid borders") { BorderSettingsView() }
                         .accessibilityIdentifier("settings-borders")
+                    NavigationLink("Label badges (\(Prefs.labelBadges.count))") { BadgeSettingsView() }
+                        .accessibilityIdentifier("settings-badges")
                     Picker("Selection bar", selection: $selectionBarStyle) {
                         Text("Icon pill (HashPhotos)").tag("pill")
                         Text("Classic buttons").tag("classic")

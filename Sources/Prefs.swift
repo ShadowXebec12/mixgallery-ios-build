@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 extension Notification.Name {
     /// userInfo["paths"]: [String] of images that just received a real (non-meta) label.
@@ -113,6 +114,30 @@ enum Prefs {
         let t = text.trimmingCharacters(in: .whitespaces)
         if t.isEmpty { d[label.lowercased()] = nil } else { d[label.lowercased()] = String(t.prefix(3)) }
         UserDefaults.standard.set(d, forKey: "labelBadges")
+        if t.isEmpty { setLabelBadgeColor(label, nil) }
+    }
+    /// #84: badge background per label (a name from badgeColors), label lowercased -> color name
+    static var labelBadgeColors: [String: String] {
+        (UserDefaults.standard.dictionary(forKey: "labelBadgeColors") as? [String: String]) ?? [:]
+    }
+    static func setLabelBadgeColor(_ label: String, _ color: String?) {
+        var d = labelBadgeColors
+        d[label.lowercased()] = color
+        UserDefaults.standard.set(d, forKey: "labelBadgeColors")
+    }
+    static let badgeColors: [(name: String, bg: UIColor, fg: UIColor)] = [
+        ("White", UIColor(white: 0.92, alpha: 0.9), .black),
+        ("Yellow", UIColor(red: 0.98, green: 0.78, blue: 0.20, alpha: 0.95), .black),
+        ("Red", UIColor(red: 0.89, green: 0.29, blue: 0.29, alpha: 0.95), .white),
+        ("Blue", UIColor(red: 0.22, green: 0.54, blue: 0.87, alpha: 0.95), .white),
+        ("Green", UIColor(red: 0.39, green: 0.60, blue: 0.13, alpha: 0.95), .white),
+        ("Purple", UIColor(red: 0.50, green: 0.47, blue: 0.87, alpha: 0.95), .white),
+        ("Pink", UIColor(red: 0.83, green: 0.33, blue: 0.49, alpha: 0.95), .white),
+    ]
+    static func badgeColor(_ label: String) -> (bg: UIColor, fg: UIColor) {
+        let n = labelBadgeColors[label.lowercased()] ?? "White"
+        let c = badgeColors.first { $0.name == n } ?? badgeColors[0]
+        return (c.bg, c.fg)
     }
     /// The quick tags shown as buttons in the viewer, in the fixed list's order (at most five).
     static var quickTagKeys: [String] {
