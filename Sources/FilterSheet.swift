@@ -303,8 +303,21 @@ struct FilterSheet: View {
                         .font(.footnote)
                         .accessibilityIdentifier("filter-exclude-inpaint")
                     }
-                    chipCloud(sectionNames(tab).map { labelChip($0) },
-                              empty: loading ? "Loading..." : "None of these in this view")
+                    // #84: labels present in this view first (most used first), then the rest
+                    let names = sectionNames(tab)
+                    let c = labelCounts
+                    let here = sorted(names.filter { (c[$0] ?? 0) > 0 || draft.include.contains($0) || draft.exclude.contains($0) })
+                    let hereSet = Set(here)
+                    let rest = names.filter { !hereSet.contains($0) }
+                    if !here.isEmpty && !rest.isEmpty {
+                        Text("In this view").font(.caption).foregroundColor(.secondary)
+                    }
+                    chipCloud(here.map { labelChip($0) },
+                              empty: loading ? "Loading..." : (rest.isEmpty ? "None of these in this view" : ""))
+                    if !rest.isEmpty {
+                        Text("Not in this view").font(.caption).foregroundColor(.secondary)
+                        chipCloud(rest.map { labelChip($0) }, empty: "")
+                    }
                 }
     }
 
@@ -397,6 +410,14 @@ struct FilterSheet: View {
         .contextMenu {
             if let k = c.hideKind {
                 Button { Task { await hideStore.hide(k, c.title) } } label: { Label("Hide everywhere", systemImage: "eye.slash") }
+                if k == "label" && c.state != 2 {
+                    // #84: hide only in this view (an exclude in this view's filter)
+                    Button {
+                        draft.include.removeAll { $0 == c.title }
+                        draft.styles.removeAll { $0 == c.title }
+                        draft.exclude.append(c.title)
+                    } label: { Label("Hide in this view only", systemImage: "eye.slash.circle") }
+                }
             }
         }
     }
