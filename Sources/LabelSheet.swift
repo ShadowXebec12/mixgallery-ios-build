@@ -310,7 +310,8 @@ struct TabbedLabelSheet: View {
                 .padding(.horizontal, 12)
                 .accessibilityIdentifier("labelsheet-mode")
                 .onChange(of: swapMode) { on in
-                    if on { tab = "Pose" } else { swapRemove = [] }
+                    // #84: Swap opens on Recent so pinned / recent combos are right there
+                    if on { tab = "Recent" } else { swapRemove = [] }
                 }
                 if swapMode { swapSection }
                 LabelSearchBar(text: $query, prompt: "Search all labels")
@@ -330,6 +331,7 @@ struct TabbedLabelSheet: View {
                     comboRow
                 }
                 ScrollView {
+                    onThisFile
                     if !query.isEmpty {
                         chips(groups.tabs.flatMap { $0.1 }.reduce(into: [String]()) { a, l in if !a.contains(l) { a.append(l) } }
                             .filter { LabelMatch.matches($0, query) })
@@ -371,7 +373,7 @@ struct TabbedLabelSheet: View {
             await combos.load()
         }
         .sheet(isPresented: $showCombos) {
-            ComboSheet { labels in labels.forEach { staged.insert($0) } }
+            ComboSheet { labels in applyCombo(labels, toggle: false) }
         }
         .alert("Grid badge", isPresented: Binding(get: { badgeFor != nil }, set: { if !$0 { badgeFor = nil } })) {
             TextField("1 to 3 letters, empty = none", text: $badgeText)
@@ -396,6 +398,35 @@ struct TabbedLabelSheet: View {
         } message: { Text(comboPicks.joined(separator: " + ")) }
     }
 
+    /// Stage a combo (toggle = it is fully on, so take it off). In Swap pose mode a combo
+    /// swaps: the images' pose labels that are not in the combo get marked for removal (#84).
+    private func applyCombo(_ labels: [String], toggle: Bool) {
+        if toggle {
+            labels.forEach { staged.remove($0) }
+            if swapMode { swapRemove = [] }
+            return
+        }
+        labels.forEach { staged.insert($0) }
+        if swapMode && labels.contains(where: isPoseLabel) {
+            let keep = Set(labels)
+            swapRemove = Set(currentPoses.filter { !keep.contains($0) })
+        }
+    }
+
+    /// #84: the labels already on this file, at the top of the sheet; tap = take it off
+    @ViewBuilder
+    private var onThisFile: some View {
+        if !current.isEmpty && !swapMode && query.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                header(current.count == 1 ? "On this file" : "On this file (\(current.count))")
+                chips(current.sorted {
+                    (groups.chipRank($0) ?? Int.max, $0) < (groups.chipRank($1) ?? Int.max, $1)
+                })
+            }
+            .padding(.bottom, 4)
+        }
+    }
+
     /// labels a new combo is made of: the ones picked in this sheet, else everything on
     private var comboPicks: [String] {
         let adds = staged.subtracting(current)
@@ -410,7 +441,7 @@ struct TabbedLabelSheet: View {
                 ForEach(combos.combos.prefix(3)) { c in
                     let allOn = c.labels.allSatisfy { staged.contains($0) }
                     Button {
-                        if allOn { c.labels.forEach { staged.remove($0) } } else { c.labels.forEach { staged.insert($0) } }
+                        applyCombo(c.labels, toggle: allOn)
                     } label: {
                         Text(c.name).font(.footnote.weight(.medium)).lineLimit(1)
                             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -534,7 +565,7 @@ struct TabbedLabelSheet: View {
     private func recentRow(_ labels: [String], _ t: Date?) -> some View {
         let allOn = labels.allSatisfy { staged.contains($0) }
         return Button {
-            if allOn { labels.forEach { staged.remove($0) } } else { labels.forEach { staged.insert($0) } }
+            applyCombo(labels, toggle: allOn)
         } label: {
             HStack(spacing: 8) {
                 if LabelHistory.isPinned(labels) { Image(systemName: "pin.fill").font(.caption).foregroundColor(.orange) }
