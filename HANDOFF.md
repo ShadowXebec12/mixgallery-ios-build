@@ -8,6 +8,18 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-14 - Issue #84 round (branch fix/84-filters-labels 8c82b6d, IPA 8c82b6d, CI run 43664048104)
+Plain summary: filters, label sheet, badges, WD captions, Set as template and grid/viewer bug fixes from #84, all on one branch, one commit per feature.
+- Filters: button only (no bottom swipe-up); label tabs split "In this view" (by count) / "Not in this view"; chip hold > "Hide in this view only".
+- Label sheet: "Already on" row; Swap opens on Recent; a combo in Swap marks the other pose labels for removal. Labels pill hold menu: pinned combos.
+- Grid long press: up to 8 entries, Settings > Grid > Long press labels first (toggle on that image).
+- Settings > Label badges: any label, 1-3 letters + color (Prefs.labelBadgeColors); grid badge uses the first badged label's color.
+- WD tagger names: server /xalbum rows carry wd=1; tile caption yellow at the top (Row.wd).
+- Set as template: viewer ... > Generate > Set as template (5 presets) -> /chargen savetemplate_from_image (gallery allowlist).
+- Fixes: path list dropped on sort change (wrong thumbs); no jump-to-top when the first image is removed, anchor kept when images leave; viewer labels update grid captions + hide-after-label; "Loading more..." instead of false Last image; poselabel sort/headers only Pose/Framing/Secondary (WD rows keep their names); batchLabel uses the selection at tap time (long-press label sent nothing - found by the UI test).
+- Verified: 8 XCUITests (Tests/UITests/Issue84UITests.swift, mock server with fake images, "[uitest84]" in a commit runs only these) all pass with screenshots; live 8899 wd flag + poselabel sort checked. NOT checked on a phone.
+- Not done: refresh crash (no repro), stale labels purge, auto-hiding up/down scroll buttons, template picker in the Generate sheet. Old IPA `past versions\MixGallery 0.9 a6a03e2.ipa`. Build repo private.
+
 ## 2026-11-11 - Batch PC clip / label send every selected image (abf1ada, no IPA yet)
 Plain summary: a selection running onto grid pages not loaded yet sent only the loaded rows (39 of 60).
 `GridModel.fill(_:)` loads those pages first; batchLabel and batchPcClip await it. Not compiled; sent to the thumb session for its IPA.
