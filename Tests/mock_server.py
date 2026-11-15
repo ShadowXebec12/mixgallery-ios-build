@@ -24,7 +24,7 @@ UNLABELED = {"paizuri": ["/mock/unl/unl%03d.png" % i for i in range(8)],
 V3_ALBUMS = [("v3 solo", "v3s", 120), ("v3 pair", "v3p", 120)]
 POSE_LABELS = ["oral", "average", "best riz style"]
 META_LABELS = ["added to collection", "0 immich favorites"]
-ALL_LABELS = POSE_LABELS + META_LABELS + ["V5", "shoota"]
+ALL_LABELS = POSE_LABELS + META_LABELS + ["V5", "shoota", "doggystyle", "cowgirl", "lower body", "close up", "from behind"]
 CHARS = ["doll (one piece)", "yae miko", "tsukumo yuki"]
 MIXES = [
     ("U0UGJK", 900, "scia riz aroma nyan mix best", "chunk"),
@@ -527,6 +527,19 @@ class H(BaseHTTPRequestHandler):
             body = json.loads(raw.decode("utf-8")) if raw and raw[:1] in (b"{", b"[") else None
         except Exception:
             body = None
+        if u.path == "/thumbs":
+            # batch thumbs: per path a 4-byte big-endian length, then that PNG (same as the live server)
+            out = bytearray()
+            for p in (body or {}).get("p") or []:
+                name = p.rsplit("/", 1)[-1]
+                try:
+                    i = int(name[3:6])
+                except ValueError:
+                    i = 0
+                w, h = (180, 120) if i % 5 == 0 else (120, 180)
+                img = png(w, h, (i % 36) / 36.0)
+                out += struct.pack(">I", len(img)) + img
+            return self._send(200, bytes(out), "application/octet-stream")
         b = body if isinstance(body, dict) else {}
         resp = {"ok": True}
         with LOCK:

@@ -1515,7 +1515,11 @@ struct GridScreen: View {
         let want = selected
         Task { @MainActor in
             await model.fill(want)
-            let paths = selectedRows.map { $0.p }
+            // #84: the images picked when this was tapped (grid long press restores the old
+            // selection right after the call, so reading `selected` here found nothing)
+            let paths = want.sorted().compactMap { i in
+                i < model.rows.count && !model.rows[i].isBlank ? model.rows[i].p : nil
+            }
             guard !paths.isEmpty else { show("Nothing selected"); return }
             show(title + ": \(paths.count)...")
             var done: [String] = []

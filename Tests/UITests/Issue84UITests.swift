@@ -196,7 +196,7 @@ final class Issue84UITests: XCTestCase {
         field.typeText("O")
         app.alerts.buttons["Save"].tap()
         need(text("oral"), "oral in badge list")
-        app.buttons["White"].firstMatch.tap()
+        app.buttons["White"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         if app.buttons["Yellow"].waitForExistence(timeout: 5) { app.buttons["Yellow"].tap() }
         shot("e1 badge settings")
         app.navigationBars.buttons.firstMatch.tap()      // back to Settings
@@ -212,7 +212,7 @@ final class Issue84UITests: XCTestCase {
         tab.tap()
         sleep(3)
         shot("f1 unlabeled tab")
-        let album = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'mock unlabeled'")).firstMatch
+        let album = app.staticTexts["Best riz"]
         if album.waitForExistence(timeout: 10) { album.tap() }
         need(grid.cells.firstMatch, "unlabeled grid")
         sleep(2)
