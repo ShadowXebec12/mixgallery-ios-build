@@ -278,9 +278,13 @@ final class ThumbCell: UICollectionViewCell {
         onCopy = nil
     }
 
-    func setCaption(_ text: String?) {
+    /// wd = WD tagger / filename guesses (#84): yellow text at the top, so they never look like DOpus labels
+    private var captionTop = false
+    func setCaption(_ text: String?, wd: Bool = false) {
         caption.text = text.map { " " + $0 }
         caption.isHidden = (text ?? "").isEmpty
+        caption.textColor = wd ? UIColor(red: 1, green: 0.84, blue: 0.25, alpha: 1) : .white
+        captionTop = wd
         layoutCaption()
     }
 
@@ -301,7 +305,8 @@ final class ThumbCell: UICollectionViewCell {
         guard !caption.isHidden else { return }
         let w = contentView.bounds.width
         let h = min(caption.sizeThatFits(CGSize(width: w, height: 60)).height + 2, 40)
-        caption.frame = CGRect(x: 0, y: contentView.bounds.height - h, width: w, height: h)
+        caption.frame = CGRect(x: 0, y: captionTop ? 0 : contentView.bounds.height - h, width: w, height: h)
+        if captionTop && !badge.isHidden { badge.frame.origin.y = h + 2 }   // badge sits under a top caption
     }
 
     override func layoutSubviews() {
@@ -810,10 +815,12 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         cell.setNoPose(r.nopose)
         // labels never show together with the tile buttons (they would overlap). Only Pose /
         // Secondary pose / Framing labels are names (#81); others with a badge show as that badge
-        cell.setCaption(showCaptions && !tileButtons ? Self.captionLabels(r.labels).joined(separator: ", ") : nil)
         let badged = r.labels.filter { badges[$0.lowercased()] != nil }
         cell.setBadges(badged.compactMap { badges[$0.lowercased()] },
                        color: badged.first.map { Prefs.badgeColor($0) })
+        cell.setCaption(showCaptions && !tileButtons
+                        ? (r.wd ? r.labels : Self.captionLabels(r.labels)).joined(separator: ", ") : nil,
+                        wd: r.wd)
         cell.setBorder(borderMode == "off" ? nil
                        : BorderPrefs.color(labels: r.labels, band: i < bands.count ? bands[i] : nil,
                                            mode: borderMode, rules: borderRules),

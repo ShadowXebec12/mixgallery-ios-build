@@ -27,11 +27,13 @@ struct Row: Decodable, Identifiable, Hashable {
     var album: String?
     /// image of a mix that is not in any pose dir (mix view extras)
     var nopose = false
+    /// #84: `labels` are WD tagger / filename pose guesses (Unlabeled albums), not DOpus labels
+    var wd = false
     var id: String { p }
     /// A grid slot whose row has not been fetched yet (GridModel random access): empty path.
     var isBlank: Bool { p.isEmpty }
 
-    enum K: String, CodingKey { case p, n, s, h, pid, mid, stars, d, labels, fz, album, pid3, nopose }
+    enum K: String, CodingKey { case p, n, s, h, pid, mid, stars, d, labels, fz, album, pid3, nopose, wd }
 
     /// A bare image path (mix samples, wiki tag samples): the name is the last path component.
     init(path: String) {
@@ -55,6 +57,7 @@ struct Row: Decodable, Identifiable, Hashable {
         fz = (try? c.decode(String.self, forKey: .fz)) ?? (try? c.decode(String.self, forKey: .pid3))
         album = try? c.decode(String.self, forKey: .album)
         nopose = ((try? c.decode(Int.self, forKey: .nopose)) ?? 0) == 1
+        wd = ((try? c.decode(Int.self, forKey: .wd)) ?? 0) == 1
     }
 }
 
