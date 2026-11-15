@@ -1084,10 +1084,18 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         guard has(i) else { return nil }
         let r = rows[i]
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            // Settings > Order > Grid long press menu: the first 6 switched-on entries.
+            // #84: up to 8 entries. Labels picked in Settings > Grid > Long press labels come first
+            // (tap toggles the label on this image), then Settings > Order > Grid long press menu.
             var items: [UIAction] = []
+            let have = Set(r.labels.map { $0.lowercased() })
+            for l in Prefs.gridMenuLabels.prefix(8) {
+                let on = !r.wd && have.contains(l.lowercased())
+                items.append(UIAction(title: l, image: UIImage(systemName: on ? "checkmark" : "tag")) { _ in
+                    self?.onMenuAction?((on ? "unlabel:" : "label:") + l, i)
+                })
+            }
             for id in OrderList.gridMenu.visible {
-                if items.count >= 6 { break }
+                if items.count >= 8 { break }
                 let name = OrderList.gridMenu.name(id)
                 switch id {
                 case "select":

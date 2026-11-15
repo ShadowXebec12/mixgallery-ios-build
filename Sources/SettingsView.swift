@@ -23,6 +23,7 @@ struct SettingsView: View {
     @AppStorage("viewerQuickTags") private var viewerQuickTags = true
     @AppStorage("viewerQuickTagKeys") private var quickTagKeys = Prefs.defaultQuickTagKeys
     @AppStorage("viewerLabelButtons") private var labelButtons = ""
+    @AppStorage("gridMenuLabels") private var gridMenuLabels = ""
     @AppStorage("permaExcludeLabels") private var permaExclude = ""
     @AppStorage("viewerAdvanceRate") private var advanceRate = false
     @AppStorage("viewerAdvanceFav") private var advanceFav = false
@@ -79,6 +80,11 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-borders")
                     NavigationLink("Label badges (\(Prefs.labelBadges.count))") { BadgeSettingsView() }
                         .accessibilityIdentifier("settings-badges")
+                    NavigationLink("Long press labels (\(Prefs.splitList(gridMenuLabels, "\n").count) of 8)") {
+                        LabelButtonChooser(saved: $gridMenuLabels, title: "Long press labels",
+                                           pickedHeader: "Shown when you hold an image (max 8)")
+                    }
+                    .accessibilityIdentifier("settings-gridmenulabels")
                     Picker("Selection bar", selection: $selectionBarStyle) {
                         Text("Icon pill (HashPhotos)").tag("pill")
                         Text("Classic buttons").tag("classic")

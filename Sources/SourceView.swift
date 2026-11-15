@@ -1325,6 +1325,13 @@ struct GridScreen: View {
         }
         let keep = selected
         selected = [i]
+        if id.hasPrefix("label:") || id.hasPrefix("unlabel:") {
+            // #84 long-press label (Settings > Grid > Long press labels)
+            let add = id.hasPrefix("label:")
+            batchLabel(String(id.dropFirst(add ? 6 : 8)), add ? "add" : "remove")
+            selected = keep
+            return
+        }
         switch id {
         case "fav": batchFav(!RatingsStore.shared.isFav(model.rows[i].p, v3: source.v3))
         case "rate5": batchRate(5)

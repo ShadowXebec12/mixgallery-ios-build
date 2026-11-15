@@ -149,6 +149,10 @@ enum Prefs {
         splitList(UserDefaults.standard.string(forKey: "permaExcludeLabels") ?? "", "\n")
     }
     /// Labels shown as add / remove buttons in the viewer (one per line in the saved text).
+    /// #84: labels at the top of the grid long-press menu (Settings > Grid > Long press labels), at most 8
+    static var gridMenuLabels: [String] {
+        Array(splitList(UserDefaults.standard.string(forKey: "gridMenuLabels") ?? "", "\n").prefix(8))
+    }
     static var labelButtons: [String] {
         splitList(UserDefaults.standard.string(forKey: "viewerLabelButtons") ?? "", "\n")
     }
