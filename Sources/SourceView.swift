@@ -424,7 +424,7 @@ struct SourceView: View {
             GridScreen(source: source, shape: shape, columns: columns, tileButtons: tileButtons, showCount: showCount,
                        captions: tileCaptions,
                        selecting: $selecting, autoplay: $autoplay, onViewerFilter: applyViewerFilter,
-                       onSwipeUp: { if source.supportsFilters { showFilters = true } })
+                       onSwipeUp: nil)  // #84: Filters opens from its button only
                 // Identity deliberately ignores the sort: a sort change must not tear the grid
                 // down and refetch from an empty screen, it re-orders what is already loaded.
                 .id(source.identityIgnoringSort)

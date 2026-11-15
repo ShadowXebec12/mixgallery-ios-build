@@ -1117,6 +1117,7 @@ extension GridVC: UIGestureRecognizerDelegate {
             return abs(v.x) > abs(v.y) * 1.2 && index(at: pan.location(in: cv)) != nil
         }
         guard g === swipeUpRecognizer else { return true }
+        guard onSwipeUp != nil else { return false }
         let y = g.location(in: view).y
         return y >= view.bounds.height - swipeUpZone
     }
