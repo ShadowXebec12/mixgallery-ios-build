@@ -692,9 +692,13 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             self.renderMeta()
             let n = targets.count == 1 ? "" : " on \(targets.count) images"
             self.toast(bad == 0 ? "Labels saved" + n : "\(bad) image(s) queued to retry")
+            // #84: always tell the grid (captions update, Hide after labeling applies to meta labels
+            // too); "real" says whether a non-meta label was added (Unlabeled views drop only those)
             let real = adds.filter { !LabelCatalog.shared.isMeta($0) }
-            if !real.isEmpty {
-                NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": paths])
+            if !adds.isEmpty || !removes.isEmpty {
+                NotificationCenter.default.post(name: .imagesLabeled, object: nil,
+                                                userInfo: ["paths": paths, "real": !real.isEmpty,
+                                                           "adds": adds, "removes": Array(removes)])
             }
             if targets.count > 1 && bad == 0 && Prefs.clearSelAfterLabel {
                 self.selected.removeAll()

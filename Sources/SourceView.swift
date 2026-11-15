@@ -953,7 +953,13 @@ struct GridScreen: View {
             // Unlabeled / untagged views drop images that got a real label; Filters > "Hide after
             // labeling" drops any image that got any label, in every view
             let real = (n.userInfo?["real"] as? Bool) ?? true
-            guard (source.hidesLabeled && real) || Prefs.hideAfterLabel,
+            // #84: labels changed in the single viewer show on the grid tiles right away
+            if let ps = n.userInfo?["paths"] as? [String] {
+                if let a = n.userInfo?["adds"] as? [String], !a.isEmpty { model.updateLabels(paths: Set(ps), labels: a, add: true) }
+                if let r = n.userInfo?["removes"] as? [String], !r.isEmpty { model.updateLabels(paths: Set(ps), labels: r, add: false) }
+            }
+            let anyAdd = (n.userInfo?["adds"] as? [String]).map { !$0.isEmpty } ?? true
+            guard (source.hidesLabeled && real) || (Prefs.hideAfterLabel && anyAdd),
                   let ps = n.userInfo?["paths"] as? [String] else { return }
             pendingRemoval.formUnion(ps)
             if opened == nil { flushRemovals() }      // while the viewer is open, wait until it closes
