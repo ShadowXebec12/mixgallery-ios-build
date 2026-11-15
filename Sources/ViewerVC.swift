@@ -1242,8 +1242,34 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             gens.append(UIAction(title: "Again: " + last.summary, image: UIImage(systemName: "repeat")) { [weak self] _ in self?.genLast() })
         }
         gens.append(UIAction(title: "Generate with options...", image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in self?.showGenSheet() })
+        // #84 Set as template: saved in char gen as "<char> <seed>"; a gen job loads it with template=<name>
+        let presets: [(String, String)] = [
+            ("mix", "Char + mix"),
+            ("mix_settings", "Char + mix + settings"),
+            ("full", "+ clothes, background, lips/glasses"),
+            ("mix_settings_vibe", "Char + mix + settings + vibe"),
+            ("full_vibe", "+ clothes, bg, lips/glasses + vibe"),
+        ]
+        gens.append(UIMenu(title: "Set as template", image: UIImage(systemName: "square.on.square.dashed"),
+                           children: presets.map { key, title in
+            UIAction(title: title) { [weak self] _ in self?.saveTemplate(key) }
+        }))
         elements.append(UIMenu(title: "Generate", options: .displayInline, children: gens))
         return UIMenu(children: elements)
+    }
+
+    /// #84: save this image as a char gen template (preset = which parts it carries)
+    private func saveTemplate(_ preset: String) {
+        guard let r = currentRow else { return }
+        Task { @MainActor [weak self] in
+            do {
+                let d = try await Chargen.send("savetemplate_from_image", ["path": r.p, "preset": preset])
+                let name = (d["name"] as? String) ?? ""
+                self?.toast(name.isEmpty ? "Template saved" : "Template saved: " + name)
+            } catch {
+                self?.toast("Template not saved: " + error.localizedDescription)
+            }
+        }
     }
 
     private func presentSheet(_ host: UIViewController, large: Bool) {
