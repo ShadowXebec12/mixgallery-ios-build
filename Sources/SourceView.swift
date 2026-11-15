@@ -261,6 +261,10 @@ final class GridModel: ObservableObject {
         want = nil
         skip = []
         skipPaths = []
+        // #84 wrong thumbs after a sort change: the old order's path list kept feeding blank tiles
+        // until page 0 of the new order landed. Drop it now.
+        dropPaths()
+        pathTries = 0
         loading = true      // set now: a near-end scroll before the Task starts would append page 0 again (#6)
         Task { await firstPage() }
     }

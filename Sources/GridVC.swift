@@ -743,7 +743,10 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         if sparse && !regroup && !groupByAlbum && old > 0 && items == oldItems && new.count == old {
             // every slot is already laid out: a page landed (or the order changed), so only the
             // tiles on screen need a look. No reloadData, the grid does not flash or jump.
-            let reordered = new[0].p != oldRows[0].p
+            // #84: only a real re-sort goes back to the top (the old first image is still in the
+            // list, somewhere else). A removed first image is not a re-sort.
+            let reordered = !oldRows[0].isBlank && new[0].p != oldRows[0].p
+                && new.contains(where: { $0.p == oldRows[0].p })
             for case let cell as ThumbCell in cv.visibleCells {
                 guard let p = cv.indexPath(for: cell) else { continue }
                 let i = flat(p)
@@ -762,11 +765,37 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             cv.performBatchUpdates({ self.cv.insertItems(at: paths) }, completion: nil)
         } else if regroup || items != oldItems || new.count != old || old == 0
                     || zip(new, oldRows).contains(where: { $0.p != $1.p }) {
+            // #84: images left the view (labeled + hidden): keep the tile you were looking at in the
+            // same spot on screen instead of letting everything above it pull the grid up
+            let anchor = (!regroup && old > 0 && new.count < old) ? scrollAnchor(oldRows) : nil
             cv.reloadData()
+            if let (path, dy) = anchor, let ni = new.firstIndex(where: { $0.p == path }) {
+                cv.layoutIfNeeded()
+                if let a = cv.layoutAttributesForItem(at: ip(ni)) {
+                    let maxY = max(-cv.adjustedContentInset.top,
+                                   cv.contentSize.height - cv.bounds.height + cv.adjustedContentInset.bottom)
+                    let y = min(maxY, max(-cv.adjustedContentInset.top, a.frame.minY - dy))
+                    cv.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+                }
+            }
         }
         tryRestore()
         lastLookFirst = -1
         DispatchQueue.main.async { [weak self] in self?.updateLookahead(force: true) }
+    }
+
+    /// The top-most visible loaded tile that is still in a row list, and how far it sits below the
+    /// top of the screen (for keeping it in place across a reload).
+    private func scrollAnchor(_ list: [Row]) -> (String, CGFloat)? {
+        let top = cv.contentOffset.y
+        let vis = cv.indexPathsForVisibleItems.sorted { ($0.section, $0.item) < ($1.section, $1.item) }
+        for p in vis {
+            let i = flat(p)
+            guard i >= 0, i < list.count, !list[i].isBlank, list[i].p != "",
+                  let a = cv.layoutAttributesForItem(at: p), a.frame.minY >= top - a.frame.height / 2 else { continue }
+            if rows.contains(where: { $0.p == list[i].p }) { return (list[i].p, a.frame.minY - top) }
+        }
+        return nil
     }
 
     /// After every page, see whether the image the user was last looking at has arrived. If the
