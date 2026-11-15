@@ -219,6 +219,29 @@ final class Issue84UITests: XCTestCase {
         shot("f2 wd captions yellow on top")
     }
 
+    /// Viewer ... > Set as template: the 5 presets are there; one sends savetemplate_from_image.
+    func test84h_SetAsTemplate() {
+        launch()
+        openAlbum()
+        grid.cells.element(boundBy: 0).tap()
+        need(el("viewer-more"), "viewer more button")
+        el("viewer-more").tap()
+        let menu = app.buttons["Set as template"]
+        var tries = 0
+        while !menu.isHittable && tries < 4 { app.swipeUp(); tries += 1 }
+        need(menu, "Set as template menu")
+        menu.tap()
+        need(app.buttons["Char + mix + settings + vibe"], "vibe preset")
+        shot("h1 template presets")
+        app.buttons["Char + mix + settings"].tap()
+        sleep(2)
+        let sent = posts("/chargen").compactMap { $0["json"] as? [String: Any] }
+        let mine = sent.first { ($0["cmd"] as? String) == "savetemplate_from_image" }
+        XCTAssertEqual((mine?["args"] as? [String: Any])?["preset"] as? String, "mix_settings", "preset sent: \(sent)")
+        XCTAssertEqual((mine?["args"] as? [String: Any])?["path"] as? String, "/mock/fro/fro000.png")
+        shot("h2 template saved toast")
+    }
+
     /// Sort change: tiles must not keep the previous order's thumbnails.
     func test84g_SortChangeThumbs() {
         launch(["columns=4"])
