@@ -84,6 +84,29 @@ def rows_for(slug, n):
 V45 = {name: rows_for(slug, n) for name, slug, n in ALBUMS}
 V3 = {name: rows_for(slug, n) for name, slug, n in V3_ALBUMS}
 
+# #84: label_groups.txt shape (GET /label_groups) and saved combos (GET/POST /label_combos)
+LABEL_GROUPS = [
+    {"name": "Pose", "labels": ["oral", "doggystyle", "cowgirl"]},
+    {"name": "Framing", "labels": ["lower body", "close up"]},
+    {"name": "Secondary pose", "labels": ["from behind"]},
+    {"name": "Style", "labels": ["best riz style"]},
+    {"name": "Other", "labels": ["average", "added to collection", "shoota"]},
+]
+COMBOS = {"groups": [], "combos": [{"name": "doggy low", "labels": ["doggystyle", "lower body"], "group": ""}]}
+# Unlabeled album (GET /xalbums, /xalbum): even rows only have WD tagger names (wd=1), odd rows a real label
+XALB = []
+for _i in range(40):
+    _p = "/mock/xal/xal%03d.png" % _i
+    XALB.append({"p": _p, "n": "xal%03d.png" % _i, "s": str(2000 + _i), "h": "hashxal%03d" % _i,
+                 "d": 1760000000 + _i * 60, "stars": 0, "c": [], "tags": ["reverse cowgirl" if _i % 4 else "prone bone"],
+                 "real": [] if _i % 2 == 0 else ["oral"]})
+
+
+def xal_row(r):
+    real = LABEL_EDITS.get(r["p"], r["real"])
+    return {"p": r["p"], "n": r["n"], "s": r["s"], "h": r["h"], "d": r["d"], "stars": STARS.get(r["p"], 0),
+            "labels": real or r["tags"], "wd": 0 if real else 1}
+
 
 def labels_of(r):
     return LABEL_EDITS.get(r["p"], r["labels"])
@@ -232,6 +255,29 @@ class H(BaseHTTPRequestHandler):
                 for k in FAVS:
                     FAVS[k].clear()
             return self._send(200, {"ok": True})
+
+        if route == "/label_groups":
+            return self._send(200, LABEL_GROUPS)
+        if route == "/label_combos":
+            with LOCK:
+                return self._send(200, COMBOS)
+        if route == "/xalbums":
+            return self._send(200, [{"pose": "mock unlabeled", "count": len(XALB), "sample": XALB[0]["p"],
+                                     "tab": "api", "sub": "Best riz"}])
+        if route == "/xtags":
+            cnt = {}
+            for r in XALB:
+                for t in r["tags"]:
+                    cnt[t] = cnt.get(t, 0) + 1
+            return self._send(200, {"tags": [{"tag": t, "count": c} for t, c in sorted(cnt.items())], "chars": []})
+        if route == "/xalbum":
+            rows = [xal_row(r) for r in XALB]
+            if q.get("paths"):
+                return self._send(200, {"total": len(rows), "paths": [r["p"] for r in rows]})
+            page = int(q.get("page", ["0"])[0] or 0)
+            per = int(q.get("per", ["200"])[0] or 200)
+            return self._send(200, {"pose": q.get("name", [""])[0], "total": len(rows), "page": page, "per": per,
+                                    "rows": rows[page * per:(page + 1) * per]})
 
         if route == "/appdata":
             doc = APPDATA.get((q.get("app", [""])[0], q.get("kind", [""])[0]))
@@ -506,6 +552,32 @@ class H(BaseHTTPRequestHandler):
                     cur.append(b.get("label"))
                 LABEL_EDITS[p] = cur
                 resp = {"ok": True, "queued": True, "labels": cur}
+            elif u.path == "/label_batch":
+                # #84 tests: labels change in memory only (no files, no DOpus)
+                changes, results = [], {}
+                for p in b.get("paths") or []:
+                    row = next((r for rs in list(V45.values()) + list(V3.values()) for r in rs if r["p"] == p), None)
+                    xr = next((r for r in XALB if r["p"] == p), None)
+                    base = row["labels"] if row else (xr["real"] if xr else [])
+                    cur = list(LABEL_EDITS.get(p, base))
+                    for l in b.get("labels") or []:
+                        if b.get("op") == "remove" and l in cur:
+                            cur.remove(l); changes.append([l, p])
+                        elif b.get("op") != "remove" and l not in cur:
+                            cur.append(l); changes.append([l, p])
+                    LABEL_EDITS[p] = cur
+                    results[p] = True
+                resp = {"ok": True, "results": results, "changes": changes, "reasons": {}}
+            elif u.path == "/imglabels_batch":
+                out = {}
+                for p in b.get("paths") or []:
+                    row = next((r for rs in V45.values() for r in rs if r["p"] == p), None)
+                    xr = next((r for r in XALB if r["p"] == p), None)
+                    out[p] = LABEL_EDITS.get(p, row["labels"] if row else (xr["real"] if xr else []))
+                resp = {"ok": True, "labels": out}
+            elif u.path == "/label_combos":
+                COMBOS.clear()
+                COMBOS.update(body if isinstance(body, dict) else {"groups": [], "combos": []})
             elif u.path in ("/quicktag_append", "/quicktag_remove"):
                 s = QUICK.setdefault(b.get("path", ""), set())
                 (s.add if u.path.endswith("append") else s.discard)(b.get("list", ""))

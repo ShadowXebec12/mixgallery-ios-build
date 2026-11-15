@@ -23,7 +23,7 @@ jobs:
           path: MixGallery.ipa
   uitest:
     # simulator tests cost macOS minutes: run them only when asked ("[uitest]" in the commit message, or manually)
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[uitest]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[uitest')
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -43,8 +43,13 @@ jobs:
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b || true
       - name: UI tests in the simulator
+        env:
+          MSG: ${{ github.event.head_commit.message }}
         run: |
-          xcodebuild test -project MixGallery.xcodeproj -scheme MixGallery -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath build-test -resultBundlePath TestResults.xcresult CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO > xcodebuild-test.log 2>&1 || true
+          # "[uitest84]" in the commit message runs only the issue #84 checks
+          ONLY=""
+          case "$MSG" in *"[uitest84]"*) ONLY="-only-testing:MixGalleryUITests/Issue84UITests" ;; esac
+          xcodebuild test $ONLY -project MixGallery.xcodeproj -scheme MixGallery -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath build-test -resultBundlePath TestResults.xcresult CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO > xcodebuild-test.log 2>&1 || true
           grep -E "Test Case .*(passed|failed)|error:|XCTAssert|missing:|Executed [0-9]+ tests|\*\* TEST" xcodebuild-test.log | tail -80
           grep -q "\*\* TEST SUCCEEDED \*\*" xcodebuild-test.log
       - name: Export screenshots and server log
