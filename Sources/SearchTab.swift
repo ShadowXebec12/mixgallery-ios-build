@@ -465,6 +465,11 @@ struct SearchTab: View {
             groupMenu("Male", "Male")
             groupMenu("Model", "Model")
             groupMenu("Request", "Model / Request type")
+            // #85: every other top-level group of label_groups.txt (Body, Style, Scene, Count, Inpaint, Workflow)
+            ForEach(labelGroups.fileOrder.filter { !$0.contains(" / ") && !["Pose", "Secondary pose", "Framing", "Male", "Model"].contains($0) },
+                    id: \.self) { g in
+                groupMenu(g, g)
+            }
             Button { facetSheet = "mix" } label: { facet("Mix ▾", on: terms.contains { $0.kind == "mix" }) }
                 .buttonStyle(.plain)
             Button { fav.toggle() } label: { facet(fav ? "♥" : "♡", on: fav) }
