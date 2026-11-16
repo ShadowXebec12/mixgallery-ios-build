@@ -159,14 +159,19 @@ struct FacetPickerSheet: View {
     let onDone: ([CountedName]) -> Void
     @State private var picked: [String]
     @State private var q = ""
-    @State private var az = false
+    /// 0 = most used, 1 = A-Z, 2 = the order of `list` (label groups: label_groups.txt order, the default there)
+    @State private var sort: Int
+    let fileOrder: Bool
     @Environment(\.dismiss) private var dismiss
 
     /// selected = lowercased ids already in the search, shown ticked
-    init(title: String, list: [CountedName], selected: Set<String>, onDone: @escaping ([CountedName]) -> Void) {
+    init(title: String, list: [CountedName], selected: Set<String>, fileOrder: Bool = false,
+         onDone: @escaping ([CountedName]) -> Void) {
         self.title = title
         self.list = list
         self.onDone = onDone
+        self.fileOrder = fileOrder
+        _sort = State(initialValue: fileOrder ? 2 : 0)
         _picked = State(initialValue: list.filter { selected.contains($0.id.lowercased()) }.map { $0.id })
     }
 
@@ -182,15 +187,20 @@ struct FacetPickerSheet: View {
 
     private var shown: [CountedName] {
         let base = list.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }
-        return az ? base.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } : base.sorted { $0.count > $1.count }
+        switch sort {
+        case 1: return base.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case 2: return base
+        default: return base.sorted { $0.count > $1.count }
+        }
     }
 
     var body: some View {
         NavigationStack {
             List {
-                Picker("Sort", selection: $az) {
-                    Text("Most used").tag(false)
-                    Text("A-Z").tag(true)
+                Picker("Sort", selection: $sort) {
+                    if fileOrder { Text("Your order").tag(2) }
+                    Text("Most used").tag(0)
+                    Text("A-Z").tag(1)
                 }
                 .pickerStyle(.segmented)
                 ForEach(shown) { c in
@@ -483,7 +493,7 @@ struct SearchTab: View {
             let group = String(id.dropFirst(6))
             let list = groupList(group)
             let low = Set(list.map { $0.name.lowercased() })
-            FacetPickerSheet(title: group, list: list, selected: selected("label", low)) { setFacet("label", low, $0) }
+            FacetPickerSheet(title: group, list: list, selected: selected("label", low), fileOrder: true) { setFacet("label", low, $0) }
         } else if id == "char" {
             FacetPickerSheet(title: "Characters", list: catalog.chars, selected: selected("char", nil)) { setFacet("char", nil, $0) }
         } else if id == "series" {
