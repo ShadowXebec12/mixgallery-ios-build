@@ -245,6 +245,7 @@ struct TabbedLabelSheet: View {
     /// Current ones start kept; tap = mark for removal.
     @State private var swapMode = false
     @State private var swapRemove: Set<String> = []
+    @State private var orderTick = 0
     @ObservedObject private var combos = ComboStore.shared
     @Environment(\.dismiss) private var dismiss
 
@@ -339,7 +340,7 @@ struct TabbedLabelSheet: View {
                         recent
                     } else {
                         VStack(alignment: .leading, spacing: 10) {
-                            chips(groups.ownLabels(tab))
+                            chips(groups.ownLabels(tab), orderKey: tab)
                             ForEach(groups.subs[tab] ?? [], id: \.0) { sg in
                                 subgroup(tab + "/" + sg.0, sg.0, sg.1)
                             }
@@ -466,32 +467,51 @@ struct TabbedLabelSheet: View {
         }
     }
 
-    private func chips(_ list: [String]) -> some View {
-        WrapLayout(spacing: 6) {
-            ForEach(list, id: \.self) { l in
-                let on = staged.contains(l)
-                Button {
-                    if on { staged.remove(l) } else { staged.insert(l) }
-                } label: {
-                    Text(on ? l + " ✓" : l)
-                        .font(.footnote.weight(.medium))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(on ? Color.blue : Color.white.opacity(0.12), in: Capsule())
-                        .foregroundColor(.white)
+    /// `orderKey` (a tab or "tab/subgroup"): the chips show in the order saved for it and can be
+    /// reordered by dragging one onto another (#85). nil (search results, Already on): fixed order.
+    private func chips(_ list: [String], orderKey: String? = nil) -> some View {
+        let _ = orderTick
+        let shown = orderKey.map { LabelOrder.apply(list, $0) } ?? list
+        return WrapLayout(spacing: 6) {
+            ForEach(shown, id: \.self) { l in
+                if let k = orderKey {
+                    chipButton(l)
+                        .draggable(l)
+                        .dropDestination(for: String.self) { items, _ in
+                            guard let from = items.first, from != l, shown.contains(from) else { return false }
+                            LabelOrder.move(from, onto: l, in: shown, key: k)
+                            orderTick += 1
+                            return true
+                        }
+                } else {
+                    chipButton(l)
                 }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    // style labels: a little badge over grid tiles instead of a name (#81, like HashPhotos' "P")
-                    // #84: any label can have a badge (colors: Settings > Label badges)
-                    Button {
-                        badgeText = Prefs.labelBadges[l.lowercased()] ?? ""
-                        badgeFor = l
-                    } label: { Label("Set grid badge...", systemImage: "character.square") }
-                }
-                .accessibilityIdentifier("labelsheet-" + l)
             }
         }
         .padding(.horizontal, 12)
+    }
+
+    private func chipButton(_ l: String) -> some View {
+        let on = staged.contains(l)
+        return Button {
+            if on { staged.remove(l) } else { staged.insert(l) }
+        } label: {
+            Text(on ? l + " ✓" : l)
+                .font(.footnote.weight(.medium))
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(on ? Color.blue : Color.white.opacity(0.12), in: Capsule())
+                .foregroundColor(.white)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            // style labels: a little badge over grid tiles instead of a name (#81, like HashPhotos' "P")
+            // #84: any label can have a badge (colors: Settings > Label badges)
+            Button {
+                badgeText = Prefs.labelBadges[l.lowercased()] ?? ""
+                badgeFor = l
+            } label: { Label("Set grid badge...", systemImage: "character.square") }
+        }
+        .accessibilityIdentifier("labelsheet-" + l)
     }
 
     /// collapsible subgroup; opens by itself when one of its labels is on
@@ -513,7 +533,7 @@ struct TabbedLabelSheet: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 12)
             .accessibilityIdentifier("labelsheet-sub-" + title)
-            if isOpen { chips(list) }
+            if isOpen { chips(list, orderKey: key) }
         }
     }
 
@@ -596,6 +616,37 @@ struct TabbedLabelSheet: View {
             } label: { Label("Save to combo group", systemImage: "square.stack.3d.up") }
         }
         .accessibilityIdentifier("labelsheet-recent-" + labels.joined(separator: "+"))
+    }
+}
+
+/// #85: the user's own order of the labels in a label sheet tab or subgroup (drag one chip onto
+/// another). Kept on the phone only; label_groups.txt is not changed. Labels added to a group later
+/// show after the saved ones.
+enum LabelOrder {
+    private static let key = "labelSheetOrder"
+
+    private static var all: [String: [String]] {
+        get { (UserDefaults.standard.dictionary(forKey: key) as? [String: [String]]) ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+
+    static func apply(_ list: [String], _ k: String) -> [String] {
+        guard let saved = all[k], !saved.isEmpty else { return list }
+        let have = Set(list)
+        let first = saved.filter { have.contains($0) }
+        let known = Set(first)
+        return first + list.filter { !known.contains($0) }
+    }
+
+    /// dragged forward: lands after the chip it was dropped on; dragged back: before it
+    static func move(_ from: String, onto to: String, in list: [String], key k: String) {
+        var l = list
+        guard let i = l.firstIndex(of: from), let j = l.firstIndex(of: to), i != j else { return }
+        l.remove(at: i)
+        l.insert(from, at: j)
+        var a = all
+        a[k] = l
+        all = a
     }
 }
 
