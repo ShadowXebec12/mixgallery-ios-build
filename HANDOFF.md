@@ -8,6 +8,16 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-16 - #85: search OR grouping, instant viewer chips, DOpus label sync (branch fix/85-search-chips-labels e1d64c8, IPA e1d64c8, CI run 43971707965)
+Plain summary: 2 characters + a mix now searches both characters; viewer chips come from one fast batch call; labels set in DOpus show in the app within a few seconds, no refresh.
+- Search (62442dd): OR used to join whatever chip sat before it, so "char A, mix, char B (OR)" was sent as A AND (mix OR B) = A + mix. `SearchTab.pullToKind` moves an OR term next to the last term of its own kind. Server was right all along (live: (A OR B) AND mix = 1797 = 1227 + 570).
+- Chips (e1d64c8): cause measured: `/prompt` 1.5-3.8 s per image seen for the first time (PNG read + char gen detectchar), and the first image's label chips waited for it too. `ViewerVC.prefetchChips` asks `/chips_batch` for the images around the current one (6 back, 18 ahead), `meta(for:)` uses it until the slow lookup lands. Label chips render as soon as the catalog is loaded.
+- Label sync (e1d64c8): new `LabelSync.swift` polls `/labelchanges` every 3 s; `GridModel.syncLabels` and `ViewerVC.applySync` take the server's list (Unlabeled albums: only real pose labels replace the WD guess). Images are not dropped from Unlabeled / Hide after labeling views by a DOpus label.
+- Server (gallery adc6183, LIVE 8899): `/chips_batch` 25 images 4-20 ms (first call after a restart ~0.9 s), characters equal to `/prompt` on 21 of 25 (other 4 only lack the series suffix until `/prompt` answers); `/labelchanges` journal tested on a throwaway log (add, remove, non-ASCII, partial line); label log read every 1 s (was 5 s).
+- NOT verified: a real DOpus label arriving in the app (no label was made between the restart and the check), anything on a phone.
+- IPA `ios apps\MixGallery\MixGallery.ipa` = e1d64c8; old one `past versions\MixGallery 0.9 8c82b6d.ipa`. Build repo private again.
+- Still open in #85: empty thumbs in search for images not in a pose dir, style / body label filters in Search. #86 untouched.
+
 ## 2026-11-14 - Issue #84 round (branch fix/84-filters-labels 8c82b6d, IPA 8c82b6d, CI run 43664048104)
 Plain summary: filters, label sheet, badges, WD captions, Set as template and grid/viewer bug fixes from #84, all on one branch, one commit per feature.
 - Filters: button only (no bottom swipe-up); label tabs split "In this view" (by count) / "Not in this view"; chip hold > "Hide in this view only".
