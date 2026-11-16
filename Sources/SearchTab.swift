@@ -757,6 +757,7 @@ struct SearchTab: View {
         if terms.isEmpty && t.op == "or" { t.op = "and" }
         terms.removeAll { $0.id == t.id }
         terms.append(t)
+        pullToKind(terms.count - 1)
         query = ""
         promptHits = []
         focused = false
@@ -773,8 +774,22 @@ struct SearchTab: View {
     private func setOp(_ i: Int, _ op: String) {
         guard i < terms.count else { return }
         terms[i].op = op
+        pullToKind(i)
         fixFirst()
         rebuild()
+    }
+
+    /// #85: OR joins terms of its own kind. "char A, mix, char B" with B set to OR used to be sent as
+    /// A AND (mix OR B), which is just A + the mix; B now moves next to A: (A OR B) AND mix.
+    /// Only when the term before it is another kind and an earlier term of its kind exists.
+    private func pullToKind(_ i: Int) {
+        guard i > 0, i < terms.count, terms[i].op == "or",
+              let prev = terms[..<i].lastIndex(where: { $0.op != "not" }), terms[prev].kind != terms[i].kind,
+              let j = terms[..<i].lastIndex(where: { $0.op != "not" && $0.kind == terms[i].kind }) else { return }
+        let t = terms.remove(at: i)
+        var k = j + 1
+        while k < terms.count, terms[k].op == "or" { k += 1 }      // after the rest of that OR group
+        terms.insert(t, at: k)
     }
 
     /// the first term can only be AND or NOT
