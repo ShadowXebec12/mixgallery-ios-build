@@ -759,10 +759,11 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     private func prefetchChips() {
         guard index >= 0, index < rows.count else { return }
         let cur = rows[index].p
-        let want = rows[max(0, index - 6)..<min(rows.count, index + 19)].map { $0.p }
+        // 20 back, 180 ahead in one call (the server answers 200 images in about 16 ms)
+        let want = rows[max(0, index - 20)..<min(rows.count, index + 181)].map { $0.p }
             .filter { !$0.isEmpty && !chipAsked.contains($0) }
-        // asked when the current image is missing, or once 8 images around it are
-        guard !want.isEmpty, want.contains(cur) || want.count >= 8 else { return }
+        // asked when the current image is missing, or once 40 images around it are
+        guard !want.isEmpty, want.contains(cur) || want.count >= 40 else { return }
         if chipAsked.count > 3000 { chipAsked.removeAll(); chipCache.removeAll() }
         chipAsked.formUnion(want)
         Task { @MainActor [weak self] in

@@ -6,8 +6,8 @@ extension Notification.Name {
 }
 
 /// #85: labels set outside the app (DOpus) reach the open grid and viewer without a refresh. The
-/// server keeps a numbered list of label changes (/labelchanges); this asks every 3 s for the ones
-/// after the last number it saw. One tiny request per tick, nothing while the app is suspended.
+/// server keeps a numbered list of label changes (/labelchanges); one request stays open (wait=25)
+/// and the server answers it the moment a label changes, so there is no polling delay.
 @MainActor
 final class LabelSync {
     static let shared = LabelSync()
@@ -19,23 +19,27 @@ final class LabelSync {
         guard task == nil else { return }
         task = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                await self?.tick()
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                // pause only after a failure or an instant empty answer (a server without wait=)
+                let pause = await self?.tick() ?? true
+                if pause { try? await Task.sleep(nanoseconds: 3_000_000_000) }
             }
         }
     }
 
-    private func tick() async {
-        let q: [String: String] = seq >= 0 ? ["since": String(seq), "boot": boot] : [:]
+    private func tick() async -> Bool {
+        let q: [String: String] = seq >= 0 ? ["since": String(seq), "boot": boot, "wait": "25"] : [:]
+        let t0 = Date()
         guard let d = (try? await API.getAny("/labelchanges", q)) as? [String: Any],
-              let s = d["seq"] as? Int, let b = d["boot"] as? String else { return }
+              let s = d["seq"] as? Int, let b = d["boot"] as? String else { return true }
         // a restarted server numbers from 0 again: take its number, changes follow from the next tick
         let changes = (b == boot ? d["changes"] as? [String: [String: [String]]] : nil) ?? [:]
         boot = b
         seq = s
         if !changes.isEmpty {
             NotificationCenter.default.post(name: .labelsSynced, object: nil, userInfo: ["changes": changes])
+            return false
         }
+        return Date().timeIntervalSince(t0) < 1
     }
 
     /// A row's entry in a change list keyed by lower-case NAI gens filename. Album hardlinks are named
