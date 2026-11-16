@@ -331,6 +331,27 @@ final class GridModel: ObservableObject {
         rows = r
     }
 
+    /// #85: labels changed in DOpus (LabelSync): loaded rows of those files take the server's list.
+    /// `poseOnly` (Unlabeled albums): tiles show an image's real pose labels in place of its WD tagger guess.
+    func syncLabels(_ changes: [String: [String: [String]]], poseOnly: Bool) {
+        guard !changes.isEmpty else { return }
+        var r = rows
+        var hit = false
+        for i in r.indices where !r[i].isBlank {
+            guard let c = LabelSync.match(r[i].n, changes) else { continue }
+            if poseOnly {
+                guard let p = c["p"], !p.isEmpty, p != r[i].labels || r[i].wd else { continue }
+                r[i].labels = p
+                r[i].wd = false
+                hit = true
+            } else if let l = c["l"], l != r[i].labels {
+                r[i].labels = l
+                hit = true
+            }
+        }
+        if hit { rows = r }
+    }
+
     /// `serverKeeps`: the server still lists these images in this view (Hide after labeling in a normal
     /// album). Their server positions are remembered so pages loaded later still line up (#82).
     func remove(paths: Set<String>, serverKeeps: Bool = false) {
@@ -963,6 +984,12 @@ struct GridScreen: View {
                   let ps = n.userInfo?["paths"] as? [String] else { return }
             pendingRemoval.formUnion(ps)
             if opened == nil { flushRemovals() }      // while the viewer is open, wait until it closes
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .labelsSynced)) { n in
+            // #85: labels set in DOpus show on the loaded tiles without a refresh
+            if let c = n.userInfo?["changes"] as? [String: [String: [String]]] {
+                model.syncLabels(c, poseOnly: source.kind == .xalbum)
+            }
         }
         .onChange(of: opened == nil) { closed in if closed { flushRemovals() } }
         .fullScreenCover(item: $slidePlay) { p in

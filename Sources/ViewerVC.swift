@@ -273,6 +273,10 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     private var metaPath = ""
     private var metaStarted = false
     private var catalogReady = false
+    /// #85: label + character chips of the images around the current one, from one /chips_batch call
+    private var chipCache: [String: (labels: [String], chars: [String])] = [:]
+    private var chipAsked = Set<String>()
+    private var syncObserver: NSObjectProtocol?
     private let quickKeys = Prefs.viewerQuickTags ? Prefs.quickTagKeys : []
     private let labelButtons = Prefs.viewerQuickTags ? Prefs.labelButtons : []
 
@@ -483,6 +487,10 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             if let t = n.userInfo?["text"] as? String { self?.toast(t) }
         }
 
+        syncObserver = NotificationCenter.default.addObserver(forName: .labelsSynced, object: nil, queue: .main) { [weak self] n in
+            if let c = n.userInfo?["changes"] as? [String: [String: [String]]] { self?.applySync(c) }
+        }
+
         updateChrome()
         Task { @MainActor in
             await RatingsStore.shared.refresh()
@@ -510,6 +518,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         timer?.invalidate()
         hideTimer?.invalidate()
         if let o = statusObserver { NotificationCenter.default.removeObserver(o) }
+        if let o = syncObserver { NotificationCenter.default.removeObserver(o) }
     }
 
     // MARK: helpers
@@ -736,7 +745,50 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     }
 
     private func meta(for r: Row) -> Meta {
-        metaCache[r.p] ?? Meta(mix: r.mid ?? "", char: "", fz: r.fz ?? "", labels: allLabels ? [] : r.labels, quick: [], loaded: false)
+        if let m = metaCache[r.p] { return m }
+        // not looked up yet: what the row carries plus the batch chips (labels, characters)
+        let c = chipCache[r.p]
+        var m = Meta(mix: r.mid ?? "", char: "", fz: r.fz ?? "", labels: c?.labels ?? (allLabels ? [] : r.labels), quick: [], loaded: false)
+        m.chars = c?.chars ?? []
+        return m
+    }
+
+    /// #85: chips of the images around this one in ONE request answered from the server's memory, so
+    /// label and character chips are there the moment an image shows (the per-image lookups in loadMeta
+    /// take a second or more for an image seen for the first time). Older server: fails, nothing changes.
+    private func prefetchChips() {
+        guard index >= 0, index < rows.count else { return }
+        let cur = rows[index].p
+        let want = rows[max(0, index - 6)..<min(rows.count, index + 19)].map { $0.p }
+            .filter { !$0.isEmpty && !chipAsked.contains($0) }
+        // asked when the current image is missing, or once 8 images around it are
+        guard !want.isEmpty, want.contains(cur) || want.count >= 8 else { return }
+        if chipAsked.count > 3000 { chipAsked.removeAll(); chipCache.removeAll() }
+        chipAsked.formUnion(want)
+        Task { @MainActor [weak self] in
+            let d = try? await API.postJSON("/chips_batch", ["paths": want], timeout: 15)
+            guard let self = self else { return }
+            guard let chips = d?["chips"] as? [String: [String: Any]] else {
+                self.chipAsked.subtract(want)
+                return
+            }
+            for (p, c) in chips {
+                self.chipCache[p] = ((c["labels"] as? [String]) ?? [], (c["chars"] as? [String]) ?? [])
+            }
+            if let r = self.currentRow, chips[r.p] != nil, self.metaCache[r.p] == nil { self.renderMeta() }
+        }
+    }
+
+    /// #85: labels changed in DOpus (LabelSync): this viewer's images take the server's list.
+    private func applySync(_ changes: [String: [String: [String]]]) {
+        var hit = false
+        for r in rows {
+            guard let all = LabelSync.match(r.n, changes)?["l"] else { continue }
+            if var m = metaCache[r.p] { m.labels = all; metaCache[r.p] = m }
+            chipCache[r.p] = (all, chipCache[r.p]?.chars ?? [])
+            if r.p == currentRow?.p { hit = true }
+        }
+        if hit { renderMeta() }
     }
 
     private func store(_ p: String, _ m: Meta) {
@@ -820,6 +872,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     /// through images the lookups wait a moment and are dropped if the user has already moved on.
     private func loadMeta() {
         renderMeta()
+        prefetchChips()
         metaTask?.cancel()
         guard let r = currentRow else { return }
         let wantPrompt = Prefs.chipMix || Prefs.chipChar
@@ -845,7 +898,11 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             if wantLabels {
                 await LabelCatalog.shared.load(v3: v3)
                 await LabelGroups.shared.loadFile()
-                self.catalogReady = true
+                // label chips need only the catalog: shown now, not after the slower lookups below
+                if !self.catalogReady {
+                    self.catalogReady = true
+                    if self.currentRow?.p == p { self.renderMeta() }
+                }
             }
             let labelsAny = await labelsReq
             let quickAny = await quickReq
@@ -855,8 +912,13 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             if let d = quickAny as? [String: Any] { m.quick = Set((d["lists"] as? [String]) ?? []) }
             if let d = promptAny {
                 if let s = d["mix_id"] as? String, !s.isEmpty { m.mix = s }
-                m.char = (d["character"] as? String) ?? ""
-                m.chars = (d["characters"] as? [String]) ?? []
+                let c1 = (d["character"] as? String) ?? "", cs = (d["characters"] as? [String]) ?? []
+                if !c1.isEmpty || !cs.isEmpty {
+                    m.char = c1
+                    m.chars = cs
+                } else if m.chars.isEmpty, let q = self.chipCache[p] {
+                    m.chars = q.chars      // nothing found in the prompt: keep the batch chip
+                }
                 if m.fz.isEmpty, let f = (d["fz"] as? String) ?? (d["pid3"] as? String) { m.fz = f }
             }
             // a button tapped while this was loading already changed the stored copy: keep that part

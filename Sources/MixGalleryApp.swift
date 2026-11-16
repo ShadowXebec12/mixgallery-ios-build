@@ -47,7 +47,10 @@ struct RootView: View {
         .task {
             await RatingsStore.shared.refresh()
             _ = LabelRetry.shared          // starts the background retry of failed label changes
-            if !ProcessInfo.processInfo.arguments.contains("-uiTestNoSync") { await LaptopSync.shared.start() }
+            if !ProcessInfo.processInfo.arguments.contains("-uiTestNoSync") {
+                LabelSync.shared.start()
+                await LaptopSync.shared.start()
+            }
         }
     }
 }
