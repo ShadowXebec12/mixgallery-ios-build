@@ -446,18 +446,19 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         quickFlow.equalWidths = true
         quickFlow.accessibilityIdentifier = "viewer-tags"
         quickFlow.isHidden = quickKeys.isEmpty
-        // your label buttons: wrap above the stars
-        setupFlow(labelFlow, rows: 2, font: 13)
+        // your label buttons: at the bottom with the quick tags (right under them), up to 2 lines,
+        // text shrinks as more are added and long names are shortened (#85; they used to sit above the stars)
+        setupFlow(labelFlow, rows: 2, font: 13, trailing: infoButton.leadingAnchor)
         labelFlow.accessibilityIdentifier = "viewer-labelbuttons"
         labelFlow.isHidden = labelButtons.isEmpty
-        let quickBottom = Prefs.showFilmstrip
-            ? quickFlow.bottomAnchor.constraint(equalTo: film.topAnchor, constant: -6)
-            : quickFlow.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -8)
+        let labelBottom = Prefs.showFilmstrip
+            ? labelFlow.bottomAnchor.constraint(equalTo: film.topAnchor, constant: -6)
+            : labelFlow.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -8)
         NSLayoutConstraint.activate([
-            quickBottom,
+            labelBottom,
+            quickFlow.bottomAnchor.constraint(equalTo: labelFlow.topAnchor, constant: labelButtons.isEmpty ? 0 : -4),
             starStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             starStack.bottomAnchor.constraint(equalTo: quickFlow.topAnchor, constant: -4),
-            labelFlow.bottomAnchor.constraint(equalTo: starStack.topAnchor, constant: -4),
         ])
 
         // toast
@@ -474,7 +475,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         view.addSubview(toastLabel)
         NSLayoutConstraint.activate([
             toastLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            toastLabel.bottomAnchor.constraint(equalTo: labelFlow.topAnchor, constant: -8),
+            toastLabel.bottomAnchor.constraint(equalTo: starStack.topAnchor, constant: -8),
             toastLabel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48),
             toastLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
         ])
@@ -738,6 +739,61 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         return b
     }
 
+    private static let shortWords: [String: String] = [
+        "average": "avg", "overweight": "ovrwght", "watermark": "wmark", "background": "bg", "character": "char",
+        "missing": "miss", "fingers": "fngrs", "generated": "gen", "screenshot": "scrnsht",
+        "photorealistic": "photoreal", "realistic": "real",
+    ]
+    private static let fillerWords: Set<String> = ["or", "and", "the", "of", "a", "an", "to", "with", "for", "only"]
+
+    /// the words of a label that carry meaning, each shortened (long words lose their inner vowels);
+    /// "impaint needed ..." starts with one "inp"
+    private static func shortParts(_ name: String) -> [String] {
+        var base = name
+        if let i = base.firstIndex(of: "(") { base = String(base[..<i]) }
+        var words = base.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+            .filter { !fillerWords.contains($0) }
+        var out: [String] = []
+        if words.count > 2, ["impaint", "inpaint"].contains(words[0]), words[1] == "needed" {
+            out.append("inp")
+            words.removeFirst(2)
+        }
+        for w in words {
+            if let k = shortWords[w] { out.append(k); continue }
+            guard w.count > 6, let first = w.first else { out.append(w); continue }
+            out.append(String((String(first) + w.dropFirst().filter { !"aeiou".contains($0) }).prefix(7)))
+        }
+        return out
+    }
+
+    /// #85: short button titles for long label names: "average overweight or bad body shape(i2i only)"
+    /// -> "avg ovrwght". Names of 16 characters or fewer stay as they are. Each long name starts with
+    /// its first two words; names that would read the same get more words until they differ. The toast
+    /// still shows the full name.
+    static func shortLabels(_ names: [String]) -> [String: String] {
+        var parts: [String: [String]] = [:], take: [String: Int] = [:], out: [String: String] = [:]
+        for n in names {
+            let t = n.trimmingCharacters(in: .whitespaces)
+            if t.count <= 16 { out[n] = t; continue }
+            let p = shortParts(t)
+            if p.isEmpty { out[n] = t; continue }
+            parts[n] = p
+            take[n] = min(p.count, p.first == "inp" ? 3 : 2)
+        }
+        for _ in 0..<8 {
+            var seen: [String: [String]] = [:]
+            for (_, v) in out { seen[v, default: []].append("") }      // short names kept as they are count too
+            for (n, p) in parts { seen[p.prefix(take[n] ?? 2).joined(separator: " "), default: []].append(n) }
+            var grew = false
+            for (_, ns) in seen where ns.count > 1 {
+                for n in ns where (take[n] ?? 0) < (parts[n]?.count ?? 0) { take[n] = (take[n] ?? 0) + 1; grew = true }
+            }
+            if !grew { break }
+        }
+        for (n, p) in parts { out[n] = p.prefix(take[n] ?? 2).joined(separator: " ") }
+        return out
+    }
+
     static func isStyleLabel(_ name: String) -> Bool {
         let l = name.trimmingCharacters(in: .whitespaces).lowercased()
         return l.hasSuffix("style") || l.hasSuffix("styles")
@@ -853,9 +909,11 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         chipFlow.set(chips)
         chipFlow.isHidden = chips.isEmpty
 
+        let shorts = Self.shortLabels(labelButtons)
         labelFlow.set(labelButtons.map { l in
             let on = m.labels.contains(l)
-            return FlowView.Item(title: on ? l + " ✓" : l, id: "viewer-lb-" + l, on: on) { [weak self] in
+            let short = shorts[l] ?? l
+            return FlowView.Item(title: on ? short + " ✓" : short, id: "viewer-lb-" + l, on: on) { [weak self] in
                 self?.toggleLabel(l)
             }
         })
