@@ -459,16 +459,10 @@ struct SearchTab: View {
                 .buttonStyle(.plain)
             Button { facetSheet = "series" } label: { facet("Series ▾", on: terms.contains { $0.kind == "series" }) }
                 .buttonStyle(.plain)
-            groupMenu("Pose", "Pose")
-            groupMenu("Secondary", "Secondary pose")
-            groupMenu("Framing", "Framing")
-            groupMenu("Male", "Male")
-            groupMenu("Model", "Model")
-            groupMenu("Request", "Model / Request type")
-            // #85: every other top-level group of label_groups.txt (Body, Style, Scene, Count, Inpaint, Workflow)
-            ForEach(labelGroups.fileOrder.filter { !$0.contains(" / ") && !["Pose", "Secondary pose", "Framing", "Male", "Model"].contains($0) },
-                    id: \.self) { g in
-                groupMenu(g, g)
+            // #85: one chip per top-level group of label_groups.txt, in the file's order
+            ForEach(facetGroups, id: \.self) { g in
+                groupMenu(g == "Secondary pose" ? "Secondary" : g, g)
+                if g == "Model" { groupMenu("Request", "Model / Request type") }
             }
             Button { facetSheet = "mix" } label: { facet("Mix ▾", on: terms.contains { $0.kind == "mix" }) }
                 .buttonStyle(.plain)
@@ -501,12 +495,29 @@ struct SearchTab: View {
         }
     }
 
-    /// the labels of one group of label_groups.txt (with its subgroups), counts from the catalog
+    /// top-level groups of label_groups.txt in file order, Secondary pose right after Pose (the app's
+    /// rule everywhere); the old fixed five until the file has loaded
+    private var facetGroups: [String] {
+        var g = labelGroups.fileOrder.filter { !$0.contains(" / ") }
+        if g.isEmpty { return ["Pose", "Secondary pose", "Framing", "Male", "Model"] }
+        if let i = g.firstIndex(of: "Secondary pose") {
+            g.remove(at: i)
+            g.insert("Secondary pose", at: (g.firstIndex(of: "Pose") ?? -1) + 1)
+        }
+        return g
+    }
+
+    /// the labels of one group of label_groups.txt (with its subgroups), in the file's order, counts
+    /// from the catalog (a label no image has yet is left out)
     private func groupList(_ group: String) -> [CountedName] {
         let names = labelGroups.fileOrder.filter { $0 == group || $0.hasPrefix(group + " / ") }
             .flatMap { labelGroups.fileGroups[$0] ?? [] }
-        let low = Set(names.map { $0.lowercased() })
-        return catalog.labels.filter { low.contains($0.name.lowercased()) }
+        let by = Dictionary(catalog.labels.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
+        var seen = Set<String>()
+        return names.compactMap { n in
+            let k = n.lowercased()
+            return seen.insert(k).inserted ? by[k] : nil
+        }
     }
 
     /// one label group as a facet chip; opens its checkbox sheet
