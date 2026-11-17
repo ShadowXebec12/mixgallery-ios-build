@@ -91,6 +91,12 @@ final class MixCardsStore: ObservableObject {
         return API.urlItems("/mosaic", ps.map { ("p", $0) })
     }
 
+    /// Every sample in the server's cover order: other folders first, bad / average folders last (#86).
+    func ordered(_ m: MixCard) -> [String] {
+        guard let order = covers[m.name], order.count == m.images.count else { return m.images }
+        return order.compactMap { $0 < m.images.count ? m.images[$0] : nil }
+    }
+
     static func file(_ version: String) -> String {
         switch version {
         case "v3": return "/mixes_v3.json"
@@ -185,6 +191,9 @@ struct MixCardsScreen: View {
     @State private var selected = Set<String>()     // "<version>|<mix name>", the /mix_tags key
     @State private var tagText = ""
     @State private var prefetchedTo = PrefetchMark()
+    @AppStorage("mixCardsCols") private var cols = 2          // #86: cards per row, 1-5
+    @State private var styleFilter = ""                        // #86: one style label (your mix tags)
+    @ObservedObject private var groups = LabelGroups.shared
     @ObservedObject private var catalog = LabelCatalog.shared
     @ObservedObject private var store = MixCardsStore.shared
     @ObservedObject private var ratings = RatingsStore.shared
@@ -201,6 +210,9 @@ struct MixCardsScreen: View {
             if favOnly && !ratings.isFavMix(m.name, v3: isV3) { return false }
             // search covers your mix notes and tags too (#56)
             let n = store.note(noteVer, m.name)
+            if !styleFilter.isEmpty && !(n?.tags ?? []).contains(where: { $0.lowercased() == styleFilter.lowercased() }) {
+                return false
+            }
             let extra = ((n?.note ?? "") + " " + (n?.tags.joined(separator: " ") ?? "")).lowercased()
             if !q.isEmpty && !(m.name.lowercased().contains(q) || m.block.lowercased().contains(q) || m.id.lowercased().contains(q)
                                || extra.contains(q)) { return false }
@@ -226,56 +238,120 @@ struct MixCardsScreen: View {
         return list
     }
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Picker("Version", selection: $version) {
-                    Text("v4.5").tag("v45")
-                    Text("v3").tag("v3")
-                    Text("v5").tag("v5")
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("mixcards-version")
+    /// #86: the Style group of label_groups.txt, in file order (was a "contains style" guess that
+    /// listed pose labels like "standing sex doggystyle")
+    private var styleLabels: [String] {
+        let g = groups.fileGroups["Style"] ?? []
+        return g.isEmpty ? catalog.names.filter { ViewerVC.isStyleLabel($0) } : g
+    }
 
-                HStack {
+    private var gridCols: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: min(5, max(1, cols)))
+    }
+
+    /// #86: controls stay pinned above the cards instead of scrolling away
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Version", selection: $version) {
+                Text("v4.5").tag("v45")
+                Text("v3").tag("v3")
+                Text("v5").tag("v5")
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("mixcards-version")
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundColor(.secondary)
+                TextField("Artist, mix text, note or style label", text: $query)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled(true)
+                    .submitLabel(.search)
+                    .accessibilityIdentifier("mixcards-search")
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
                     Menu {
                         Button("All families") { family = "" }
                         ForEach(store.families.prefix(300), id: \.self) { f in Button(f) { family = f } }
                     } label: {
-                        Label(family.isEmpty ? "All families" : family, systemImage: "square.stack.3d.up")
-                            .lineLimit(1).font(.footnote)
+                        chip(family.isEmpty ? "Family" : family, "square.stack.3d.up", on: !family.isEmpty)
                     }
-                    Spacer()
-                    Toggle("Test", isOn: $testOnly).toggleStyle(.button).font(.footnote)
+                    Menu {
+                        Button("Any style") { styleFilter = "" }
+                        ForEach(styleLabels, id: \.self) { s in
+                            Button { styleFilter = s } label: {
+                                if styleFilter == s { Label(s, systemImage: "checkmark") } else { Text(s) }
+                            }
+                        }
+                    } label: {
+                        chip(styleFilter.isEmpty ? "Style" : styleFilter, "paintbrush", on: !styleFilter.isEmpty)
+                    }
+                    .accessibilityIdentifier("mixcards-style")
+                    Menu {
+                        Picker("Sort", selection: $sortMode) {
+                            Text("Most used").tag("used")
+                            Text("Name").tag("name")
+                            Text("Style").tag("style")
+                        }
+                    } label: {
+                        chip(sortMode == "name" ? "Name" : sortMode == "style" ? "Style sort" : "Most used",
+                             "arrow.up.arrow.down", on: false)
+                    }
+                    Menu {
+                        Picker("Columns", selection: $cols) {
+                            ForEach(1...5, id: \.self) { n in Text("\(n) per row").tag(n) }
+                        }
+                    } label: {
+                        chip("\(cols) cols", "square.grid.3x2", on: false)
+                    }
+                    .accessibilityIdentifier("mixcards-cols")
+                    Button { testOnly.toggle() } label: { chip("Test", "flask", on: testOnly) }
                         .accessibilityIdentifier("mixcards-test")
-                    Toggle("Favs", isOn: $favOnly).toggleStyle(.button).font(.footnote)
-                    Picker("Sort", selection: $sortMode) {
-                        Text("Most used").tag("used")
-                        Text("Name").tag("name")
-                        Text("Style").tag("style")
-                    }
-                    .pickerStyle(.menu).font(.footnote)
-                    Toggle("Select", isOn: $selecting).toggleStyle(.button).font(.footnote)
+                    Button { favOnly.toggle() } label: { chip("Favs", "heart", on: favOnly) }
+                    Button { selecting.toggle() } label: { chip("Select", "checkmark.circle", on: selecting) }
                         .accessibilityIdentifier("mixcards-select")
                 }
+                .buttonStyle(.plain)
+            }
+            Text("\(shown.count.formatted()) mixes").font(.caption2).foregroundColor(.secondary)
+                .accessibilityIdentifier("mixcards-count")
+        }
+        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 8)
+        .background(.bar)
+    }
 
+    private func chip(_ text: String, _ icon: String, on: Bool) -> some View {
+        Label(text, systemImage: icon)
+            .font(.footnote).lineLimit(1)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .foregroundColor(on ? .white : .primary)
+            .background(on ? Color.accentColor : Color.white.opacity(0.1), in: Capsule())
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
                 if store.loading { ProgressView("Loading mixes...") }
                 if let e = store.error { Text(e).font(.footnote).foregroundColor(.secondary) }
                 if !note.isEmpty { Text(note).font(.footnote).foregroundColor(.secondary) }
                 let list = shown
-                Text("\(list.count.formatted()) mixes").font(.caption).foregroundColor(.secondary)
-                    .accessibilityIdentifier("mixcards-count")
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10, alignment: .top)],
-                          alignment: .leading, spacing: 10) {
+                LazyVGrid(columns: gridCols, alignment: .leading, spacing: 10) {
                     ForEach(Array(list.enumerated()), id: \.element.id) { i, m in
                         card(m).onAppear { prefetchCovers(list, after: i) }
                     }
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 12).padding(.vertical, 8)
         }
-        .searchable(text: $query, prompt: "Search artist or mix text")
+        .scrollDismissesKeyboard(.immediately)
+        .safeAreaInset(edge: .top, spacing: 0) { header }
         .navigationTitle("Mix cards")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) { if selecting { selectBar } }
@@ -288,6 +364,7 @@ struct MixCardsScreen: View {
             await store.loadExtras(version)
             await ratings.refresh()
             await catalog.load(v3: false)
+            await groups.loadFile()
         }
         .sheet(item: $editing) { m in
             MixNoteSheet(key: noteVer + "|" + m.name, start: store.note(noteVer, m.name)?.note ?? "") {
@@ -333,6 +410,9 @@ struct MixCardsScreen: View {
                                 .foregroundColor(.accentColor).background(Circle().fill(.white))
                         }
                     }
+                if cols >= 3 {      // narrow cards: everything in "..." so the buttons fit
+                    moreMenu(m, compact: true).buttonStyle(.plain).padding(4)
+                } else {
                 HStack(spacing: 6) {
                     Button { detail = m } label: {
                         Image(systemName: "info").font(.system(size: 13, weight: .semibold))
@@ -355,14 +435,21 @@ struct MixCardsScreen: View {
                 }
                 .buttonStyle(.plain)
                 .padding(6)
+                }
             }
             // Fixed caption height: a free-growing caption gives every cell a different height and
             // LazyVGrid then staggers the rows, which is what made the cards look broken.
+            // #86: tapping the title opens the mix (text, id, note) instead of the images
             Text("#\(m.rank) " + m.name)
-                .font(.caption).lineLimit(2).truncationMode(.tail)
-                .frame(height: 30, alignment: .topLeading)
+                .font(cols >= 3 ? .caption2 : .caption).lineLimit(2).truncationMode(.tail)
+                .frame(height: cols >= 3 ? 26 : 30, alignment: .topLeading)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { if selecting { toggleSel(m) } else { detail = m } }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("mixtitle-" + m.id)
             Text("\(m.count.formatted()) imgs · \(m.images.count) samples").font(.caption2).foregroundColor(.secondary)
+                .lineLimit(1)
             if let n = store.note(noteVer, m.name), !(n.note.isEmpty && n.tags.isEmpty) {
                 Text(([n.note] + n.tags).filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.caption2).foregroundColor(.blue).lineLimit(1)
@@ -393,6 +480,7 @@ struct MixCardsScreen: View {
     private var styleChoices: [String] {
         let top = ["best riz style", "main styles", "test style", "realistic style",
                    "AI-generated style", "fellatrix style", "manga style", "riz style"]
+        if !(groups.fileGroups["Style"] ?? []).isEmpty { return styleLabels }   // #86: label_groups.txt
         let low = Set(top.map { $0.lowercased() })
         let rest = catalog.names.filter { ViewerVC.isStyleLabel($0) && !low.contains($0.lowercased()) }.sorted()
         return top + rest
@@ -509,8 +597,14 @@ struct MixCardsScreen: View {
     }
 
     /// Card "..." (#59, #40): style label, selective replace for v4.5 / v5, copy the mix block, note.
-    private func moreMenu(_ m: MixCard) -> some View {
+    private func moreMenu(_ m: MixCard, compact: Bool = false) -> some View {
         Menu {
+            if compact {
+                let fav = ratings.isFavMix(m.name, v3: isV3)
+                Button { detail = m } label: { Label("Mix details", systemImage: "info.circle") }
+                Button { Clip.copy(m.block); note = "Copied mix text of #\(m.rank)" } label: { Label("Copy mix text", systemImage: "doc.on.doc") }
+                Button { toggleFav(m) } label: { Label(fav ? "Remove favorite" : "Favorite", systemImage: fav ? "heart.slash" : "heart") }
+            }
             Button { styleFor = m } label: { Label("Add style label...", systemImage: "paintbrush") }
             Button { addReplace(m, account: "default") } label: { Label("Add to selective replace v4.5", systemImage: "arrow.2.squarepath") }
             Button { addReplace(m, account: "v5") } label: { Label("Add to selective replace v5", systemImage: "arrow.2.squarepath") }
@@ -565,8 +659,9 @@ struct MixPager: View {
     /// index (it answered 0 images, the empty V5 cards), so those show the card's sample images,
     /// the same set the web gallery opens.
     private func source(_ m: MixCard) -> Source {
-        if isV5 { return Source(kind: .paths, name: "#\(m.rank) samples", v3: true, v5: true, paths: m.images) }
-        return m.id.isEmpty || isV3 ? Source(kind: .paths, name: "#\(m.rank) samples", v3: isV3, paths: m.images)
+        let imgs = MixCardsStore.shared.ordered(m)       // bad / average folders last (#86)
+        if isV5 { return Source(kind: .paths, name: "#\(m.rank) samples", v3: true, v5: true, paths: imgs) }
+        return m.id.isEmpty || isV3 ? Source(kind: .paths, name: "#\(m.rank) samples", v3: isV3, paths: imgs)
                                     : Source(kind: .mix, name: m.id, v3: isV3)
     }
 
@@ -662,10 +757,16 @@ struct MixStyleSheet: View {
     let have: [String]
     let onSaved: () -> Void
     @ObservedObject private var catalog = LabelCatalog.shared
+    @ObservedObject private var groups = LabelGroups.shared
     @State private var err = ""
     @Environment(\.dismiss) private var dismiss
 
-    private var styles: [String] { catalog.names.filter { ViewerVC.isStyleLabel($0) } }
+    /// #86: the Style group of label_groups.txt in file order (the old "contains style" guess
+    /// listed pose labels like "standing sex doggystyle" and "Vibe transfer")
+    private var styles: [String] {
+        let g = groups.fileGroups["Style"] ?? []
+        return g.isEmpty ? catalog.names.filter { ViewerVC.isStyleLabel($0) } : g
+    }
 
     var body: some View {
         NavigationStack {
@@ -689,7 +790,7 @@ struct MixStyleSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
-        .task { await catalog.load(v3: false) }
+        .task { await catalog.load(v3: false); await groups.loadFile() }
     }
 }
 
@@ -725,7 +826,7 @@ struct MixDetailSheet: View {
                 }
                 Section("Images") {
                     Button { onOpen(Source(kind: .paths, name: "#\(mix.rank) samples", v3: isV3 || isV5,
-                                           v5: isV5 ? true : nil, paths: mix.images)) } label: {
+                                           v5: isV5 ? true : nil, paths: MixCardsStore.shared.ordered(mix))) } label: {
                         Label("Sample images (\(mix.images.count))", systemImage: "photo.on.rectangle")
                     }
                     .accessibilityIdentifier("mix-samples")
