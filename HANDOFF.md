@@ -8,6 +8,18 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-17 - #86 mix cards + #75 mix ids (branch fix/85-search-chips-labels f7dd05f, IPA f7dd05f, CI run 44163013766 attempt 2)
+- Mix cards (`MixCards.swift` only): controls pinned at the top (no longer scroll away), always-visible search box
+  (artist, mix text, note, style label), Style chip filters by one style label, columns 1-5 (`mixCardsCols`,
+  3+ = only the "..." button, which then holds details/copy/fav), tapping a card title opens the mix sheet,
+  style label lists = `## Style` of label_groups.txt (was a "contains style" guess). Sample lists use the server cover order.
+- Server (gallery 32ea4cb, 8f34c44): `/mix_covers` puts bad / average(some impaint) folder samples last; 21 v3 samples
+  removed from v4.5 cards (`drop_v3_from_v45_cards.py`, backup in gallery `backup\`). The /label 502s were fixed by the
+  "labels path length" session (gallery 5c7dd1c, longer DOpus wait).
+- #75 mix ids: extractor fixed (gallery f2dfc68); full id rebuild + meta card regroup runs tonight 01:30 (task
+  `MixIdRebuildIssue75`, log `gallery_fable_build\backup\rebuild_mix_ids_issue75.log`), restarts 8899 at the end.
+- First CI try was never picked up (no macOS runner); rerun of the push build passed. Old IPA `past versions\MixGallery 0.9 9f52e72.ipa`. Build repo private.
+
 ## 2026-11-16 - #85: search OR grouping, instant viewer chips, DOpus label sync (branch fix/85-search-chips-labels e1d64c8, IPA e1d64c8, CI run 43971707965)
 Plain summary: 2 characters + a mix now searches both characters; viewer chips come from one fast batch call; labels set in DOpus show in the app within a few seconds, no refresh.
 - Search (62442dd): OR used to join whatever chip sat before it, so "char A, mix, char B (OR)" was sent as A AND (mix OR B) = A + mix. `SearchTab.pullToKind` moves an OR term next to the last term of its own kind. Server was right all along (live: (A OR B) AND mix = 1797 = 1227 + 570).
