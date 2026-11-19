@@ -276,6 +276,42 @@ final class Issue87UITests: XCTestCase {
         shot("g4 expanded again")
     }
 
+    /// Expand / collapse must never crash or hang: 30k-image album, rapid header taps, collapse all
+    /// while pages are still loading, expand all, flings in between. Every step has to finish.
+    func test87n_CollapseStress() {
+        launch(["columns=4"])
+        openAlbum("big ass pinup")
+        pickSort("poselabel")
+        let h = el("group-header-average")
+        need(h, "first group header", timeout: 40)
+        var t = Date()
+        for _ in 0..<12 { h.tap() }                          // rapid open / close of one group
+        print("STRESS 12 header taps", Int(Date().timeIntervalSince(t) * 1000), "ms")
+        XCTAssertEqual(h.value as? String, "expanded", "even number of taps leaves it open")
+        shot("n1 after rapid taps")
+        for round in 0..<3 {
+            t = Date()
+            need(el("groups-collapse-all"), "collapse all (round \(round))")
+            el("groups-collapse-all").firstMatch.tap()
+            grid.swipeUp(velocity: .fast)                    // scroll while the other pages load
+            print("STRESS collapse all", round, Int(Date().timeIntervalSince(t) * 1000), "ms")
+            sleep(2)
+            shot("n2 collapsed round \(round)")
+            t = Date()
+            need(el("groups-expand-all"), "expand all (round \(round))")
+            el("groups-expand-all").firstMatch.tap()
+            for _ in 0..<3 { grid.swipeUp(velocity: .fast) }
+            grid.swipeDown(velocity: .fast)
+            print("STRESS expand all + flings", round, Int(Date().timeIntervalSince(t) * 1000), "ms")
+        }
+        XCTAssertEqual(app.state, .runningForeground, "app still running")
+        XCTAssertGreaterThan(grid.cells.count, 0, "tiles back after expand all")
+        if el("grid-jump-end").exists { el("grid-jump-end").tap() }
+        sleep(1)
+        XCTAssertEqual(app.state, .runningForeground, "still running after jump to end")
+        shot("n3 end of stress")
+    }
+
     /// Unlabeled album: style labels (in `rl`) show as grid badges.
     func test87h_UnlabeledBadges() {
         launch(["dict_labelBadges=best riz style:R"])
