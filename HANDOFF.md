@@ -8,6 +8,18 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-18 (later) - Simulator-tested: IPA 43de9d0 (CI run 44441123277)
+- New `Tests/UITests/SpeedUITests.swift` (`[uitestspeed]` runs only these): mock gets a 30k album `big ass pinup`, `/_set`
+  latency (thumbs 0.15 s/batch, pages 0.4 s), `/_thumbhits`, `/_lastxalbum`, `/pose?paths=1`. Tiles report
+  `accessibilityValue` "thumb" once their image shows (GridVC ThumbCell).
+- Results: 8 rounds of 5 fast flings on 30k: thumbs where it stopped in 0.08-0.11 s; relaunch with page 0 held 4 s:
+  thumbs in 0.11 s, 0 refetched; Unlabeled pose + character search filters the album; long press Copy image +
+  PC clip on one image (1 path sent).
+- Bug the tests found: Unlabeled Pose ▾ sheet opened empty ("Nothing matches"); sheet moved to the tab root and loads
+  `/xtags` + `/unlabeled` itself (`XPoseSearchSheet.load`).
+- Old suite: 12 of 28 MixGalleryUITests fail, identical on the old IPA f7dd05f (baseline run 44437854999): stale
+  tests, not regressions. Not fixed.
+
 ## 2026-11-18 - Instant thumbs + speed round (branch perf/instant-thumbs bb2a82b, CI run 44429947301; TEST server 18899)
 Plain summary: thumbs where you stop show at once (phone-cached ones never wait for the server), a relaunch shows the
 album's thumbs before the server answers, Unlabeled pose/character pickers are searchable, long press has Copy image.
