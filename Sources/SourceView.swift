@@ -1925,7 +1925,8 @@ func gridFetch(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
         // #84: pose sort headers use only Pose / Framing / Secondary pose labels
         let ls = rows[i].wd ? rows[i].labels
             : rows[i].labels.filter { key == "metalabel" ? cat.isMeta($0) : lg.isPose($0) }
-        rows[i].album = ls.first ?? "No label"
+        // pose sort: same groups as the DOpus Pose Group column (server sends them as `pg`)
+        rows[i].album = (key == "poselabel" ? rows[i].pg : nil) ?? ls.first ?? "No label"
     }
     return (rows, total)
 }
