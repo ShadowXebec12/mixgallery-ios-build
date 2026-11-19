@@ -8,6 +8,13 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-19 (later) - View selected in the selection bar, duplicate label rows removed (branch feat/87-labels-jobs-dragselect 57a9282, IPA 57a9282)
+Plain summary: "View selected (N)" is now the first item in the selection bar's More menu; the duplicate label rows the stale test server wrote are gone.
+- Selection bar (`SourceView.swift` `moreMenu`): "View selected (N)" above "Play as slideshow", id `pill-view-selected`; `gridMenuAction("viewSelected")` now runs before the blank-row guard (the tapped row may not be fetched yet on a sparse grid) and fills the selected rows first.
+- Duplicate label rows (gallery db, not code): stale test server 18899 had written ~2,160 duplicate rows Nov 18-19. Backup `00 image lists and prompts\backup\nai_gens_labels_20261119_before_dedupe.sqlite` (4.65 GB), then removed 3,110 extra `labels` rows + 2,726 extra `image_labels` rows. Distinct (image,label) pairs identical before and after (1,043,542), so no image lost a label. Script: scratchpad `dedupe_labels.py` (dry run by default, `--apply`, rolls back unless every image keeps every label).
+- Tests: none for this round (owner asked to skip, near usage limit). CI run 44604854438 build only.
+- Old IPA `past versions\MixGallery 0.9 29c3700.ipa`. NOT checked on a phone.
+
 ## 2026-11-19 (evening) - #87 round 2: tags sort groups, Undo in View menu, stuck retries, badges, scroll memory, View selected (branch feat/87-labels-jobs-dragselect 29c3700, IPA 29c3700)
 Plain summary: tags sort groups are merged and collapsible, Undo moved to the View menu, stuck label changes clear themselves, Unlabeled albums show badges, each album keeps its scroll spot, new impaint/body labels land in their column, label search keeps the columns, long press > View selected.
 - Tags sort (`pggroup=count`, gallery c64f066 + b79310b LIVE 8899): server merges look-alike groups by label set, biggest first, newest first inside, rows carry `pg`/`pgn`, page 0 carries `groups` [[header, size]]. App: `PGGroup`/`PoseGroupStore` (API.swift), `poseGroupKey` (Source.swift); grouped sort is sparse (loads by position); GridVC sections from the group list (`fixedSections`), headers pinned (`sectionHeadersPinToVisibleBounds`), tap = collapse/expand one group, right button = all; a toggle is one reloadData with the header kept in place (was per-item delete/insert, ~1 s on 10k). In-app toggle 9-39 ms on the 30k mock album.
@@ -18,7 +25,7 @@ Plain summary: tags sort groups are merged and collapsible, Undo moved to the Vi
 - Label sheet: unlisted "impaint needed..." -> Inpaint, "body..." -> Body (`LabelGroups.autoGroup`); search keeps the column tabs, hits grouped by column, a tapped column narrows the search.
 - Grid long press with a selection: "View selected (N)" -> viewer on only those rows (`Opened.only`, `selectedViewer`).
 - Version shows the commit: CI adds `GitCommit` to Info.plist; Settings shows "0.9 (29c3700)".
-- DOpus label sync (gallery f9c7599 LIVE): label_log lines go to memory + /labelchanges before the db write; db write 0.3 s lock wait, retried; only 8899 writes. A stale TEST server (18899, gallery_server_speedtest.py) also folded the log since 2026-11-18 19:18: db locks + ~2,160 duplicate label rows (Nov 18-19), not cleaned yet (asked the owner). That test server was stopped.
+- DOpus label sync (gallery f9c7599 LIVE): label_log lines go to memory + /labelchanges before the db write; db write 0.3 s lock wait, retried; only 8899 writes. A stale TEST server (18899, gallery_server_speedtest.py) also folded the log since 2026-11-18 19:18: db locks + ~2,160 duplicate label rows (Nov 18-19), removed 2026-11-19 (entry above). That test server was stopped.
 - Tests: `Tests/UITests/Issue87UITests.swift` 14 tests (`[uitest87]`, `[uitest87jn]`, `[uitest87stress]`), all pass across runs 44596312047 + 44600912478. Old IPA `past versions\MixGallery 0.9 cda400e.ipa`. Build repo private. NOT checked on a phone.
 - Still open: Settings screen listing stuck label changes with copyable paths (mockup shown, waiting for the owner's go).
 
