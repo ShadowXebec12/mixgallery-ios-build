@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Paged grid model
 
@@ -1376,6 +1377,7 @@ struct GridScreen: View {
         case "regen": batchGen(.regen)
         case "i2i": batchGen(.i2i)
         case "pcClip": batchPcClip()
+        case "copyImage": copyImageToPhone(model.rows[i])
         case "queueJob", "queueLater":
             let n = JobQueue.shared.add([model.rows[i].p])
             show(n > 0 ? "Queued for later (\(JobQueue.shared.paths.count))" : "Already queued")
@@ -1630,12 +1632,39 @@ struct GridScreen: View {
         }
     }
 
+    /// Grid long press "Copy image": the phone clipboard gets the original file (keeps the NAI
+    /// metadata), else the cached thumbnail. Same as the viewer's Copy image.
+    private func copyImageToPhone(_ r: Row) {
+        show("Copying...")
+        Task { @MainActor in
+            var data: Data? = nil
+            if let u = API.urlItems("/img", [("p", r.p), ("dl", "1")]) {
+                data = (try? await URLSession.shared.data(from: u))?.0
+            }
+            if let d = data, !d.isEmpty {
+                let low = r.p.lowercased()
+                let type = low.hasSuffix(".png") ? "public.png" : (low.hasSuffix(".webp") ? "org.webmproject.webp" : "public.jpeg")
+                UIPasteboard.general.setData(d, forPasteboardType: type)
+                show("Image copied")
+            } else if let img = ImageLoader.shared.cachedThumb(r.p) {
+                UIPasteboard.general.image = img
+                show("Copied the thumbnail (full image did not load)")
+            } else {
+                show("Copy failed: image did not load")
+            }
+        }
+    }
+
     private func batchPcClip() {
         guard !selected.isEmpty else { show("Nothing selected"); return }
         let want = selected
         Task { @MainActor in
             await model.fill(want)
-            let rows = selectedRows
+            // the images picked when this was tapped: a grid long press restores the old selection
+            // right after the call, so reading `selected` here found nothing ("Nothing selected")
+            let rows = want.sorted().compactMap { i in
+                i < model.rows.count && !model.rows[i].isBlank ? model.rows[i] : nil
+            }
             let paths = rows.map { $0.p }
             guard !paths.isEmpty else { show("Nothing selected"); return }
             // hashes let the server find the NAI gens file without reading each image (60 files were timing out)
