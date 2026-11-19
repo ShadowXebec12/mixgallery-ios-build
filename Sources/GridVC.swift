@@ -521,12 +521,15 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         view.addGestureRecognizer(up)
         swipeUpRecognizer = up
 
-        // Photos-style range select (selection mode only): a sideways drag selects, a vertical
-        // drag still scrolls. Dragging back unselects; starting on a selected image unselects.
+        // Photos-style range select: a sideways drag that starts on an image selects (and turns
+        // selection mode on when it is off), a vertical drag still scrolls. Dragging back unselects;
+        // starting on a selected image unselects. The grid's own scroll waits for this one to decide,
+        // so a sideways start never turns into a scroll first.
         let pan = UIPanGestureRecognizer(target: self, action: #selector(rangePan(_:)))
         pan.delegate = self
         pan.maximumNumberOfTouches = 1
         cv.addGestureRecognizer(pan)
+        cv.panGestureRecognizer.require(toFail: pan)
         rangeRecognizer = pan
         setupJumpButtons()
     }
@@ -602,6 +605,12 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         switch g.state {
         case .began:
             guard let i = index(at: pt) else { return }
+            if !selecting {
+                // start selecting from this one image, like Photos / Immich
+                selecting = true
+                selected = []
+                onBeginSelect?(i)
+            }
             rangeAnchor = i
             rangeLast = nil
             rangeDeselect = selected.contains(i)
@@ -1190,8 +1199,8 @@ extension GridVC: UIGestureRecognizerDelegate {
     /// The filter swipe only arms itself in the bottom strip, so ordinary scrolling is untouched.
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         if g === rangeRecognizer, let pan = g as? UIPanGestureRecognizer {
-            // only in selection mode, and only a mostly sideways start (vertical = scroll)
-            guard selecting else { return false }
+            // a mostly sideways start on an image (vertical = scroll), in or out of selection mode
+            guard selecting || onBeginSelect != nil else { return false }
             let v = pan.velocity(in: view)
             return abs(v.x) > abs(v.y) * 1.2 && index(at: pan.location(in: cv)) != nil
         }
