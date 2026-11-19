@@ -898,6 +898,7 @@ struct GridScreen: View {
                               groupByAlbum: (source.isIdSearch && source.filter.sort.isEmpty)
                                   || labelSortKey(source.filter.sort) != nil,
                               starBadges: source.kind == .xalbum,
+                              groupList: poseGroupKey(source).flatMap { PoseGroupStore.shared.get($0) },
                               onMenuAction: { id, i in gridMenuAction(id, i) },
                               revealPath: revealPath,
                               revealToken: revealToken,
@@ -2043,7 +2044,10 @@ func labelSortKey(_ sort: String) -> String? {
 
 /// Header views need the rows in order (no blank slots): id search without a sort and the label sorts.
 func gridSparse(_ s: Source, _ sort: String) -> Bool {
-    !((s.isIdSearch && sort.isEmpty) || labelSortKey(sort) != nil)
+    // #87: the grouped tags sort sends every group up front, so its headers need no rows: it loads by
+    // position like a plain album (a jump to the 3rd group costs one page, not every page before it)
+    if sort.hasPrefix("poselabel") && (s.kind == .album || s.kind == .xalbum) { return true }
+    return !((s.isIdSearch && sort.isEmpty) || labelSortKey(sort) != nil)
 }
 
 /// fetchPage, plus a header per label when sorted by tags: the row's first label of that kind

@@ -380,13 +380,15 @@ class H(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "unknown pose"})
             rows = apply_filters(data, q)
             grouped = (q.get("sort", [""])[0] or "").startswith("poselabel") and q.get("pggroup", [""])[0] == "count"
+            if grouped:
+                rows = pg_groups([live(r) for r in rows])      # same order for pages and the path list
             if q.get("paths"):
                 return self._send(200, {"total": len(rows), "paths": [r["p"] for r in rows]})
             with LOCK:
                 POSEQ.append(q)
             page, per, out = page_of(rows, q, 200)
             if grouped:
-                out = pg_groups([live(r) for r in rows])[page * per:(page + 1) * per]
+                out = rows[page * per:(page + 1) * per]
             d = DELAY["page0"] if page == 0 else DELAY["page"]
             if d:
                 time.sleep(d)
@@ -397,8 +399,17 @@ class H(BaseHTTPRequestHandler):
                 time.sleep(0.4)     # a real later page takes a moment; that's when repeat requests pile up
                 LASTPOSE.clear()
                 LASTPOSE.update(q)
-            return self._send(200, {"pose": q["name"][0], "total": len(rows), "page": page, "per": per,
-                                    "labels": [], "exclude": [], "sort": "", "rows": out})
+            reply = {"pose": q["name"][0], "total": len(rows), "page": page, "per": per,
+                     "labels": [], "exclude": [], "sort": "", "rows": out}
+            if grouped and page == 0:
+                gl = []
+                for r in rows:
+                    if gl and gl[-1][0] == r["pg"]:
+                        gl[-1][1] += 1
+                    else:
+                        gl.append([r["pg"], 1])
+                reply["groups"] = gl
+            return self._send(200, reply)
 
         if route == "/labelfilter":
             label = q.get("label", [""])[0]

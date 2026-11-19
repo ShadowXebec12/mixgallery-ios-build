@@ -286,7 +286,10 @@ final class Issue87UITests: XCTestCase {
         need(h, "first group header", timeout: 40)
         var t = Date()
         for _ in 0..<12 { h.tap() }                          // rapid open / close of one group
-        print("STRESS 12 header taps", Int(Date().timeIntervalSince(t) * 1000), "ms")
+        print("STRESS 12 header taps", Int(Date().timeIntervalSince(t) * 1000), "ms (XCUITest included)", grid.label)
+        // in-app time of the last open / close (the grid reports it): must stay instant on 10,000 images
+        let ms = Int(grid.label.replacingOccurrences(of: "toggle ms ", with: "")) ?? -1
+        XCTAssertTrue(ms >= 0 && ms < 150, "one open / close of a 10,000-image group took \(ms) ms in the app")
         XCTAssertEqual(h.value as? String, "expanded", "even number of taps leaves it open")
         shot("n1 after rapid taps")
         for round in 0..<3 {
@@ -296,6 +299,9 @@ final class Issue87UITests: XCTestCase {
             grid.swipeUp(velocity: .fast)                    // scroll while the other pages load
             print("STRESS collapse all", round, Int(Date().timeIntervalSince(t) * 1000), "ms")
             sleep(2)
+            print("STRESS collapse all in-app", round, grid.label)
+            XCTAssertTrue(el("group-header-oral").exists && el("group-header-best riz style").exists,
+                          "every group header shows at once when all are collapsed (round \(round))")
             shot("n2 collapsed round \(round)")
             t = Date()
             need(el("groups-expand-all"), "expand all (round \(round))")

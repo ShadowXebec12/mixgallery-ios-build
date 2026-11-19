@@ -237,6 +237,13 @@ private func listRequest(_ s: Source, _ page: Int) -> (String, [(String, String)
     }
 }
 
+/// #87: key of a view's grouped tags sort list in PoseGroupStore (its request without the page), nil when
+/// the view has no such list.
+func poseGroupKey(_ s: Source) -> String? {
+    guard s.filter.sort.hasPrefix("poselabel"), let (route, items) = listRequest(s, 0) else { return nil }
+    return route + "?" + items.filter { $0.0 != "page" && $0.0 != "per" }.map { $0.0 + "=" + $0.1 }.joined(separator: "&")
+}
+
 struct PathsResponse: Decodable {
     let total: Int?
     let paths: [String]?
@@ -271,6 +278,7 @@ private func searchItems(_ s: Source, _ page: Int) -> [(String, String)] {
 private func fetchPageScoped(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
     if let (route, items) = listRequest(s, page) {
         let r = try await API.get(RowsResponse.self, route, items: items)
+        if let g = r.groups, let k = poseGroupKey(s) { PoseGroupStore.shared.set(k, g) }
         return (r.rows, r.total ?? r.rows.count)
     }
     switch s.kind {

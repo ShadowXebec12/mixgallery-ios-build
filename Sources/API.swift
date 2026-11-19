@@ -73,9 +73,31 @@ struct Row: Decodable, Identifiable, Hashable {
     }
 }
 
+/// #87 grouped tags sort: one group header and its size, sent as ["name", 123] on page 0.
+struct PGGroup: Decodable, Equatable {
+    let name: String
+    let count: Int
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        name = try c.decode(String.self)
+        count = try c.decode(Int.self)
+    }
+}
+
+/// Group lists of the grouped tags sort per view (set when page 0 lands, read by the grid).
+final class PoseGroupStore: @unchecked Sendable {
+    static let shared = PoseGroupStore()
+    private let lock = NSLock()
+    private var map: [String: [PGGroup]] = [:]
+    func set(_ key: String, _ g: [PGGroup]) { lock.lock(); if map.count > 30 { map = [:] }; map[key] = g; lock.unlock() }
+    func get(_ key: String) -> [PGGroup]? { lock.lock(); defer { lock.unlock() }; return map[key] }
+}
+
 struct RowsResponse: Decodable {
     let total: Int?
     let rows: [Row]
+    /// #87: grouped tags sort, page 0 only: every group header and its size, in order
+    let groups: [PGGroup]?
     /// /search page 0: images left out by the ON "hide everywhere" presets
     let hidden: Int?
 }

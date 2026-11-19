@@ -50,6 +50,8 @@ struct GridRepresentable: UIViewControllerRepresentable {
     var groupByAlbum: Bool = false
     /// Star count badge on every rated tile (Unlabeled albums), even with tile buttons off.
     var starBadges: Bool = false
+    /// #87 grouped tags sort: every group header and size from the server (headers without rows)
+    var groupList: [PGGroup]? = nil
     /// Long press menu entries the grid cannot run itself (fav, regen, ...): (id, index).
     var onMenuAction: ((String, Int) -> Void)? = nil
     /// After the viewer closes: bring this image into view once per new token.
@@ -96,6 +98,7 @@ struct GridRepresentable: UIViewControllerRepresentable {
         vc.isV3 = isV3
         vc.groupByAlbum = groupByAlbum
         vc.starBadges = starBadges
+        if vc.groupList != groupList { vc.groupList = groupList; vc.groupsDirty = true }
         vc.showCaptions = UserDefaults.standard.bool(forKey: "tileCaptions")
         vc.setMode(shape: shape, columns: columns, tileButtons: tileButtons, ratingsVersion: ratingsVersion,
                    selecting: selecting, selected: selected)
@@ -445,8 +448,22 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         return lo
     }
 
+    var groupList: [PGGroup]?
+    var groupsDirty = false
+    /// Sections come from the server's group list (not from the rows), so blank slots are fine.
+    private var fixedSections: Bool { groupByAlbum && sparse && !(groupList ?? []).isEmpty }
+
     private func rebuildSections() {
         starts = [0]; titles = [""]
+        if fixedSections, let gl = groupList {
+            // #87: one section per server group, sized by its count (clamped to the slots we have)
+            var s: [Int] = [], t: [String] = [], at = 0
+            for g in gl where g.count > 0 && at < itemTotal {
+                s.append(at); t.append(g.name); at += g.count
+            }
+            if !s.isEmpty { starts = s; titles = t }
+            return
+        }
         guard groupByAlbum, !rows.isEmpty else { return }
         titles = [rows[0].album ?? ""]
         for i in 1..<rows.count where (rows[i].album ?? "") != (rows[i - 1].album ?? "") {
@@ -520,6 +537,8 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         cv.register(ThumbCell.self, forCellWithReuseIdentifier: "c")
         cv.register(AlbumHeader.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
                     withReuseIdentifier: "h")
+        // #87: the group you are scrolling through keeps its header (and collapse / expand) on screen
+        layout.sectionHeadersPinToVisibleBounds = true
         refreshTileButtonPrefs()
         borderObs = NotificationCenter.default.addObserver(forName: .borderPrefsChanged, object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
@@ -762,7 +781,8 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     /// Called on every SwiftUI update (toasts, selection, ratings...). With a version from the model,
     /// an update that did not touch the rows returns at once instead of comparing every row again.
     func apply(_ new: [Row], version: Int? = nil) {
-        let regroup = groupByAlbum != appliedGroup
+        let regroup = groupByAlbum != appliedGroup || groupsDirty
+        groupsDirty = false
         let items = groupByAlbum ? new.count : max(new.count, total)
         if let v = version, v == appliedVersion, !regroup, new.count == rows.count, items == appliedItems { return }
         let oldRows = rows
@@ -780,7 +800,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         // or cells keep showing the old images and look like repeats (#6)
         let isAppend = !groupByAlbum && old > 0 && new.count > old
             && new[0].p == oldRows[0].p && new[old - 1].p == oldRows[old - 1].p
-        if sparse && !regroup && !groupByAlbum && old > 0 && items == oldItems && new.count == old {
+        if sparse && !regroup && (!groupByAlbum || fixedSections) && old > 0 && items == oldItems && new.count == old {
             // every slot is already laid out: a page landed (or the order changed), so only the
             // tiles on screen need a look. No reloadData, the grid does not flash or jump.
             // #84: only a real re-sort goes back to the top (the old first image is still in the
@@ -844,7 +864,9 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     private var restoreTries = 0
 
     private func tryRestore() {
-        guard let want = pendingRestore, !restoreDone else { return }
+        // #87: nothing to restore into before the first page is in (it used to give up right here,
+        // so a reopened album started at the top)
+        guard let want = pendingRestore, !restoreDone, !rows.isEmpty, itemTotal > 0 else { return }
         if scrollTo(path: want) {
             pendingRestore = nil
             restoreDone = true
@@ -1178,36 +1200,58 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     /// Header tap: open / close that group; the header stays where it is.
     private func toggleGroup(_ s: Int) {
         guard s < titles.count else { return }
-        let n = fullCount(s)
-        let closing = !isCollapsed(s)
+        let t0 = CACurrentMediaTime()
         if toggledGroups.contains(titles[s]) { toggledGroups.remove(titles[s]) } else { toggledGroups.insert(titles[s]) }
-        let paths = (0..<n).map { IndexPath(item: $0, section: s) }
-        UIView.performWithoutAnimation {
-            cv.performBatchUpdates({
-                if closing { cv.deleteItems(at: paths) } else { cv.insertItems(at: paths) }
-            }, completion: { [weak self] _ in self?.loadIfNearBottom() })
+        // one reloadData (cost = what is on screen) instead of deleting / inserting every tile of the
+        // group: a 10,000-image group took about a second that way
+        reloadKeepingHeader(s)
+        cv.accessibilityLabel = "toggle ms \(Int((CACurrentMediaTime() - t0) * 1000))"   // UI tests read it
+    }
+
+    /// reloadData with group `s`'s header left at the same spot on screen (or at the top when it was
+    /// pinned there), then the pages around what is now on screen.
+    private func reloadKeepingHeader(_ s: Int) {
+        let kind = UICollectionView.elementKindSectionHeader
+        let at = IndexPath(item: 0, section: s)
+        let top = cv.contentOffset.y + cv.adjustedContentInset.top
+        let before = cv.layoutAttributesForSupplementaryElement(ofKind: kind, at: at).map { max(0, $0.frame.minY - top) }
+        cv.reloadData()
+        cv.layoutIfNeeded()
+        // the pinned header's attributes give its pinned spot: ask the layout for the section's natural top
+        let minY = -cv.adjustedContentInset.top
+        let maxY = max(minY, cv.contentSize.height - cv.bounds.height + cv.adjustedContentInset.bottom)
+        if let dy = before, let natural = naturalHeaderY(s) {
+            cv.setContentOffset(CGPoint(x: 0, y: min(maxY, max(minY, natural - dy - cv.adjustedContentInset.top))), animated: false)
         }
-        if let h = cv.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader,
-                                        at: IndexPath(item: 0, section: s)) as? AlbumHeader {
-            configure(h, s)
+        loadIfNearBottom()
+        lastLookFirst = -1
+        updateLookahead(force: true)
+    }
+
+    /// Where group `s`'s header sits in the content when nothing is pinned: right after the previous
+    /// section's last tile (or the top of the grid).
+    private func naturalHeaderY(_ s: Int) -> CGFloat? {
+        guard s < cv.numberOfSections else { return nil }
+        if s == 0 { return 0 }
+        var p = s - 1
+        while p >= 0 && cv.numberOfItems(inSection: p) == 0 { p -= 1 }
+        if p < 0 {
+            return CGFloat(s) * (groupByAlbum ? 36 : 0)
         }
+        guard let last = cv.layoutAttributesForItem(at: IndexPath(item: cv.numberOfItems(inSection: p) - 1, section: p)) else { return nil }
+        return last.frame.maxY + CGFloat(s - p - 1) * 36
     }
 
     /// Collapse all / Expand all, keeping the tapped group's header at the same spot on screen.
     private func setAllGroups(collapsed: Bool, keep s: Int) {
         let kind = UICollectionView.elementKindSectionHeader
         let at = IndexPath(item: 0, section: s)
-        let before = cv.layoutAttributesForSupplementaryElement(ofKind: kind, at: at).map { $0.frame.minY - cv.contentOffset.y }
+        _ = kind; _ = at
+        let t0 = CACurrentMediaTime()
         collapseDefault = collapsed
         toggledGroups = []
-        cv.reloadData()
-        cv.layoutIfNeeded()
-        if let dy = before, let a = cv.layoutAttributesForSupplementaryElement(ofKind: kind, at: at) {
-            let maxY = max(-cv.adjustedContentInset.top,
-                           cv.contentSize.height - cv.bounds.height + cv.adjustedContentInset.bottom)
-            cv.setContentOffset(CGPoint(x: 0, y: min(maxY, max(-cv.adjustedContentInset.top, a.frame.minY - dy))), animated: false)
-        }
-        loadIfNearBottom()
+        reloadKeepingHeader(s)
+        cv.accessibilityLabel = "toggle ms \(Int((CACurrentMediaTime() - t0) * 1000))"
     }
 
     private func configure(_ h: AlbumHeader, _ s: Int) {
