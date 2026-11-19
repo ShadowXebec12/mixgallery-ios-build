@@ -866,6 +866,9 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     private func tryRestore() {
         // #87: nothing to restore into before the first page is in (it used to give up right here,
         // so a reopened album started at the top)
+        if pendingRestore == nil && !restoreDone && cv.accessibilityValue == nil && !rows.isEmpty {
+            cv.accessibilityValue = "restore: no saved spot"      // UI tests: tells "not saved" from "not restored"
+        }
         guard let want = pendingRestore, !restoreDone, !rows.isEmpty, itemTotal > 0 else { return }
         if scrollTo(path: want) {
             pendingRestore = nil

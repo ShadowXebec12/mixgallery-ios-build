@@ -54,6 +54,7 @@ jobs:
           case "$MSG" in *"[uitestspeed]"*) ONLY="-only-testing:MixGalleryUITests/SpeedUITests" ;; esac
           case "$MSG" in *"[uitest87]"*) ONLY="-only-testing:MixGalleryUITests/Issue87UITests" ;; esac
           case "$MSG" in *"[uitest87stress]"*) ONLY="-only-testing:MixGalleryUITests/Issue87UITests/test87n_CollapseStress" ;; esac
+          case "$MSG" in *"[uitest87jn]"*) ONLY="-only-testing:MixGalleryUITests/Issue87UITests/test87j_ScrollMemoryPerAlbum -only-testing:MixGalleryUITests/Issue87UITests/test87n_CollapseStress" ;; esac
           xcodebuild test $ONLY -project MixGallery.xcodeproj -scheme MixGallery -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath build-test -resultBundlePath TestResults.xcresult CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO > xcodebuild-test.log 2>&1 || true
           grep -E "Test Case .*(passed|failed)|error:|XCTAssert|missing:|SPEED |Executed [0-9]+ tests|\*\* TEST" xcodebuild-test.log | tail -120
           grep -q "\*\* TEST SUCCEEDED \*\*" xcodebuild-test.log

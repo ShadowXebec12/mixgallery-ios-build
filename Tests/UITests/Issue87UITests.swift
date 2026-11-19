@@ -12,9 +12,9 @@ final class Issue87UITests: XCTestCase {
         _ = try? Data(contentsOf: URL(string: server + "/_reset")!)
     }
 
-    private func launch(_ sets: [String] = []) {
+    private func launch(_ sets: [String] = [], reset: Bool = true) {
         app = XCUIApplication()
-        var args = ["-uiTestReset", "-uiTestNoSync"]
+        var args = reset ? ["-uiTestReset", "-uiTestNoSync"] : ["-uiTestNoSync"]
         for s in ["server=" + server, "sendToPC=false", "viewerAutoHideSecs=0", "tileCaptions=true"] + sets {
             args += ["-uiTestSet", s]
         }
@@ -312,9 +312,9 @@ final class Issue87UITests: XCTestCase {
         }
         XCTAssertEqual(app.state, .runningForeground, "app still running")
         XCTAssertGreaterThan(grid.cells.count, 0, "tiles back after expand all")
-        if el("grid-jump-end").exists { el("grid-jump-end").tap() }
+        grid.swipeDown(velocity: .fast)
         sleep(1)
-        XCTAssertEqual(app.state, .runningForeground, "still running after jump to end")
+        XCTAssertEqual(app.state, .runningForeground, "still running at the end")
         shot("n3 end of stress")
     }
 
@@ -376,9 +376,19 @@ final class Issue87UITests: XCTestCase {
         openAlbum("frontal pinup")
         sleep(3)
         let back = top()
-        print("SCROLLMEM", a, back)
+        print("SCROLLMEM", a, back, String(describing: grid.value))
         XCTAssertTrue(back > 0 && abs(back - a) <= 6, "album A opens where it was: saved \(a), now \(back)")
         shot("j2 album A again")
+        // and after the app is closed and opened again (new launch = new key order before the fix)
+        app.terminate()
+        launch(["columns=3"], reset: false)
+        openAlbum("prone bone sex")
+        openAlbum("frontal pinup")
+        sleep(3)
+        let relaunched = top()
+        print("SCROLLMEM relaunch", a, relaunched)
+        XCTAssertTrue(relaunched > 0 && abs(relaunched - a) <= 6, "same spot after a relaunch: saved \(a), now \(relaunched)")
+        shot("j3 album A after relaunch")
     }
 
     /// New labels not in label_groups.txt go to their column by name: "impaint needed ..." -> Inpaint,

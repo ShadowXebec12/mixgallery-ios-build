@@ -527,7 +527,11 @@ enum SessionState {
     private static func key(_ s: Source) -> String {
         var k = s.identityIgnoringSort
         if k.kind != .global { k.filter = FilterState() }
-        guard let d = try? JSONEncoder().encode(k) else { return s.title }
+        // #87: sorted keys, or the same album could get a different key (Swift's key order is random,
+        // per launch), so its saved scroll spot / sort was never found again
+        let enc = JSONEncoder()
+        enc.outputFormatting = .sortedKeys
+        guard let d = try? enc.encode(k) else { return s.title }
         return String(decoding: d, as: UTF8.self)
     }
 }
