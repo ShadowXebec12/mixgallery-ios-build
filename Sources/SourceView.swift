@@ -1347,6 +1347,11 @@ struct GridScreen: View {
     }
 
     @ViewBuilder private var moreMenu: some View {
+        // #87: the viewer on just the selection (label, rate, quick tag, unselect there); nearest the bar
+        Button {
+            if let i = selected.min() { gridMenuAction("viewSelected", i) } else { show("Nothing selected") }
+        } label: { Label("View selected (\(selected.count))", systemImage: "rectangle.stack") }
+        .accessibilityIdentifier("pill-view-selected")
         Button("Play as slideshow") {
             let rs = selectedRows
             if rs.isEmpty { show("Nothing selected") } else { slidePlay = SlidePlay(rows: rs, v3: source.v3) }
@@ -1494,8 +1499,7 @@ struct GridScreen: View {
     }
 
     private func gridMenuAction(_ id: String, _ i: Int) {
-        guard i < model.rows.count, !model.rows[i].isBlank else { return }
-        if id == "viewSelected" {
+        if id == "viewSelected" {          // before the guard: the tapped row may not be fetched yet
             let want = selected
             Task { @MainActor in
                 await model.fill(want)          // sparse grid: rows of selected tiles not fetched yet
@@ -1506,6 +1510,7 @@ struct GridScreen: View {
             }
             return
         }
+        guard i < model.rows.count, !model.rows[i].isBlank else { return }
         if id == "slideshow" {
             slidePlay = SlidePlay(rows: Array(model.rows[i...].prefix(while: { !$0.isBlank })), v3: source.v3)
             return
