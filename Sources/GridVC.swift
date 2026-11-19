@@ -964,10 +964,37 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         onTopChanged?(rows[flat(top)].p, flat(top))
     }
 
-    func scrollViewDidEndDecelerating(_ sv: UIScrollView) { reportTop() }
+    func scrollViewDidEndDecelerating(_ sv: UIScrollView) { setFling(false); reportTop() }
 
     func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { reportTop() }
+        if !decelerate { setFling(false); reportTop() }
+    }
+
+    // Fast fling: no server thumbs for tiles that are only flying past (Immich does the same); the
+    // ones on screen when it slows down are asked for at once.
+    private var flingOn = false
+    private var lastScrollT: CFTimeInterval = 0
+    private var lastScrollY: CGFloat = 0
+
+    private func setFling(_ on: Bool) {
+        guard on != flingOn else { return }
+        flingOn = on
+        ImageLoader.shared.setFlinging(on)
+    }
+
+    private func trackFling(_ y: CGFloat) {
+        let now = CACurrentMediaTime()
+        let dt = now - lastScrollT
+        if dt > 0, dt < 0.25 {
+            if abs(y - lastScrollY) / CGFloat(dt) > 2500 {         // points per second
+                flingOn = true
+                ImageLoader.shared.setFlinging(true)                // every frame: it lapses by itself when frames stop
+            } else {
+                setFling(false)
+            }
+        }
+        lastScrollT = now
+        lastScrollY = y
     }
 
     @objc private func pinched(_ g: UIPinchGestureRecognizer) {
@@ -1065,6 +1092,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         if sv.isDragging || sv.isDecelerating { showJumpButtons() }
         let y = sv.contentOffset.y
         if abs(y - lastOffsetY) > 1 { scrollingDown = y > lastOffsetY; lastOffsetY = y }
+        if sv.isDragging || sv.isDecelerating { trackFling(y) }
         updateLookahead(force: false)
     }
 
