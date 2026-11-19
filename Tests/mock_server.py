@@ -25,7 +25,9 @@ UNLABELED = {"paizuri": ["/mock/unl/unl%03d.png" % i for i in range(8)],
 V3_ALBUMS = [("v3 solo", "v3s", 120), ("v3 pair", "v3p", 120)]
 POSE_LABELS = ["oral", "average", "best riz style"]
 META_LABELS = ["added to collection", "0 immich favorites"]
-ALL_LABELS = POSE_LABELS + META_LABELS + ["V5", "shoota", "doggystyle", "cowgirl", "lower body", "close up", "from behind"]
+ALL_LABELS = POSE_LABELS + META_LABELS + ["V5", "shoota", "doggystyle", "cowgirl", "lower body", "close up", "from behind",
+                                          # #87: label_groups.txt lists only the first two; the others go by name
+                                          "impaint needed hands", "body thick", "impaint needed brand new", "body brand new"]
 CHARS = ["doll (one piece)", "yae miko", "tsukumo yuki"]
 MIXES = [
     ("U0UGJK", 900, "scia riz aroma nyan mix best", "chunk"),
@@ -96,6 +98,8 @@ LABEL_GROUPS = [
     {"name": "Framing", "labels": ["lower body", "close up"]},
     {"name": "Secondary pose", "labels": ["from behind"]},
     {"name": "Style", "labels": ["best riz style"]},
+    {"name": "Body", "labels": ["body thick"]},
+    {"name": "Inpaint", "labels": ["impaint needed hands"]},
     {"name": "Other", "labels": ["average", "added to collection", "shoota"]},
 ]
 COMBOS = {"groups": [], "combos": [{"name": "doggy low", "labels": ["doggystyle", "lower body"], "group": ""}]}

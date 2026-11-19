@@ -339,6 +339,66 @@ final class Issue87UITests: XCTestCase {
         shot("j2 album A again")
     }
 
+    /// New labels not in label_groups.txt go to their column by name: "impaint needed ..." -> Inpaint,
+    /// "body ..." -> Body (not Other).
+    func test87k_NewLabelsAutoColumn() {
+        launch()
+        openAlbum()
+        openSheetOnTwo()
+        el("labelsheet-tab-Inpaint").tap()
+        need(el("labelsheet-impaint needed brand new"), "new impaint label under Inpaint")
+        shot("k1 inpaint column")
+        el("labelsheet-tab-Body").tap()
+        need(el("labelsheet-body brand new"), "new body label under Body")
+        if el("labelsheet-tab-Other").exists {
+            el("labelsheet-tab-Other").tap()
+            sleep(1)
+            XCTAssertFalse(el("labelsheet-body brand new").exists, "not in Other")
+            XCTAssertFalse(el("labelsheet-impaint needed brand new").exists, "not in Other")
+        }
+    }
+
+    /// Searching keeps the columns: the tab row stays, hits sit under their column name, and a tapped
+    /// column narrows the search to it.
+    func test87l_SearchKeepsColumns() {
+        launch()
+        openAlbum()
+        openSheetOnTwo()
+        let field = app.textFields["Search all labels"]
+        need(field, "search field")
+        field.tap()
+        field.typeText("brand")
+        need(el("labelsheet-tab-Inpaint"), "columns still shown while searching")
+        need(text("Inpaint"), "Inpaint heading over its hits")
+        need(el("labelsheet-impaint needed brand new"), "inpaint hit")
+        need(el("labelsheet-body brand new"), "body hit")
+        shot("l1 search grouped by column")
+        el("labelsheet-tab-Body").tap()
+        sleep(1)
+        XCTAssertTrue(el("labelsheet-body brand new").exists, "body hit kept")
+        XCTAssertFalse(el("labelsheet-impaint needed brand new").exists, "Body column narrows the search")
+        shot("l2 search narrowed to Body")
+    }
+
+    /// Long press with images selected: View selected opens the viewer on only those images; unselecting
+    /// one there takes it out of the grid selection.
+    func test87m_ViewSelected() {
+        launch(["columns=3"])
+        openAlbum()
+        el("toolbar-select").tap()
+        for k in [0, 2, 4] { grid.cells.element(boundBy: k).tap() }
+        need(el("batch-count"), "3 selected")
+        grid.cells.element(boundBy: 2).press(forDuration: 1.2)
+        let item = app.buttons["View selected (3)"]
+        need(item, "View selected in the long press menu")
+        shot("m1 long press menu")
+        item.tap()
+        need(el("viewer-filmstrip"), "viewer open")
+        sleep(1)
+        XCTAssertEqual(el("viewer-filmstrip").cells.count, 3, "only the 3 selected images in the viewer")
+        shot("m2 viewer on the selection")
+    }
+
     /// Viewer ... > Labels and quick tags: Add a label is grouped like the label sheet.
     func test87f_ViewerLabelsGrouped() {
         launch()
