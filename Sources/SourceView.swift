@@ -1288,7 +1288,7 @@ struct GridScreen: View {
             Button("Copy hashes") { copyJoined { $0.h ?? "" } }
         }
         Button("Queue for job") {
-            let n = JobQueue.shared.add(selectedRows.map { $0.p })
+            let n = JobQueue.shared.add(rows: selectedRows, v3: source.v3, v5: source.v5 == true)
             show("Queued \(n) for a job (\(JobQueue.shared.paths.count) total)")
         }
         Button("Immich album...") { showAlbumPicker = true }
@@ -1360,7 +1360,7 @@ struct GridScreen: View {
             } label: { chipLabel("Generate", "wand.and.stars") }
                 .accessibilityIdentifier("batch-Generate")
         case "queueJob": chip("Queue for job", "tray.and.arrow.down") {
-            let n = JobQueue.shared.add(selectedRows.map { $0.p })
+            let n = JobQueue.shared.add(rows: selectedRows, v3: source.v3, v5: source.v5 == true)
             show("Queued \(n) for a job (\(JobQueue.shared.paths.count) total)")
         }
         case "immich": chip("Immich...", "photo.on.rectangle.angled") { showAlbumPicker = true }
@@ -1413,7 +1413,7 @@ struct GridScreen: View {
         case "pcClip": batchPcClip()
         case "copyImage": copyImageToPhone(model.rows[i])
         case "queueJob", "queueLater":
-            let n = JobQueue.shared.add([model.rows[i].p])
+            let n = JobQueue.shared.add(rows: [model.rows[i]], v3: source.v3, v5: source.v5 == true)
             show(n > 0 ? "Queued for later (\(JobQueue.shared.paths.count))" : "Already queued")
         case "save": batch("Save") { r in try await PhotoSaver.save(path: r.p) }
         case "gen", "addLabel":

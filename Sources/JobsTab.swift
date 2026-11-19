@@ -80,13 +80,14 @@ final class JobStore: ObservableObject {
 
     /// Run one char-gen command. `use_queue: true` in the args is replaced by the queued image paths.
     @discardableResult
-    func run(_ cmd: String, _ rawArgs: [String: Any], title: String) async -> Bool {
+    func run(_ cmd: String, _ rawArgs: [String: Any], title: String,
+             queuePaths: [String]? = nil, account: String? = nil) async -> Bool {
         busy = true
         defer { busy = false }
         var args = rawArgs
         if (args["use_queue"] as? Bool) == true {
             args.removeValue(forKey: "use_queue")
-            let paths = JobQueue.shared.paths
+            let paths = queuePaths ?? JobQueue.shared.paths
             if paths.isEmpty {
                 lastResult = title + ": no images are queued"
                 return false
@@ -94,7 +95,7 @@ final class JobStore: ObservableObject {
             args["content"] = paths.joined(separator: "\n")
         }
         do {
-            let d = try await Chargen.send(cmd, args)
+            let d = try await Chargen.send(cmd, args, account: account)
             lastResult = title + "\n" + JobJSON.string(d)
             if ["run", "genseries", "genfilelist", "resume"].contains(cmd) { GenService.watch() }
             return true
@@ -471,6 +472,43 @@ struct RawJobForm: View {
     }
 }
 
+// MARK: - Discord bot job lists
+
+/// One /rerunjob past job (gallery /job_history).
+struct PastJob: Identifiable, Hashable {
+    let file: String, id: String, model: String, time: String, char: String, mode: String
+    let n: Int
+    var date: String { String(time.prefix(10)) }
+    init(_ d: [String: Any]) {
+        file = (d["file"] as? String) ?? ""
+        let i = (d["id"] as? String) ?? ""
+        id = i.isEmpty ? file : i
+        model = (d["model"] as? String) ?? "?"
+        time = (d["time"] as? String) ?? ""
+        char = (d["char"] as? String) ?? ""
+        mode = (d["mode"] as? String) ?? ""
+        n = (d["n"] as? Int) ?? 0
+    }
+}
+
+/// One char gen (or the mix GUI) from gallery /jobs_live, like the bot's /jobs.
+struct LiveTarget: Identifiable, Hashable {
+    let id: String, state: String, last: String, what: String
+    let chars: [String], queued: [String]
+    let queueCount: Int
+    init(_ d: [String: Any]) {
+        id = (d["id"] as? String) ?? "?"
+        state = (d["state"] as? String) ?? "?"
+        last = (d["last"] as? String) ?? ""
+        what = (d["what"] as? String) ?? ((d["error"] as? String) ?? "")
+        chars = (d["chars"] as? [String]) ?? []
+        queued = ((d["queued"] as? [[String: Any]]) ?? []).map { q in
+            ((q["n"] as? Int).map(String.init) ?? "?") + " " + ((q["what"] as? String) ?? "")
+        }
+        queueCount = (d["queue_count"] as? Int) ?? 0
+    }
+}
+
 // MARK: - The Jobs tab
 
 struct JobsTab: View {
@@ -488,6 +526,14 @@ struct JobsTab: View {
     @State private var reachable = true
     @State private var statusNote = ""
     @State private var visible = false
+    @State private var live: [LiveTarget] = []
+    @State private var liveNote = ""
+    @State private var past: [PastJob] = []
+    @State private var pastNote = ""
+    @State private var pastQuery = ""
+    @State private var openModels: Set<String> = ["v4.5", "v5", "v3"]
+    @State private var showAllModels: Set<String> = []
+    @State private var pinnedJobs: [String] = UserDefaults.standard.stringArray(forKey: "pinnedPastJobs") ?? []
 
     var body: some View {
         NavigationStack {
@@ -504,17 +550,27 @@ struct JobsTab: View {
                 }
 
                 if !queue.paths.isEmpty {
-                    Section("Queued images") {
-                        HStack {
-                            Text("\(queue.paths.count) queued").accessibilityIdentifier("jobs-queue-count")
-                            Spacer()
-                            Button("Send") { Task { await sendQueue() } }.buttonStyle(.borderedProminent)
-                                .accessibilityIdentifier("jobs-queue-send")
-                            Button("Clear") { queue.clear() }.buttonStyle(.bordered)
+                    // grouped by the source model; each group sends to that model's char gen
+                    ForEach(queueModels, id: \.self) { m in
+                        let n = queue.paths.filter { queue.model($0) == m }.count
+                        Section("Queued images · " + m) {
+                            HStack {
+                                Text("\(n) queued").accessibilityIdentifier("jobs-queue-count-" + m)
+                                Spacer()
+                                Button("Send") { Task { await sendQueue(model: m) } }.buttonStyle(.borderedProminent)
+                                    .disabled(store.busy)
+                                    .accessibilityIdentifier("jobs-queue-send-" + m)
+                                Button("Clear") { queue.remove(model: m) }.buttonStyle(.bordered)
+                            }
+                            Text(queueSummary + (m == "v3" ? " V3 goes to the account picked above (the app has no V3 route)."
+                                                           : " Goes to the " + m + " char gen."))
+                                .font(.caption).foregroundColor(.secondary)
                         }
-                        Text(queueSummary).font(.caption).foregroundColor(.secondary)
                     }
                 }
+
+                liveSection
+                pastSection
 
                 Section("Saved jobs") {
                     if store.items.isEmpty {
@@ -558,8 +614,9 @@ struct JobsTab: View {
             }
             .navigationTitle("Jobs")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { EditButton() } }
-            .refreshable { await refresh() }
+            .refreshable { await refresh(); await loadPast() }
         }
+        .task { await loadPast() }
         .onAppear { visible = true }
         .onDisappear { visible = false }
         .task(id: visible) {
@@ -630,9 +687,17 @@ struct JobsTab: View {
         }
     }
 
-    private func sendQueue() async {
-        let paths = queue.paths
+    /// Models that have queued images, v4.5 first.
+    private var queueModels: [String] {
+        let have = Set(queue.paths.map { queue.model($0) })
+        return ["v4.5", "v5", "v3"].filter { have.contains($0) } + have.subtracting(["v4.5", "v5", "v3"]).sorted()
+    }
+
+    private func sendQueue(model m: String) async {
+        let paths = queue.paths.filter { queue.model($0) == m }
         guard !paths.isEmpty else { return }
+        // v4.5 -> the main char gen, V5 -> the v5 one; V3 has no app route: the account picked above
+        let acct: String? = m == "v5" ? "v5" : (m == "v4.5" ? (account == "alt" ? "alt" : "default") : nil)
         switch queueJobCmd {
         case "regen", "i2i":
             var o = GenOptions()
@@ -641,12 +706,150 @@ struct JobsTab: View {
         default:
             var a: [String: Any] = ["mode": queueJobMode, "use_queue": true]
             if !queueJobChar.isEmpty { a["char"] = queueJobChar }
-            await store.run("genfilelist", a, title: "Queued images")
+            await store.run("genfilelist", a, title: "Queued \(m) images", queuePaths: paths, account: acct)
         }
         await refresh()
     }
 
+    // MARK: Discord bot lists: /jobs (live) and /rerunjob (past jobs)
+
+    @ViewBuilder private var liveSection: some View {
+        Section {
+            if live.isEmpty {
+                Text(liveNote.isEmpty ? "Loading..." : liveNote).font(.footnote).foregroundColor(.secondary)
+            }
+            ForEach(live) { t in
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Circle().fill(t.state == "running" ? Color.green : (t.state == "queued" ? Color.orange
+                                      : (t.state == "idle" ? Color.gray : Color.red.opacity(0.7))))
+                            .frame(width: 8, height: 8)
+                        Text(t.id).font(.subheadline.weight(.semibold))
+                        Text(t.state).font(.caption).foregroundColor(.secondary)
+                        Spacer()
+                        if t.queueCount > 0 { Text("\(t.queueCount) queued").font(.caption).foregroundColor(.secondary) }
+                    }
+                    if !t.chars.isEmpty && t.state != "idle" {
+                        Text(t.chars.joined(separator: ", ")).font(.caption).lineLimit(2)
+                    }
+                    if !t.what.isEmpty { Text(t.what).font(.caption).foregroundColor(.secondary).lineLimit(2) }
+                    if !t.last.isEmpty && t.state == "running" {
+                        Text(t.last).font(.system(.caption2, design: .monospaced)).foregroundColor(.secondary).lineLimit(2)
+                    }
+                    ForEach(t.queued, id: \.self) { q in
+                        Text("#" + q).font(.caption2).foregroundColor(.secondary).lineLimit(2)
+                    }
+                }
+                .accessibilityIdentifier("jobs-live-" + t.id)
+            }
+        } header: { Text("Running now (Discord /jobs)") }
+    }
+
+    private func pastHit(_ j: PastJob) -> Bool {
+        pastQuery.isEmpty || j.char.localizedCaseInsensitiveContains(pastQuery)
+            || j.mode.localizedCaseInsensitiveContains(pastQuery) || j.id.localizedCaseInsensitiveContains(pastQuery)
+    }
+
+    @ViewBuilder private var pastSection: some View {
+        Section {
+            LabelSearchBar(text: $pastQuery, prompt: "Filter past jobs (character, mode, id)")
+                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+            if past.isEmpty { Text(pastNote.isEmpty ? "Loading..." : pastNote).font(.footnote).foregroundColor(.secondary) }
+        } header: { Text("Past jobs (Discord /rerunjob)") }
+        let pinned = past.filter { pinnedJobs.contains($0.file) && pastHit($0) }
+        if !pinned.isEmpty {
+            Section("Pinned") { ForEach(pinned) { pastRow($0) } }
+        }
+        ForEach(pastModels, id: \.self) { m in
+            pastModelSection(m)
+        }
+    }
+
+    private func pastModelSection(_ m: String) -> some View {
+        let list = past.filter { $0.model == m && !pinnedJobs.contains($0.file) && pastHit($0) }
+        let open = openModels.contains(m) || !pastQuery.isEmpty
+        let all = showAllModels.contains(m)
+        return Section {
+            if open {
+                ForEach(all ? list : Array(list.prefix(25))) { pastRow($0) }
+                if list.count > 25 && !all {
+                    Button("Show all \(list.count)") { showAllModels.insert(m) }
+                        .accessibilityIdentifier("jobs-past-all-" + m)
+                }
+            }
+        } header: {
+            Button {
+                if openModels.contains(m) { openModels.remove(m) } else { openModels.insert(m) }
+            } label: {
+                HStack {
+                    Image(systemName: open ? "chevron.down" : "chevron.right")
+                    Text(m)
+                    Spacer()
+                    Text("\(list.count)")
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("jobs-past-model-" + m)
+        }
+    }
+
+    private var pastModels: [String] {
+        let have = Set(past.map { $0.model })
+        return ["v4.5", "v5", "v3"].filter { have.contains($0) } + have.subtracting(["v4.5", "v5", "v3"]).sorted()
+    }
+
+    private func pastRow(_ j: PastJob) -> some View {
+        let pinned = pinnedJobs.contains(j.file)
+        return HStack(spacing: 8) {
+            if pinned { Image(systemName: "pin.fill").font(.caption).foregroundColor(.orange) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(j.char).fontWeight(.semibold).lineLimit(1)
+                Text("\(j.n) imgs · \(j.mode) · \(j.date) · \(j.id)").font(.caption).foregroundColor(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Button { togglePin(j.file) } label: {
+                Image(systemName: pinned ? "pin.slash" : "pin")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("jobs-pin-" + j.id)
+        }
+        .contextMenu {
+            Button { togglePin(j.file) } label: { Label(pinned ? "Unpin" : "Pin", systemImage: "pin") }
+            Button { Clip.copy(j.file) } label: { Label("Copy job name (for /rerunjob)", systemImage: "doc.on.doc") }
+            Button { Clip.copy(j.id) } label: { Label("Copy id " + j.id, systemImage: "number") }
+        }
+        .accessibilityIdentifier("jobs-past-" + j.id)
+    }
+
+    private func togglePin(_ file: String) {
+        var p = pinnedJobs
+        if let i = p.firstIndex(of: file) { p.remove(at: i) } else { p.insert(file, at: 0) }
+        pinnedJobs = p
+        UserDefaults.standard.set(p, forKey: "pinnedPastJobs")
+    }
+
+    private func loadPast() async {
+        guard let any = try? await API.getAny("/job_history"), let d = any as? [String: Any],
+              let list = d["jobs"] as? [[String: Any]] else {
+            pastNote = "Past jobs need the gallery server's /job_history (restart 8899)"
+            return
+        }
+        past = list.map(PastJob.init)
+        pastNote = past.isEmpty ? "No past jobs" : ""
+    }
+
+    private func loadLive() async {
+        guard let any = try? await API.getAny("/jobs_live"), let d = any as? [String: Any],
+              let list = d["targets"] as? [[String: Any]] else {
+            liveNote = "Live jobs need the gallery server's /jobs_live (restart 8899)"
+            return
+        }
+        live = list.map(LiveTarget.init)
+        liveNote = ""
+    }
+
     private func refresh() async {
+        await loadLive()
         do {
             let d = try await Chargen.send("status")
             reachable = true

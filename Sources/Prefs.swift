@@ -315,26 +315,65 @@ enum OrderList: String, CaseIterable, Identifiable {
 final class JobQueue: ObservableObject {
     static let shared = JobQueue()
     private static let key = "job_queue_paths"
+    private static let modelKey = "job_queue_models"
     @Published private(set) var paths: [String] = []
+    /// path -> source model ("v4.5" / "v5" / "v3"), noted when the image was queued (Jobs tab groups by it)
+    @Published private(set) var models: [String: String] = [:]
 
     init() { reload() }
 
-    func reload() { paths = UserDefaults.standard.stringArray(forKey: Self.key) ?? [] }
+    func reload() {
+        paths = UserDefaults.standard.stringArray(forKey: Self.key) ?? []
+        models = (UserDefaults.standard.dictionary(forKey: Self.modelKey) as? [String: String]) ?? [:]
+    }
 
-    private func save() { UserDefaults.standard.set(paths, forKey: Self.key) }
+    private func save() {
+        UserDefaults.standard.set(paths, forKey: Self.key)
+        UserDefaults.standard.set(models.filter { paths.contains($0.key) }, forKey: Self.modelKey)
+    }
+
+    /// The source model of a queued image: its Model label first (V5 / v3 / v4.5), then the view it
+    /// was queued from, then its folder; v4.5 when nothing says otherwise.
+    static func model(of r: Row?, path: String, v3: Bool = false, v5: Bool = false) -> String {
+        let ls = Set((r?.labels ?? []).map { $0.lowercased() })
+        if ls.contains("v5") { return "v5" }
+        if ls.contains("v3") { return "v3" }
+        if ls.contains("v4.5") || ls.contains("v4") { return "v4.5" }
+        if v5 { return "v5" }
+        if v3 { return "v3" }
+        let low = path.lowercased().replacingOccurrences(of: "\\", with: "/")
+        if low.contains("/ditto v5/") || low.contains(" v5/") || low.contains("/v5 ") { return "v5" }
+        if low.contains("/v3/") || low.contains(" v3/") { return "v3" }
+        return "v4.5"
+    }
+
+    func model(_ p: String) -> String { models[p] ?? Self.model(of: nil, path: p) }
 
     /// Returns true when the path was added (false when it was already queued).
     @discardableResult
-    func add(_ p: String) -> Bool {
+    func add(_ p: String, model m: String? = nil) -> Bool {
         guard !paths.contains(p) else { return false }
         paths.append(p)
+        models[p] = m ?? Self.model(of: nil, path: p)
         save()
         return true
     }
 
     func add(_ ps: [String]) -> Int {
         var n = 0
-        for p in ps where !paths.contains(p) { paths.append(p); n += 1 }
+        for p in ps where !paths.contains(p) { paths.append(p); models[p] = Self.model(of: nil, path: p); n += 1 }
+        save()
+        return n
+    }
+
+    /// Rows queued from a grid: the model comes from each row's labels / the view.
+    func add(rows: [Row], v3: Bool, v5: Bool) -> Int {
+        var n = 0
+        for r in rows where !paths.contains(r.p) {
+            paths.append(r.p)
+            models[r.p] = Self.model(of: r, path: r.p, v3: v3, v5: v5)
+            n += 1
+        }
         save()
         return n
     }
@@ -344,7 +383,12 @@ final class JobQueue: ObservableObject {
         save()
     }
 
-    func clear() { paths = []; save() }
+    func remove(model m: String) {
+        paths.removeAll { model($0) == m }
+        save()
+    }
+
+    func clear() { paths = []; models = [:]; save() }
 }
 
 // MARK: - Cross-tab navigation requests (deep links, Shortcuts, Home Screen quick actions)

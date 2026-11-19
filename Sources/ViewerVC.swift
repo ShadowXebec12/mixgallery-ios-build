@@ -1194,7 +1194,11 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         case .copyName: Clip.copy(r.n); toast("Copied filename")
         case .registerCref: run("Char ref") { try await Chargen.registerCref(path: r.p) }
         case .registerVibe: run("Vibe") { try await Chargen.registerVibe(path: r.p) }
-        case .queueJob: toast(JobQueue.shared.add(r.p) ? "Queued for job (\(JobQueue.shared.paths.count))" : "Already queued")
+        case .queueJob:
+            var withLabels = r
+            withLabels.labels = meta(for: r).labels
+            let m = JobQueue.model(of: withLabels, path: r.p, v3: isV3)
+            toast(JobQueue.shared.add(r.p, model: m) ? "Queued for job (\(JobQueue.shared.paths.count))" : "Already queued")
         case .promptInfo: showPrompt()
         case .labels: showLabels()
         case .zoom: currentPage?.toggleZoom()
