@@ -86,7 +86,27 @@ struct LabelsSheet: View {
     @State private var query = ""
     @State private var status = ""
     @StateObject private var catalog = LabelCatalog.shared
+    @ObservedObject private var groups = LabelGroups.shared
     @Environment(\.dismiss) private var dismiss
+
+    /// "Add a label" in the label sheet's grouping (label_groups.txt tabs, then their subgroups, in the
+    /// sheet's own chip order). V3 images keep the flat V3 list (the groups are the v4.5 labels).
+    private var addSections: [(String, [String])] {
+        let want: (String) -> Bool = { l in !labels.contains(l) && LabelMatch.matches(l, query) }
+        if v3 || groups.tabs.isEmpty {
+            return [("Add a label", catalog.names.filter(want))]
+        }
+        var out: [(String, [String])] = []
+        for (tab, _) in groups.tabs {
+            let own = LabelOrder.apply(groups.ownLabels(tab), tab).filter(want)
+            if !own.isEmpty { out.append((tab, own)) }
+            for (sub, list) in groups.subs[tab] ?? [] {
+                let l = LabelOrder.apply(list, tab + "/" + sub).filter(want)
+                if !l.isEmpty { out.append((tab + " / " + sub, l)) }
+            }
+        }
+        return out
+    }
 
     var body: some View {
         NavigationStack {
@@ -112,7 +132,7 @@ struct LabelsSheet: View {
                 }
                 Section("Labels on this image (tap X to remove)") {
                     if labels.isEmpty { Text("None").foregroundColor(.secondary) }
-                    ForEach(labels, id: \.self) { l in
+                    ForEach(labels.sorted { (groups.chipRank($0) ?? Int.max, $0) < (groups.chipRank($1) ?? Int.max, $1) }, id: \.self) { l in
                         HStack {
                             Image(systemName: catalog.isMeta(l) ? "tag.fill" : "tag")
                             Text(l)
@@ -125,26 +145,30 @@ struct LabelsSheet: View {
                         }
                     }
                 }
-                Section("Add a label") {
-                    ForEach(catalog.names.filter { !labels.contains($0) && LabelMatch.matches($0, query) }, id: \.self) { n in
-                        Button { change(n, "add") } label: {
-                            HStack {
-                                Image(systemName: "plus.circle")
-                                Text(n)
-                                Spacer()
-                            }.contentShape(Rectangle())
+                ForEach(addSections, id: \.0) { sec in
+                    Section(sec.0) {
+                        ForEach(sec.1, id: \.self) { n in
+                            Button { change(n, "add") } label: {
+                                HStack {
+                                    Image(systemName: "plus.circle")
+                                    Text(n)
+                                    Spacer()
+                                }.contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("label-add-" + n)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("label-add-" + n)
                     }
+                    .accessibilityIdentifier("label-add-section-" + sec.0)
                 }
             }
             }
-            .navigationTitle("Labels")
+            .navigationTitle("Labels · this image")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .task { await load() }
+        .task { await groups.load() }
     }
 
     private func load() async {
