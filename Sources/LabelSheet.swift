@@ -133,8 +133,15 @@ final class LabelGroups: ObservableObject {
                 t.append((g, labs))
             }
         }
-        let other = all.filter { !used.contains($0.lowercased()) }
+        var other = all.filter { !used.contains($0.lowercased()) }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        // #87: new labels not in label_groups.txt yet go to their column by name
+        // ("impaint needed ..." -> Inpaint, "body ..." -> Body) instead of Other
+        for l in other {
+            guard let g = Self.autoGroup(l), let i = t.firstIndex(where: { $0.0 == g }) else { continue }
+            t[i].1.append(l)
+            other.removeAll { $0 == l }
+        }
         if !other.isEmpty { t.append(("Other", other)) }
         tabs = t
         subs = sb
@@ -188,7 +195,19 @@ final class LabelGroups: ObservableObject {
         groupOf = m
     }
 
-    func group(of label: String) -> String? { groupOf[label.lowercased()] }
+    func group(of label: String) -> String? {
+        if let g = groupOf[label.lowercased()] { return g }
+        if let g = Self.autoGroup(label), fileGroups[g] != nil { return g }   // #87: new labels by name
+        return nil
+    }
+
+    /// #87: column of a label that label_groups.txt does not list yet, from its name.
+    static func autoGroup(_ label: String) -> String? {
+        let l = label.lowercased().trimmingCharacters(in: .whitespaces)
+        if l.hasPrefix("impaint needed") || l.hasPrefix("inpaint needed") { return "Inpaint" }
+        if l.hasPrefix("body") { return "Body" }
+        return nil
+    }
 
     /// Pose / Framing / Secondary pose (subgroups included), from label_groups.txt
     func isPose(_ label: String) -> Bool {
@@ -322,7 +341,8 @@ struct TabbedLabelSheet: View {
                 if swapMode { swapSection }
                 undoRow
                 LabelSearchBar(text: $query, prompt: "Search all labels")
-                if query.isEmpty {
+                // #87: the columns stay on screen while searching (a tapped column narrows the search to it)
+                Group {
                     // all tabs on screen, wrapping onto a second row
                     WrapLayout(spacing: 6) {
                         ForEach(["Recent"] + groups.tabs.map { $0.0 }, id: \.self) { t in
@@ -335,16 +355,23 @@ struct TabbedLabelSheet: View {
                         }
                     }
                     .padding(.horizontal, 12)
-                    comboRow
+                    if query.isEmpty { comboRow }
                 }
                 ScrollView {
                     onThisFile
                     if !query.isEmpty {
-                        searchCombos
-                        let hits = groups.tabs.flatMap { $0.1 }.reduce(into: [String]()) { a, l in if !a.contains(l) { a.append(l) } }
-                            .filter { LabelMatch.matches($0, query) }
-                        if !searchComboList.isEmpty && !hits.isEmpty { header("Labels") }
-                        chips(hits)
+                        if tab == "Recent" { searchCombos }
+                        // hits grouped under their column, each label once (first column wins)
+                        let cols = groups.tabs.filter { tab == "Recent" || $0.0 == tab }
+                        let byCol: [(String, [String])] = cols.reduce(into: [(String, [String])]()) { acc, c in
+                            let seen = Set(acc.flatMap { $0.1 })
+                            let h = c.1.filter { !seen.contains($0) && LabelMatch.matches($0, query) }
+                            if !h.isEmpty { acc.append((c.0, h)) }
+                        }
+                        ForEach(byCol, id: \.0) { c in
+                            header(c.0)
+                            chips(c.1)
+                        }
                     } else if tab == "Recent" {
                         recent
                     } else {
