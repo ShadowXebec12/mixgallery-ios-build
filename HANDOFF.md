@@ -8,6 +8,9 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-18 - Pose label sort = DOpus Pose Group column (gallery 9debda6 LIVE 8899, app 266f52d IPA run 44460439700)
+- `_pose_group_text()` ports pose-group-column.js (pose-group-map.txt + label_groups.txt): sort key + row field `pg`; app headers use `pg`. search_index SCHEMA 8 (poselabel column = same text). ass pinup: 63 groups, /pose page 1.8 s. Not phone-tested; web app headers unchanged.
+
 ## 2026-11-18 (later) - Simulator-tested: IPA 43de9d0 (CI run 44441123277)
 - New `Tests/UITests/SpeedUITests.swift` (`[uitestspeed]` runs only these): mock gets a 30k album `big ass pinup`, `/_set`
   latency (thumbs 0.15 s/batch, pages 0.4 s), `/_thumbhits`, `/_lastxalbum`, `/pose?paths=1`. Tiles report
