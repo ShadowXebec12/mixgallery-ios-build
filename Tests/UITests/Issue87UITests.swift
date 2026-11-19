@@ -1,0 +1,245 @@
+import XCTest
+
+/// 2026-11-19 round: drag select from one image, label sheet hold-Save combo + Undo, combos in search,
+/// Jobs tab lists, viewer Labels and quick tags grouping. Real app in the simulator against
+/// Tests/mock_server.py; every step leaves a screenshot.
+final class Issue87UITests: XCTestCase {
+    var app: XCUIApplication!
+    private let server = "http://127.0.0.1:8899"
+
+    override func setUp() {
+        continueAfterFailure = true
+        _ = try? Data(contentsOf: URL(string: server + "/_reset")!)
+    }
+
+    private func launch(_ sets: [String] = []) {
+        app = XCUIApplication()
+        var args = ["-uiTestReset", "-uiTestNoSync"]
+        for s in ["server=" + server, "sendToPC=false", "viewerAutoHideSecs=0", "tileCaptions=true"] + sets {
+            args += ["-uiTestSet", s]
+        }
+        app.launchArguments = args
+        app.launch()
+    }
+
+    private func el(_ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func text(_ t: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", t)).firstMatch
+    }
+
+    private func shot(_ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = "87 " + name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    @discardableResult
+    private func need(_ e: XCUIElement, _ what: String, timeout: TimeInterval = 20,
+                      file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        if e.waitForExistence(timeout: timeout) { return true }
+        shot("MISSING " + what)
+        XCTFail("missing: " + what, file: file, line: line)
+        return false
+    }
+
+    private var grid: XCUIElement { app.collectionViews["grid"] }
+
+    private func openAlbum(_ name: String = "frontal pinup") {
+        let handle = el("sidebar-handle")
+        if handle.waitForExistence(timeout: 20) { handle.tap() } else { el("toolbar-sidebar").tap() }
+        need(el("side-albums"), "sidebar opened")
+        el("side-albums").tap()
+        let row = el("side-row-" + name)
+        need(row, "album row " + name)
+        row.tap()
+        need(grid.cells.firstMatch, "grid cells for " + name)
+        sleep(1)
+    }
+
+    private func posts(_ path: String) -> [[String: Any]] {
+        guard let d = try? Data(contentsOf: URL(string: server + "/_log")!),
+              let all = (try? JSONSerialization.jsonObject(with: d)) as? [[String: Any]] else { return [] }
+        return all.filter { ($0["path"] as? String) == path }
+    }
+
+    private func selectedCount() -> Int {
+        let l = el("batch-count").label
+        return Int(l.split(separator: " ").first ?? "") ?? -1
+    }
+
+    /// Not in select mode: a sideways drag that starts on one image turns selection on and selects the run.
+    func test87a_DragSelectFromOneImage() {
+        launch(["columns=3"])
+        openAlbum()
+        XCTAssertFalse(el("batch-count").exists, "not selecting yet")
+        let a = grid.cells.element(boundBy: 0), b = grid.cells.element(boundBy: 2)
+        a.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: b.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)))
+        need(el("batch-count"), "selection bar after drag")
+        sleep(1)
+        let n = selectedCount()
+        print("DRAGSELECT", el("batch-count").label)
+        XCTAssertGreaterThanOrEqual(n, 2, "drag from one image selected the run: \(el("batch-count").label)")
+        shot("a1 drag selected from one image")
+    }
+
+    private func openSheetOnTwo() {
+        el("toolbar-select").tap()
+        grid.cells.element(boundBy: 0).tap()
+        grid.cells.element(boundBy: 1).tap()
+        need(el("pill-labels"), "labels pill")
+        el("pill-labels").tap()
+        need(el("labelsheet-mode"), "label sheet")
+    }
+
+    /// Hold Save -> Save as combo, then apply: the combo lands in its pose folder and the labels go out.
+    /// Then the sheet's Undo puts the two hidden images back, selected.
+    func test87b_HoldSaveComboThenUndo() {
+        launch(["hideAfterLabel=true", "columns=3"])
+        openAlbum()
+        openSheetOnTwo()
+        el("labelsheet-tab-Pose").tap()
+        need(el("labelsheet-cowgirl"), "cowgirl chip")
+        el("labelsheet-cowgirl").tap()
+        el("labelsheet-tab-Framing").tap()
+        need(el("labelsheet-lower body"), "lower body chip")
+        el("labelsheet-lower body").tap()
+        shot("b1 two labels staged")
+        el("labelsheet-save").press(forDuration: 1.2)
+        let item = app.buttons["Save as combo, then apply"]
+        need(item, "hold Save menu item")
+        shot("b2 hold save menu")
+        item.tap()
+        need(app.alerts.firstMatch, "combo name alert")
+        app.alerts.buttons["Save and apply"].tap()
+        sleep(4)
+        let batches = posts("/label_batch").compactMap { $0["json"] as? [String: Any] }
+        let adds = batches.filter { ($0["op"] as? String) == "add" }.flatMap { ($0["labels"] as? [String]) ?? [] }
+        XCTAssertTrue(adds.contains("cowgirl") && adds.contains("lower body"), "labels applied: \(batches)")
+        let combos = posts("/label_combos").compactMap { $0["json"] as? [String: Any] }.last
+        let list = (combos?["combos"] as? [[String: Any]]) ?? []
+        let mine = list.first { (($0["labels"] as? [String]) ?? []).sorted() == ["cowgirl", "lower body"] }
+        XCTAssertEqual(mine?["group"] as? String, "cowgirl", "combo filed under its pose folder: \(list)")
+        XCTAssertTrue(((combos?["groups"] as? [String]) ?? []).contains("cowgirl"), "cowgirl folder made")
+        shot("b3 grid after apply (2 hidden)")
+
+        // Undo from the label sheet
+        if !el("pill-labels").exists { el("toolbar-select").tap() }
+        grid.cells.element(boundBy: 0).tap()
+        need(el("pill-labels"), "labels pill again")
+        el("pill-labels").tap()
+        need(el("labelsheet-undo"), "Undo in the label sheet")
+        shot("b4 undo row")
+        el("labelsheet-undo").tap()
+        sleep(3)
+        let removes = posts("/label_batch").compactMap { $0["json"] as? [String: Any] }
+            .filter { ($0["op"] as? String) == "remove" }.flatMap { ($0["labels"] as? [String]) ?? [] }
+        XCTAssertTrue(removes.contains("cowgirl") && removes.contains("lower body"), "one undo took both labels off: \(removes)")
+        need(el("batch-count"), "selection after undo")
+        print("UNDO", el("batch-count").label)
+        XCTAssertEqual(selectedCount(), 2, "the two images are back and selected: \(el("batch-count").label)")
+        shot("b5 after undo, images back selected")
+    }
+
+    /// Typing in the sheet's search shows matching combos under a Combos header.
+    func test87c_SearchShowsCombos() {
+        launch()
+        openAlbum()
+        openSheetOnTwo()
+        let field = app.textFields["Search all labels"]
+        need(field, "search field")
+        field.tap()
+        field.typeText("doggy")
+        need(text("Combos"), "Combos header in search")
+        need(el("labelsheet-recent-doggystyle+lower body"), "saved combo doggy low in results")
+        shot("c1 combos in search")
+        el("labelsheet-recent-doggystyle+lower body").tap()
+        XCTAssertTrue(el("labelsheet-save").label.contains("("), "combo staged: \(el("labelsheet-save").label)")
+    }
+
+    /// Hold the labels pill: Recent combos and Pinned combos sections.
+    func test87d_LabelPillMenuRecents() {
+        launch()
+        openAlbum()
+        openSheetOnTwo()
+        el("labelsheet-tab-Pose").tap()
+        el("labelsheet-oral").tap()
+        el("labelsheet-tab-Framing").tap()
+        el("labelsheet-close up").tap()
+        el("labelsheet-save").tap()
+        sleep(3)
+        if !el("pill-labels").exists { el("toolbar-select").tap() }
+        grid.cells.element(boundBy: 2).tap()
+        need(el("pill-labels"), "labels pill")
+        el("pill-labels").press(forDuration: 1.0)
+        need(app.buttons["More label actions"], "hold menu")
+        let combo = app.buttons.matching(NSPredicate(format: "label CONTAINS 'close up + oral' OR label CONTAINS 'oral + close up'")).firstMatch
+        need(combo, "recent combo in the hold menu")
+        shot("d1 hold menu with recent combo")
+    }
+
+    /// Jobs tab: live jobs, past jobs by model, pin one, queued images grouped by model with Send.
+    func test87e_JobsTab() {
+        launch()
+        openAlbum()
+        el("toolbar-select").tap()
+        grid.cells.element(boundBy: 0).tap()
+        grid.cells.element(boundBy: 1).tap()
+        el("pill-more").tap()
+        let q = app.buttons["Queue for job"]
+        need(q, "Queue for job")
+        q.tap()
+        sleep(1)
+        app.tabBars.buttons["Jobs"].tap()
+        need(el("jobs-live-dev"), "live dev row")
+        let send = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'jobs-queue-send-'")).firstMatch
+        need(send, "per-model Send")
+        shot("e1 jobs tab top")
+        send.tap()
+        sleep(2)
+        let gf = posts("/chargen").compactMap { $0["json"] as? [String: Any] }.first { ($0["cmd"] as? String) == "genfilelist" }
+        XCTAssertNotNil(gf, "genfilelist sent")
+        let content = ((gf?["args"] as? [String: Any])?["content"] as? String) ?? ""
+        XCTAssertEqual(content.split(separator: "\n").count, 2, "the 2 queued paths of that model: \(String(describing: gf))")
+        print("QUEUESEND", String(describing: gf))
+        let model = el("jobs-past-model-v4.5")
+        var tries = 0
+        while !model.exists && tries < 8 { app.swipeUp(); tries += 1 }
+        need(model, "past jobs v4.5 group")
+        let pin = el("jobs-pin-id0000")
+        tries = 0
+        while !pin.isHittable && tries < 6 { app.swipeUp(); tries += 1 }
+        need(pin, "pin button")
+        pin.tap()
+        sleep(1)
+        need(text("Pinned"), "Pinned section")
+        shot("e2 past jobs pinned")
+    }
+
+    /// Viewer ... > Labels and quick tags: Add a label is grouped like the label sheet.
+    func test87f_ViewerLabelsGrouped() {
+        launch()
+        openAlbum()
+        grid.cells.element(boundBy: 0).tap()
+        need(el("viewer-more"), "viewer more")
+        el("viewer-more").tap()
+        let item = app.buttons["Labels and quick tags"]
+        need(item, "Labels and quick tags item")
+        item.tap()
+        need(el("quick-bad"), "quick tags")
+        var tries = 0
+        while !text("Framing").exists && tries < 6 { app.swipeUp(); tries += 1 }
+        need(text("Framing"), "Framing group header")
+        XCTAssertTrue(el("label-add-lower body").exists, "lower body listed")
+        shot("f1 viewer labels grouped")
+        el("label-add-lower body").tap()
+        sleep(2)
+        let sent = posts("/label").compactMap { $0["json"] as? [String: Any] }
+        XCTAssertEqual(sent.count, 1, "one image only: \(sent)")
+        XCTAssertEqual(sent.first?["path"] as? String, "/mock/fro/fro000.png")
+    }
+}

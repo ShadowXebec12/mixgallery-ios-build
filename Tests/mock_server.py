@@ -277,6 +277,22 @@ class H(BaseHTTPRequestHandler):
 
         if route == "/label_groups":
             return self._send(200, LABEL_GROUPS)
+        if route == "/job_history":
+            jobs = [{"file": "20261118_1%04d_job.json" % i, "id": "id%04d" % i,
+                     "model": ["v4.5", "v4.5", "v5", "v3"][i % 4], "time": "2026-11-18 10:%02d:00" % (i % 60),
+                     "char": ["yae miko", "tifa lockhart", "doll (one piece)"][i % 3], "n": 10 + i, "mode": "i2i"}
+                    for i in range(40)]
+            return self._send(200, {"jobs": jobs})
+        if route == "/jobs_live":
+            return self._send(200, {"targets": [
+                {"id": "dev", "state": "running", "chars": ["yae miko"], "last": "gen 3/64",
+                 "queued": [{"n": 2, "what": "album tifa lockhart i2i ass pinup"}], "queue_count": 1},
+                {"id": "v5", "state": "idle", "chars": [], "last": "", "queued": [], "queue_count": 0},
+                {"id": "mix", "state": "idle"}]})
+        if route == "/pose_group_of":
+            labs = [x for x in q.get("labels", [""])[0].split("|") if x]
+            grp = next((g for g in ("doggystyle", "cowgirl", "oral") if g in labs), "")
+            return self._send(200, {"group": grp})
         if route == "/label_combos":
             with LOCK:
                 return self._send(200, COMBOS)
