@@ -8,6 +8,23 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-18 - Instant thumbs + speed round (branch perf/instant-thumbs bb2a82b, CI run 44429947301; TEST server 18899)
+Plain summary: thumbs where you stop show at once (phone-cached ones never wait for the server), a relaunch shows the
+album's thumbs before the server answers, Unlabeled pose/character pickers are searchable, long press has Copy image.
+- Cause measured: server thumbs were fine (30 at random spots 0.13 s, repeat 0.02 s). App: a thumb already on the phone
+  waited for one of 4 network batch slots (`pump`), shared with look-ahead; flung-past tiles filled the slots.
+- `ImageLoader` (API.swift): `thumb()` reads the phone copy on its own `diskQ` (skips tiles gone by then); only misses
+  go to `high`. Visible tiles get 4 batches, look-ahead 2 more of its own (`lookBatches`). `setFlinging` (GridVC
+  `trackFling`, > 2500 pt/s): no new server batches while flinging, lapses 0.3 s after the last frame.
+- `PathSnapshots` (API.swift): each view's path list saved in Caches/pathlists (key = server + Source JSON, 40 kept).
+  `GridModel.firstPage` shows it as blank rows with thumbs while page 0 loads (`previewing` blocks page fetches),
+  keeps it if total + first path match, else drops it; `loadPaths` saves the fresh list.
+- Unlabeled: Pose ▾ opens `XPoseSearchSheet` (search over pose tags, characters, classifier groups); Album options
+  Character = `XCharSearchList`. Grid long press: `copyImage` (phone clipboard, original PNG) in Settings order list;
+  PC clip on one image used `selected` after the long press restored the old selection ("Nothing selected"): uses `want`.
+- Server speed fixes are on the TEST server only (gallery `gallery_server_speedtest.py` af6657b, port 18899): set the
+  app's server to `:18899` to test them. App works on both. NOT checked on a phone (CI compile only).
+
 ## 2026-11-17 - #86 mix cards + #75 mix ids (branch fix/85-search-chips-labels f7dd05f, IPA f7dd05f, CI run 44163013766 attempt 2)
 - Mix cards (`MixCards.swift` only): controls pinned at the top (no longer scroll away), always-visible search box
   (artist, mix text, note, style label), Style chip filters by one style label, columns 1-5 (`mixCardsCols`,
