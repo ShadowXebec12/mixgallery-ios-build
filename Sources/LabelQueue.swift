@@ -168,17 +168,48 @@ final class LabelRetry: ObservableObject {
         return false
     }
 
+    /// #87: changes the server already has (a timed-out request that DOpus applied anyway) leave the
+    /// queue: one /imglabels_batch call for every queued image. Runs before each retry, so stuck ones
+    /// that were really applied clear themselves. Returns false when the server could not be asked.
+    @discardableResult
+    func dropApplied() async -> Bool {
+        let paths = Array(Set(items.flatMap { $0.op.paths }))
+        guard !paths.isEmpty,
+              let d = try? await API.postJSON("/imglabels_batch", ["paths": paths], timeout: 30),
+              let have = d["labels"] as? [String: [String]] else { return false }
+        let before = items.count
+        items.removeAll { it in
+            it.op.paths.allSatisfy { p in
+                guard let now = have[p] else { return false }     // queued while we asked: keep
+                let on = Set(now.map { $0.lowercased() })
+                return it.op.labels.allSatisfy { on.contains($0.lowercased()) == (it.op.op == "add") }
+            }
+        }
+        if items.count != before {
+            ClientLog.log("label", "retry queue: \(before - items.count) change(s) were already on the server, cleared")
+            save()
+        }
+        return true
+    }
+
     /// Send one due item (or every stuck one when forced from the pill).
     func tick(force: Bool) async {
         guard !busy, !items.isEmpty else { return }
-        if force { for i in items.indices { items[i].stuck = false; items[i].next = .distantPast } }
-        guard let i = items.firstIndex(where: { !$0.stuck && $0.next <= Date() }) else { return }
         busy = true
         defer { busy = false }
+        if force { for i in items.indices { items[i].stuck = false; items[i].next = .distantPast } }
+        let due = items.contains { !$0.stuck && $0.next <= Date() }
+        // stuck ones are re-checked too (each tick), so a pill for changes that did land goes away
+        guard due || items.contains(where: { $0.stuck }) else { return }
+        await dropApplied()
+        guard let i = items.firstIndex(where: { !$0.stuck && $0.next <= Date() }) else { return }
         let it = items[i]
         do {
-            // the server answered: images it refused (too-long path, gone file) cannot be helped by a retry
-            let d = try await API.postJSONLoose("/label_batch", ["paths": it.op.paths, "labels": it.op.labels, "op": it.op.op])
+            // the server answered: images it refused (too-long path, gone file) cannot be helped by a retry.
+            // 200 s: the server waits up to 150 s for DOpus; the old 60 s gave up while DOpus was still
+            // applying, so a retry that worked was counted as failed and ended up "stuck" (#87)
+            let d = try await API.postJSONLoose("/label_batch", ["paths": it.op.paths, "labels": it.op.labels, "op": it.op.op],
+                                                timeout: 200)
             if let n = d["failed"] as? Int, n > 0 {
                 ClientLog.log("label", "retry \(it.op.op) \(it.op.labels): \(n) of \(it.op.paths.count) refused by the server")
             }
