@@ -8,6 +8,20 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-19 (evening) - #87 round 2: tags sort groups, Undo in View menu, stuck retries, badges, scroll memory, View selected (branch feat/87-labels-jobs-dragselect 29c3700, IPA 29c3700)
+Plain summary: tags sort groups are merged and collapsible, Undo moved to the View menu, stuck label changes clear themselves, Unlabeled albums show badges, each album keeps its scroll spot, new impaint/body labels land in their column, label search keeps the columns, long press > View selected.
+- Tags sort (`pggroup=count`, gallery c64f066 + b79310b LIVE 8899): server merges look-alike groups by label set, biggest first, newest first inside, rows carry `pg`/`pgn`, page 0 carries `groups` [[header, size]]. App: `PGGroup`/`PoseGroupStore` (API.swift), `poseGroupKey` (Source.swift); grouped sort is sparse (loads by position); GridVC sections from the group list (`fixedSections`), headers pinned (`sectionHeadersPinToVisibleBounds`), tap = collapse/expand one group, right button = all; a toggle is one reloadData with the header kept in place (was per-item delete/insert, ~1 s on 10k). In-app toggle 9-39 ms on the 30k mock album.
+- Undo: label sheet row gone (`onUndo` no longer passed); View menu "Undo ..." posts `.undoLabels` -> `undoAndReselect`. Grid "Labeled N · Undo" pill kept.
+- Stuck retries: cause = retry timeout 60 s vs server DOpus wait 150 s. `LabelRetry.dropApplied()` asks `/imglabels_batch` before every retry and on every tick while stuck items exist, retry timeout 200 s.
+- Badges: `/xalbum` rows carry `rl` (all real labels); `Row.badgeLabels`; `rl` kept in sync on label change / LabelSync.
+- Scroll memory: anchor map was wiped at 41 views (now oldest-first trim, 300), restore gave up before page 0 (now waits), and the per-view key was JSON with random key order (now `.sortedKeys`). Existing saved spots/sorts are lost once (new keys).
+- Label sheet: unlisted "impaint needed..." -> Inpaint, "body..." -> Body (`LabelGroups.autoGroup`); search keeps the column tabs, hits grouped by column, a tapped column narrows the search.
+- Grid long press with a selection: "View selected (N)" -> viewer on only those rows (`Opened.only`, `selectedViewer`).
+- Version shows the commit: CI adds `GitCommit` to Info.plist; Settings shows "0.9 (29c3700)".
+- DOpus label sync (gallery f9c7599 LIVE): label_log lines go to memory + /labelchanges before the db write; db write 0.3 s lock wait, retried; only 8899 writes. A stale TEST server (18899, gallery_server_speedtest.py) also folded the log since 2026-11-18 19:18: db locks + ~2,160 duplicate label rows (Nov 18-19), not cleaned yet (asked the owner). That test server was stopped.
+- Tests: `Tests/UITests/Issue87UITests.swift` 14 tests (`[uitest87]`, `[uitest87jn]`, `[uitest87stress]`), all pass across runs 44596312047 + 44600912478. Old IPA `past versions\MixGallery 0.9 cda400e.ipa`. Build repo private. NOT checked on a phone.
+- Still open: Settings screen listing stuck label changes with copyable paths (mockup shown, waiting for the owner's go).
+
 ## 2026-11-19 - Drag select, label sheet combo/undo, Jobs tab lists (branch feat/87-labels-jobs-dragselect cda400e, IPA cda400e, CI run 44548208639)
 Plain summary: drag sideways on any image to start selecting; label sheet hold-Save saves a combo first, Undo brings the images back selected; Jobs tab shows the Discord bot's job lists.
 - Grid (GridVC `rangePan`): a sideways drag that starts on an image turns selection on (no Select tap needed); `cv.panGestureRecognizer.require(toFail:)` the range pan. Vertical = scroll as before. Long press still = context menu.
