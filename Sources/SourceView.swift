@@ -483,10 +483,12 @@ struct Opened: Identifiable {
     var autoplay = false
     /// First row of the loaded run the viewer was opened on: the viewer's row 0 is the grid's row `base`.
     var base = 0
+    /// #87 "View selected": the viewer shows only these grid rows (viewer row k = grid row only[k])
+    var only: [Int]? = nil
     /// One open of the viewer: if SwiftUI rebuilds the viewer while it is open (a label change or
     /// sheet re-renders the screen), it resumes on the image you were on, not the start (#74 item 14)
     let token = UUID()
-    var id: String { "\(index)-\(autoplay)" }
+    var id: String { "\(index)-\(autoplay)-\(only?.count ?? -1)" }
 }
 
 // MARK: - A source's screen: filter chips + grid + toolbar (filters, select, view options)
@@ -1098,6 +1100,9 @@ struct GridScreen: View {
         .fullScreenCover(item: $opened) { o in
             // the viewer gets the unbroken run of loaded rows around the opened image; its row 0 is
             // the grid's row o.base, so every index crossing over is shifted by that
+            if let only = o.only {
+                selectedViewer(o, only)
+            } else {
             let vrows = model.run(from: o.base, through: o.index)
             let vend = o.base + vrows.count
             ViewerRepresentable(rows: vrows, start: o.index - o.base, isV3: source.v3,
@@ -1124,6 +1129,7 @@ struct GridScreen: View {
                                 })
                 .ignoresSafeArea()
                 .background(ClearCoverBackground())   // the grid shows through while swiping to close
+            }
         }
         .sheet(isPresented: $showLabelPicker) {
             // same grouped sheet as the viewer (label_groups.txt tabs, Recent): a check = on every selected image
@@ -1458,8 +1464,47 @@ struct GridScreen: View {
     // MARK: actions
 
     /// Grid long press entries that act on one image: run the selection action on just that image.
+    /// #87 "View selected": the viewer on just the selected images. Labels, stars and quick tags work
+    /// as usual; unselecting there takes the image out of the grid selection.
+    @ViewBuilder
+    private func selectedViewer(_ o: Opened, _ only: [Int]) -> some View {
+        let ok = only.filter { $0 < model.rows.count && !model.rows[$0].isBlank }
+        ViewerRepresentable(rows: ok.map { model.rows[$0] }, start: ok.firstIndex(of: o.index) ?? 0, isV3: source.v3,
+                            allLabels: source.kind == .xalbum, autoplay: false,
+                            session: o.token,
+                            pose: source.albumName ?? "",
+                            selected: Set(ok.indices.filter { selected.contains(ok[$0]) }),
+                            onSelectionChanged: { s in
+                                selected = Set(s.compactMap { $0 < ok.count ? ok[$0] : nil })
+                                    .union(selected.subtracting(ok))
+                            },
+                            onFilter: { f in
+                                opened = nil
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onViewerFilter(f) }
+                            },
+                            onClose: { opened = nil },
+                            onNearEnd: {},
+                            moreAfter: false,
+                            onCloseAt: { k in
+                                if k < ok.count { revealPath = model.rows[ok[k]].p; revealToken += 1 }
+                            })
+            .ignoresSafeArea()
+            .background(ClearCoverBackground())
+    }
+
     private func gridMenuAction(_ id: String, _ i: Int) {
         guard i < model.rows.count, !model.rows[i].isBlank else { return }
+        if id == "viewSelected" {
+            let want = selected
+            Task { @MainActor in
+                await model.fill(want)          // sparse grid: rows of selected tiles not fetched yet
+                let only = want.sorted().filter { $0 < model.rows.count && !model.rows[$0].isBlank }
+                guard !only.isEmpty else { show("Nothing selected"); return }
+                API.v5 = source.v5 == true
+                opened = Opened(index: only.contains(i) ? i : only[0], only: only)
+            }
+            return
+        }
         if id == "slideshow" {
             slidePlay = SlidePlay(rows: Array(model.rows[i...].prefix(while: { !$0.isBlank })), v3: source.v3)
             return

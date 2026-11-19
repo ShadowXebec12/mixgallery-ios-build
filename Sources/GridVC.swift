@@ -1250,6 +1250,12 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             // #84: up to 8 entries. Labels picked in Settings > Grid > Long press labels come first
             // (tap toggles the label on this image), then Settings > Order > Grid long press menu.
             var items: [UIAction] = []
+            // #87: with images selected, the first entry opens the viewer on just those
+            if let self = self, self.selecting, !self.selected.isEmpty {
+                items.append(UIAction(title: "View selected (\(self.selected.count))", image: UIImage(systemName: "rectangle.stack")) { _ in
+                    self.onMenuAction?("viewSelected", i)
+                })
+            }
             let have = Set(r.labels.map { $0.lowercased() })
             for l in Prefs.gridMenuLabels.prefix(8) {
                 let on = !r.wd && have.contains(l.lowercased())
