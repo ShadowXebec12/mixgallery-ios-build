@@ -8,6 +8,18 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-19 - Drag select, label sheet combo/undo, Jobs tab lists (branch feat/87-labels-jobs-dragselect cda400e, IPA cda400e, CI run 44548208639)
+Plain summary: drag sideways on any image to start selecting; label sheet hold-Save saves a combo first, Undo brings the images back selected; Jobs tab shows the Discord bot's job lists.
+- Grid (GridVC `rangePan`): a sideways drag that starts on an image turns selection on (no Select tap needed); `cv.panGestureRecognizer.require(toFail:)` the range pan. Vertical = scroll as before. Long press still = context menu.
+- Label sheet (TabbedLabelSheet, shared by grid + viewer): Save is a `Menu` with primaryAction; hold = "Save as combo, then apply". Search shows matching saved / pinned / recent combos under "Combos". Grid only (`onUndo`): Undo row undoes the whole last action (`LabelOp.batch`, one Save = one undo step; the grid pill Undo now also undoes the whole action) and `GridModel.restore` puts rows hidden by Hide after labeling back, then selects them.
+- Labels pill hold menu: 5 recent single labels, 5 recent combos, pinned combos.
+- Smart combo folders: `ComboStore.addSmart` asks gallery `/pose_group_of` (pose-group-map.txt best group); exact-name folder reused, else made. Explicit "Ungrouped" untouched. Folders ass/reverse renamed to ass pinup / reverse cowgirl on the server.
+- Jobs tab: "Running now" from `/jobs_live`, "Past jobs" from `/job_history` grouped v4.5 / v5 / v3, filter box, pin (phone UserDefaults `pinnedPastJobs`), hold = copy job name for /rerunjob. No rerun from the app (bot-only logic). Queued images: `JobQueue.models` (Model label, then view, then folder), one section + Send per model (v4.5 -> default/alt, v5 -> v5, v3 -> the picked account, no V3 route).
+- Viewer ... > Labels and quick tags: Add a label grouped like the label sheet (tabs + subgroups, LabelOrder); was already current image only.
+- Tests: `Tests/UITests/Issue87UITests.swift` (`[uitest87]`), 6/6 pass. Mock `/label_batch` changes were [label, path], real server sends [path, label]: fixed in the mock.
+- Server: gallery c5a5997 LIVE 8899. Old IPA `past versions\MixGallery 0.9 266f52d.ipa`. Build repo private. NOT checked on a phone.
+- Still open: app version still shows "0.9" without the commit (saved rule, not wired yet).
+
 ## 2026-11-18 - Pose label sort = DOpus Pose Group column (gallery 9debda6 LIVE 8899, app 266f52d IPA run 44460439700)
 - `_pose_group_text()` ports pose-group-column.js (pose-group-map.txt + label_groups.txt): sort key + row field `pg`; app headers use `pg`. search_index SCHEMA 8 (poselabel column = same text). ass pinup: 63 groups, /pose page 1.8 s. Not phone-tested; web app headers unchanged.
 
