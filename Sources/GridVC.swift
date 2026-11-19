@@ -273,6 +273,7 @@ final class ThumbCell: UICollectionViewCell {
         token = nil
         key = ""
         iv.image = nil
+        accessibilityValue = "empty"     // UI tests: "thumb" once the tile shows its image
         onHeart = nil
         onPick = nil
         onCopy = nil
@@ -330,6 +331,7 @@ final class ThumbCell: UICollectionViewCell {
             token = nil
             key = ""
             iv.image = nil
+            accessibilityValue = "empty"
         }
         decorate(selected: false, buttons: false, fav: false, starCount: 0)
         setNoPose(false)
@@ -348,6 +350,7 @@ final class ThumbCell: UICollectionViewCell {
         token = ImageLoader.shared.thumb(path) { [weak self] img in
             guard let self = self, self.key == path else { return }
             self.iv.image = img
+            self.accessibilityValue = img == nil ? "empty" : "thumb"
         }
     }
 

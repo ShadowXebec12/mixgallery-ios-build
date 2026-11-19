@@ -17,7 +17,8 @@ from urllib.parse import parse_qs, urlparse
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8899
 
 ALBUMS = [("frontal pinup", "fro", 450), ("ass pinup", "ass", 450), ("prone bone sex", "pro", 450),
-          ("zz untagged test", "unt", 12)]      # 5 rows with no label, 7 with a real one
+          ("zz untagged test", "unt", 12),      # 5 rows with no label, 7 with a real one
+          ("big ass pinup", "big", 30000)]      # speed tests: as big as the real ass pinup album
 # classifier-grouped images that are in no album and have no label yet
 UNLABELED = {"paizuri": ["/mock/unl/unl%03d.png" % i for i in range(8)],
              "boobs": ["/mock/unl/unl%03d.png" % i for i in range(8, 12)]}
@@ -56,6 +57,10 @@ POSELISTS = {}        # path -> set of pose list names
 PAGEHITS = {}         # "route|name|page" -> times requested (catches a page fetched twice)
 LASTPOSE = {}         # query of the latest /pose request (checks what the grid asked for)
 APPDATA = {}          # (app, kind) -> {updatedAt, data}
+# speed tests: latency like the real server over Wi-Fi (set by /_set, cleared by /_reset)
+DELAY = {"thumbs": 0.0, "page": 0.0, "page0": 0.0}
+THUMBHITS = [0]       # thumbnails served (POST /thumbs paths + GET /thumb)
+LASTXALBUM = {}       # query of the latest /xalbum page request
 
 
 def rows_for(slug, n):
@@ -98,7 +103,8 @@ XALB = []
 for _i in range(40):
     _p = "/mock/xal/xal%03d.png" % _i
     XALB.append({"p": _p, "n": "xal%03d.png" % _i, "s": str(2000 + _i), "h": "hashxal%03d" % _i,
-                 "d": 1760000000 + _i * 60, "stars": 0, "c": [], "tags": ["reverse cowgirl" if _i % 4 else "prone bone"],
+                 "d": 1760000000 + _i * 60, "stars": 0, "c": [CHARS[_i % 3]],
+                 "tags": ["reverse cowgirl" if _i % 4 else "prone bone"],
                  "real": [] if _i % 2 == 0 else ["oral"]})
 
 
@@ -245,8 +251,21 @@ class H(BaseHTTPRequestHandler):
         if route == "/_lastpose":
             with LOCK:
                 return self._send(200, LASTPOSE)
+        if route == "/_set":
+            for k in DELAY:
+                if k in q:
+                    DELAY[k] = float(q[k][0])
+            return self._send(200, dict(DELAY))
+        if route == "/_thumbhits":
+            return self._send(200, {"n": THUMBHITS[0]})
+        if route == "/_lastxalbum":
+            with LOCK:
+                return self._send(200, LASTXALBUM)
         if route == "/_reset":
             with LOCK:
+                for k in DELAY:
+                    DELAY[k] = 0.0
+                LASTXALBUM.clear()
                 LOG.clear()
                 STARS.clear()
                 LABEL_EDITS.clear()
@@ -265,13 +284,23 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, [{"pose": "mock unlabeled", "count": len(XALB), "sample": XALB[0]["p"],
                                      "tab": "api", "sub": "Best riz"}])
         if route == "/xtags":
-            cnt = {}
+            cnt, ccnt = {}, {}
             for r in XALB:
                 for t in r["tags"]:
                     cnt[t] = cnt.get(t, 0) + 1
-            return self._send(200, {"tags": [{"tag": t, "count": c} for t, c in sorted(cnt.items())], "chars": []})
+                for c in r["c"]:
+                    ccnt[c] = ccnt.get(c, 0) + 1
+            return self._send(200, {"tags": [{"tag": t, "count": c} for t, c in sorted(cnt.items())],
+                                    "chars": [{"char": c, "count": n} for c, n in sorted(ccnt.items())]})
         if route == "/xalbum":
-            rows = [xal_row(r) for r in XALB]
+            tag = q.get("tag", [""])[0]
+            chars = [c for c in q.get("char", []) if c]
+            pick = [r for r in XALB if (not tag or tag in r["tags"]) and (not chars or any(c in r["c"] for c in chars))]
+            rows = [xal_row(r) for r in pick]
+            if not q.get("paths"):
+                with LOCK:
+                    LASTXALBUM.clear()
+                    LASTXALBUM.update(q)
             if q.get("paths"):
                 return self._send(200, {"total": len(rows), "paths": [r["p"] for r in rows]})
             page = int(q.get("page", ["0"])[0] or 0)
@@ -307,7 +336,12 @@ class H(BaseHTTPRequestHandler):
             if data is None:
                 return self._send(404, {"error": "unknown pose"})
             rows = apply_filters(data, q)
+            if q.get("paths"):
+                return self._send(200, {"total": len(rows), "paths": [r["p"] for r in rows]})
             page, per, out = page_of(rows, q, 200)
+            d = DELAY["page0"] if page == 0 else DELAY["page"]
+            if d:
+                time.sleep(d)
             with LOCK:
                 k = "%s|%s|%s|%s" % (route, q["name"][0], page, q.get("sort", [""])[0])
                 PAGEHITS[k] = PAGEHITS.get(k, 0) + 1
@@ -505,6 +539,11 @@ class H(BaseHTTPRequestHandler):
                                     "album": q.get("album", [""])[0], "total": len(rows), "rows": rows})
 
         if route in ("/thumb", "/img"):
+            if route == "/thumb":
+                THUMBHITS[0] += 1
+            if route == "/img" and q.get("dl"):
+                with LOCK:
+                    LOG.append({"method": "GET", "path": "/img", "query": q, "json": None, "bytes": 0})
             name = q.get("p", [""])[0].rsplit("/", 1)[-1]
             try:
                 i = int(name[3:6])
@@ -530,6 +569,9 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/thumbs":
             # batch thumbs: per path a 4-byte big-endian length, then that PNG (same as the live server)
             out = bytearray()
+            if DELAY["thumbs"]:
+                time.sleep(DELAY["thumbs"])
+            THUMBHITS[0] += len((body or {}).get("p") or [])
             for p in (body or {}).get("p") or []:
                 name = p.rsplit("/", 1)[-1]
                 try:
