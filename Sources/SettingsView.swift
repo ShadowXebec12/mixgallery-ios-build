@@ -44,10 +44,12 @@ struct SettingsView: View {
     @ObservedObject private var sync = LaptopSync.shared
     @Environment(\.dismiss) private var dismiss
 
-    /// "0.6 (build 1)" - read from the bundle, so it always matches the installed binary.
+    /// "0.9 (43de9d0)" = version + the commit CI built (GitCommit, set by build-ios.yml), so it matches
+    /// the IPA file name; "0.6 (build 1)" for a local build without it. Read from the bundle.
     static var versionText: String {
         let info = Bundle.main.infoDictionary ?? [:]
         let short = info["CFBundleShortVersionString"] as? String ?? "?"
+        if let c = info["GitCommit"] as? String, !c.isEmpty { return "\(short) (\(c))" }
         let build = info["CFBundleVersion"] as? String ?? "?"
         return "\(short) (build \(build))"
     }

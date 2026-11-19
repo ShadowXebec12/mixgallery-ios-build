@@ -10,6 +10,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
       - run: xcodegen generate
+      # the app's visible version shows the commit, matching the IPA name "MixGallery 0.9 <commit>.ipa"
+      - run: /usr/libexec/PlistBuddy -c "Add :GitCommit string ${GITHUB_SHA::7}" Sources/Info.plist
       - name: Build unsigned
         run: xcodebuild -project MixGallery.xcodeproj -scheme MixGallery -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
       - name: Package ipa
