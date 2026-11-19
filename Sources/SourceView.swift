@@ -359,8 +359,10 @@ final class GridModel: ObservableObject {
         for i in r.indices where !r[i].isBlank && paths.contains(r[i].p) {
             if add {
                 for l in labels where !r[i].labels.contains(l) { r[i].labels.append(l) }
+                if var rl = r[i].rl { for l in labels where !rl.contains(l) { rl.append(l) }; r[i].rl = rl }
             } else {
                 r[i].labels.removeAll { labels.contains($0) }
+                r[i].rl?.removeAll { labels.contains($0) }
             }
         }
         rows = r
@@ -375,6 +377,8 @@ final class GridModel: ObservableObject {
         for i in r.indices where !r[i].isBlank {
             guard let c = LabelSync.match(r[i].n, changes) else { continue }
             if poseOnly {
+                // #87: every real label (badges) follows DOpus too
+                if let l = c["l"], l != (r[i].rl ?? []) { r[i].rl = l.isEmpty ? nil : l; hit = true }
                 guard let p = c["p"], !p.isEmpty, p != r[i].labels || r[i].wd else { continue }
                 r[i].labels = p
                 r[i].wd = false
@@ -506,6 +510,7 @@ struct SourceView: View {
     @AppStorage("pinFilters") private var pinFilters = false
     @AppStorage("tileCaptions") private var tileCaptions = false
     @ObservedObject private var bookmarks = BookmarkStore.shared
+    @ObservedObject private var labelUndo = LabelUndo.shared
     @State private var promptRoute: PromptRoute?
     @State private var showPoses = false
 
@@ -675,6 +680,16 @@ struct SourceView: View {
             Button {
                 NotificationCenter.default.post(name: .refreshGrid, object: nil)
             } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+            // #87: the only Undo for label changes (was a row in the label sheet, too easy to hit)
+            if let last = labelUndo.lastAction.first {
+                Button {
+                    NotificationCenter.default.post(name: .undoLabels, object: nil)
+                } label: {
+                    Label("Undo " + labelUndo.lastAction.flatMap { $0.labels }.joined(separator: " + ")
+                          + " (\(last.paths.count))", systemImage: "arrow.uturn.backward")
+                }
+                .accessibilityIdentifier("view-undo")
+            }
             Divider()
             Button { autoplay = true } label: { Label("Slideshow", systemImage: "play.rectangle") }
             Button { bookmarks.toggle(source) } label: {
@@ -1021,6 +1036,9 @@ struct GridScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: .genStatus)) { n in
             if opened == nil, let t = n.userInfo?["text"] as? String { show(t) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .undoLabels)) { _ in
+            undoAndReselect()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .refreshGrid)) { _ in
             // View menu > Refresh: labels, label groups and this grid fetched again
             let src = source
@@ -1109,8 +1127,8 @@ struct GridScreen: View {
         }
         .sheet(isPresented: $showLabelPicker) {
             // same grouped sheet as the viewer (label_groups.txt tabs, Recent): a check = on every selected image
-            TabbedLabelSheet(current: sheetCurrent ?? commonLabels, have: sheetHave ?? labelCounts,
-                             onUndo: { undoAndReselect() }) { adds, removes in
+            // #87: no Undo row here any more (View menu > Undo)
+            TabbedLabelSheet(current: sheetCurrent ?? commonLabels, have: sheetHave ?? labelCounts) { adds, removes in
                 let b = UUID().uuidString     // one Save = one undo step
                 if !adds.isEmpty { batchLabel(adds, "add", batch: b) }
                 if !removes.isEmpty { batchLabel(removes, "remove", batch: b) }

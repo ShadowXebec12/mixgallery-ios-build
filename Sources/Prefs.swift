@@ -6,6 +6,8 @@ extension Notification.Name {
     static let imagesLabeled = Notification.Name("imagesLabeled")
     static let restoreSelection = Notification.Name("restoreSelection")
     static let refreshGrid = Notification.Name("refreshGrid")
+    /// #87: View menu > Undo (the label sheet no longer has an Undo row)
+    static let undoLabels = Notification.Name("undoLabels")
 }
 
 // MARK: - What a viewer gesture can do
@@ -175,7 +177,16 @@ enum Prefs {
             let key = String(pair[..<eq])
             let value = String(pair[pair.index(after: eq)...])
             // the ordered / hidden lists are string arrays, written as a comma-separated value
-            if key.hasPrefix("order_") || key.hasPrefix("hidden_") {
+            // "dict_<key>=a:b;c:d" -> [String: String] under <key> (#87 tests: labelBadges)
+            if key.hasPrefix("dict_") {
+                var m: [String: String] = [:]
+                for kv in value.split(separator: ";") {
+                    let p = kv.split(separator: ":", maxSplits: 1).map(String.init)
+                    if p.count == 2 { m[p[0]] = p[1] }
+                }
+                d.set(m, forKey: String(key.dropFirst(5)))
+            }
+            else if key.hasPrefix("order_") || key.hasPrefix("hidden_") {
                 let parts = value.split(separator: ",").map(String.init).filter { !$0.isEmpty }
                 d.set(parts, forKey: key)
             }
@@ -469,10 +480,19 @@ enum SessionState {
         guard !path.isEmpty else { return }
         var map = UserDefaults.standard.dictionary(forKey: anchorKey) as? [String: String] ?? [:]
         let value = index.map { String($0) + "\t" + path } ?? path
-        map[key(source)] = value
-        if map.count > 40 { map = [key(source): value] }
+        let k = key(source)
+        map[k] = value
+        // #87: past the cap only the views used longest ago are dropped (it used to wipe every
+        // other album's spot once a 41st view was opened)
+        var order = (UserDefaults.standard.stringArray(forKey: anchorOrderKey) ?? []).filter { $0 != k && map[$0] != nil }
+        order.append(k)
+        for old in map.keys where !order.contains(old) { order.insert(old, at: 0) }   // saves from before the order list
+        while order.count > 300 { map[order.removeFirst()] = nil }
         UserDefaults.standard.set(map, forKey: anchorKey)
+        UserDefaults.standard.set(order, forKey: anchorOrderKey)
     }
+
+    private static let anchorOrderKey = "last_anchor_order"
 
     static func anchorIndex(for source: Source) -> Int? {
         guard let v = (UserDefaults.standard.dictionary(forKey: anchorKey) as? [String: String])?[key(source)],
