@@ -5,6 +5,8 @@ struct LabelOp: Codable, Equatable {
     var paths: [String]
     var labels: [String]
     var op: String          // "add" | "remove"
+    /// ops of one apply action (a label sheet Save, a combo) share this id and are undone together
+    var batch: String? = nil
 }
 
 // MARK: - Undo (last 30 label changes, 10 s "Undo" pill after each)
@@ -29,9 +31,9 @@ final class LabelUndo: ObservableObject {
         if let d = try? JSONEncoder().encode(stack) { UserDefaults.standard.set(d, forKey: Self.key) }
     }
 
-    func record(paths: [String], labels: [String], op: String) {
+    func record(paths: [String], labels: [String], op: String, batch: String? = nil) {
         guard !paths.isEmpty, !labels.isEmpty else { return }
-        let o = LabelOp(paths: paths, labels: labels, op: op)
+        let o = LabelOp(paths: paths, labels: labels, op: op, batch: batch)
         stack.append(o)
         if stack.count > 30 { stack.removeFirst(stack.count - 30) }
         save()
@@ -43,22 +45,44 @@ final class LabelUndo: ObservableObject {
         }
     }
 
+    /// The newest apply action (every op sharing its batch id), newest op first.
+    var lastAction: [LabelOp] {
+        guard let last = stack.last else { return [] }
+        guard let b = last.batch else { return [last] }
+        return Array(stack.reversed().prefix { $0.batch == b })
+    }
+
     /// Undo the newest change: the inverse op through /label_batch. Returns a toast text.
-    func undoLast() async -> String {
-        guard let o = stack.popLast() else { return "Nothing to undo" }
+    func undoLast() async -> String { await undoAction().msg }
+
+    /// Undo the newest apply action (all its labels at once). `ops` = what was undone (the grid
+    /// puts those images back and selects them).
+    func undoAction() async -> (msg: String, ops: [LabelOp]) {
+        let ops = lastAction
+        guard !ops.isEmpty else { return ("Nothing to undo", []) }
+        stack.removeLast(ops.count)
         save()
         pill = nil
-        let inverse = o.op == "add" ? "remove" : "add"
-        do {
-            try await API.postJSON("/label_batch", ["paths": o.paths, "labels": o.labels, "op": inverse])
-            if inverse == "remove" {
-                NotificationCenter.default.post(name: .labelsUndone, object: nil, userInfo: ["paths": o.paths])
+        var failed = false
+        for o in ops {
+            let inverse = o.op == "add" ? "remove" : "add"
+            do {
+                try await API.postJSON("/label_batch", ["paths": o.paths, "labels": o.labels, "op": inverse])
+                if inverse == "remove" {
+                    NotificationCenter.default.post(name: .labelsUndone, object: nil, userInfo: ["paths": o.paths])
+                }
+            } catch {
+                LabelRetry.shared.enqueue(paths: o.paths, labels: o.labels, op: inverse, error: error)
+                failed = true
             }
-            return "Undid " + (o.op == "add" ? "adding " : "removing ") + o.labels.joined(separator: ", ")
-        } catch {
-            LabelRetry.shared.enqueue(paths: o.paths, labels: o.labels, op: inverse, error: error)
-            return "Undo failed, will retry"
         }
+        if failed { return ("Undo failed, will retry", ops) }
+        let adds = ops.filter { $0.op == "add" }.flatMap { $0.labels }
+        let rems = ops.filter { $0.op != "add" }.flatMap { $0.labels }
+        var parts: [String] = []
+        if !adds.isEmpty { parts.append("adding " + adds.joined(separator: ", ")) }
+        if !rems.isEmpty { parts.append("removing " + rems.joined(separator: ", ")) }
+        return ("Undid " + parts.joined(separator: " and "), ops)
     }
 }
 

@@ -58,6 +58,23 @@ final class ComboStore: ObservableObject {
         save()
     }
 
+    /// Add a combo to the folder of its pose: the DOpus pose group of its labels (pose-group-map.txt,
+    /// asked from the server), e.g. "cowgirl from side + lower body" -> "cowgirl". An existing folder
+    /// is used when its name matches exactly (any case), else the folder is made. No pose label = ungrouped.
+    func addSmart(name: String, labels: [String]) async {
+        guard !labels.isEmpty else { return }
+        var g = ""
+        if let any = try? await API.getAny("/pose_group_of", ["labels": labels.joined(separator: "|")]),
+           let d = any as? [String: Any], let pg = d["group"] as? String {
+            g = pg.trimmingCharacters(in: .whitespaces)
+        }
+        if !g.isEmpty {
+            if let have = groups.first(where: { $0.caseInsensitiveCompare(g) == .orderedSame }) { g = have }
+            else { groups.append(g) }
+        }
+        add(name: name, labels: labels, group: g)
+    }
+
     func update(_ c: Combo) {
         guard let i = combos.firstIndex(where: { $0.id == c.id }) else { return }
         combos[i] = c

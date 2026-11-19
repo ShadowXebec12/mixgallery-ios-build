@@ -678,6 +678,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     /// Save from the label sheet: /label_batch per op (100 paths a call), for every target image.
     private func applyLabels(_ targets: [Row], adds: [String], removes: [String]) {
         let paths = targets.map { $0.p }
+        let batch = UUID().uuidString       // one Save = one undo step
         Task { @MainActor in
             var bad = 0
             for (list, op) in [(adds, "add"), (removes, "remove")] where !list.isEmpty {
@@ -690,7 +691,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                         for pair in (d["changes"] as? [[String]]) ?? [] where pair.count == 2 {
                             changed[pair[1], default: []].append(pair[0])
                         }
-                        for (l, ps) in changed { LabelUndo.shared.record(paths: ps, labels: [l], op: op) }
+                        for (l, ps) in changed { LabelUndo.shared.record(paths: ps, labels: [l], op: op, batch: batch) }
                     } catch {
                         bad += chunk.count
                         LabelRetry.shared.enqueue(paths: chunk, labels: list, op: op, error: error)

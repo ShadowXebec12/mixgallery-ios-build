@@ -227,7 +227,11 @@ struct TabbedLabelSheet: View {
     /// label -> how many of the target images have it (any image, not only all of them); feeds Swap pose
     let have: [String: Int]
     let onSave: (_ adds: [String], _ removes: [String]) -> Void
+    /// Grid label sheet: Undo the last label action (the grid puts the images back, selected)
+    var onUndo: (() -> Void)? = nil
     @ObservedObject private var groups = LabelGroups.shared
+    @ObservedObject private var undo = LabelUndo.shared
+    @State private var saveComboThenApply = false
     @State private var tab = "Recent"
     @State private var query = ""
     @State private var staged: Set<String> = []
@@ -249,10 +253,11 @@ struct TabbedLabelSheet: View {
     @ObservedObject private var combos = ComboStore.shared
     @Environment(\.dismiss) private var dismiss
 
-    init(current: Set<String>, have: [String: Int] = [:],
+    init(current: Set<String>, have: [String: Int] = [:], onUndo: (() -> Void)? = nil,
          onSave: @escaping (_ adds: [String], _ removes: [String]) -> Void) {
         self.current = current
         self.have = have.isEmpty ? Dictionary(current.map { ($0, 0) }, uniquingKeysWith: { a, _ in a }) : have
+        self.onUndo = onUndo
         self.onSave = onSave
         _staged = State(initialValue: current)
     }
@@ -315,6 +320,7 @@ struct TabbedLabelSheet: View {
                     if on { tab = "Recent" } else { swapRemove = [] }
                 }
                 if swapMode { swapSection }
+                undoRow
                 LabelSearchBar(text: $query, prompt: "Search all labels")
                 if query.isEmpty {
                     // all tabs on screen, wrapping onto a second row
@@ -334,8 +340,11 @@ struct TabbedLabelSheet: View {
                 ScrollView {
                     onThisFile
                     if !query.isEmpty {
-                        chips(groups.tabs.flatMap { $0.1 }.reduce(into: [String]()) { a, l in if !a.contains(l) { a.append(l) } }
-                            .filter { LabelMatch.matches($0, query) })
+                        searchCombos
+                        let hits = groups.tabs.flatMap { $0.1 }.reduce(into: [String]()) { a, l in if !a.contains(l) { a.append(l) } }
+                            .filter { LabelMatch.matches($0, query) }
+                        if !searchComboList.isEmpty && !hits.isEmpty { header("Labels") }
+                        chips(hits)
                     } else if tab == "Recent" {
                         recent
                     } else {
@@ -358,11 +367,18 @@ struct TabbedLabelSheet: View {
                         .accessibilityIdentifier("labelsheet-clear")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button((swapMode ? "Swap" : "Save") + (changes == 0 ? "" : " (\(changes))")) {
-                        let adds = staged.subtracting(current).sorted()
-                        let removes = current.subtracting(staged).union(swapMode ? swapRemove : []).sorted()
-                        onSave(adds, removes)
-                        dismiss()
+                    // tap = apply; hold = save the labels as a combo first, then apply
+                    Menu {
+                        Button {
+                            saveComboName = ""
+                            saveComboThenApply = true
+                        } label: { Label("Save as combo, then apply", systemImage: "square.stack.3d.up.badge.plus") }
+                        .accessibilityIdentifier("labelsheet-save-combo-apply")
+                    } label: {
+                        Text((swapMode ? "Swap" : "Save") + (changes == 0 ? "" : " (\(changes))"))
+                            .fontWeight(.semibold)
+                    } primaryAction: {
+                        applyAndClose()
                     }
                     .disabled(changes == 0)
                     .accessibilityIdentifier("labelsheet-save")
@@ -394,9 +410,82 @@ struct TabbedLabelSheet: View {
         } message: { Text((newGroupLabels ?? []).joined(separator: " + ")) }
         .alert("Save as combo", isPresented: $askComboName) {
             TextField("Name (optional)", text: $saveComboName)
-            Button("Save") { combos.add(name: saveComboName, labels: comboPicks) }
+            Button("Save") {
+                let n = saveComboName, ls = comboPicks
+                Task { await combos.addSmart(name: n, labels: ls) }
+            }
             Button("Cancel", role: .cancel) {}
         } message: { Text(comboPicks.joined(separator: " + ")) }
+        .alert("Save as combo, then apply", isPresented: $saveComboThenApply) {
+            TextField("Name (optional)", text: $saveComboName)
+            Button("Save and apply") {
+                let n = saveComboName, ls = comboPicks
+                Task { await combos.addSmart(name: n, labels: ls) }
+                applyAndClose()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(comboPicks.joined(separator: " + ") + "\nPose combos go to their pose folder.") }
+    }
+
+    private func applyAndClose() {
+        let adds = staged.subtracting(current).sorted()
+        let removes = current.subtracting(staged).union(swapMode ? swapRemove : []).sorted()
+        onSave(adds, removes)
+        dismiss()
+    }
+
+    /// Grid only: undo the last label action; the grid puts those images back and selects them.
+    @ViewBuilder
+    private var undoRow: some View {
+        if let onUndo = onUndo, !undo.lastAction.isEmpty {
+            let ops = undo.lastAction
+            let n = Set(ops.flatMap { $0.paths }).count
+            let ls = ops.flatMap { $0.labels }
+            Button {
+                dismiss()
+                onUndo()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.uturn.backward")
+                    Text("Undo " + (ops.allSatisfy { $0.op == "add" } ? "" : "change ") + ls.joined(separator: " + ") + " (\(n))")
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(.orange)
+                .padding(.horizontal, 12)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("labelsheet-undo")
+        }
+    }
+
+    /// Search: saved combos, pins and recent combos whose name or labels match, under a Combos header.
+    private var searchComboList: [[String]] {
+        let q = query
+        var seen = Set<[String]>(), out: [[String]] = []
+        let pool = combos.combos.map { $0.labels } + LabelHistory.pins.filter { $0.count > 1 }
+            + LabelHistory.rows(combos: true).map { $0.labels }
+        let names = Dictionary(combos.combos.map { ($0.labels, $0.name) }, uniquingKeysWith: { a, _ in a })
+        for ls in pool where !seen.contains(ls) {
+            let hit = ls.contains { LabelMatch.matches($0, q) } || LabelMatch.matches(ls.joined(separator: " "), q)
+                || (names[ls].map { LabelMatch.matches($0, q) } ?? false)
+            if hit { seen.insert(ls); out.append(ls) }
+            if out.count >= 12 { break }
+        }
+        return out
+    }
+
+    @ViewBuilder
+    private var searchCombos: some View {
+        let list = searchComboList
+        if !list.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                header("Combos")
+                ForEach(list, id: \.self) { ls in recentRow(ls, nil) }
+            }
+            .padding(.bottom, 4)
+        }
     }
 
     /// Stage a combo (toggle = it is fully on, so take it off). In Swap pose mode a combo

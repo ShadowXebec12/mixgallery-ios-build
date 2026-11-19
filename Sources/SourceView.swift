@@ -272,6 +272,7 @@ final class GridModel: ObservableObject {
         want = nil
         skip = []
         skipPaths = []
+        removedStash = [:]
         // #84 wrong thumbs after a sort change: the old order's path list kept feeding blank tiles
         // until page 0 of the new order landed. Drop it now.
         dropPaths()
@@ -389,6 +390,11 @@ final class GridModel: ObservableObject {
     /// `serverKeeps`: the server still lists these images in this view (Hide after labeling in a normal
     /// album). Their server positions are remembered so pages loaded later still line up (#82).
     func remove(paths: Set<String>, serverKeeps: Bool = false) {
+        // remember what goes, so a label Undo can put it back (restore)
+        if removedStash.count > 5000 { removedStash = [:] }
+        for i in rows.indices where !rows[i].isBlank && paths.contains(rows[i].p) {
+            removedStash[rows[i].p] = (i, rows[i], sparse && serverKeeps ? serverIndex(i) : nil)
+        }
         if sparse && serverKeeps {
             let gone = rows.indices.filter { !rows[$0].isBlank && paths.contains(rows[$0].p) }
             let pos = gone.map { serverIndex($0) }
@@ -401,6 +407,35 @@ final class GridModel: ObservableObject {
         rows.removeAll { !$0.isBlank && paths.contains($0.p) }
         total = max(0, total - (before - rows.count))
         tries = [:]         // slots moved up: a page that now has a blank slot at its end is fetched again
+    }
+
+    /// Rows taken out by `remove` (path -> local slot, row, server position when the server kept it)
+    private var removedStash: [String: (slot: Int, row: Row, server: Int?)] = [:]
+
+    /// Label Undo: rows `remove` took out come back where they were (as far as later removals allow).
+    func restore(paths: Set<String>) {
+        let back = paths.compactMap { p in removedStash[p].map { (p, $0) } }.sorted { $0.1.slot < $1.1.slot }
+        guard !back.isEmpty else { return }
+        var r = rows
+        var pathsChanged = false
+        for (p, e) in back {
+            removedStash[p] = nil
+            if r.contains(where: { $0.p == p }) { continue }
+            var at = e.slot
+            if let sv = e.server {
+                skip.removeAll { $0 == sv }
+                skipPaths.remove(p)
+                at = localIndex(sv)
+            } else if !thumbPaths.isEmpty && !thumbPaths.contains(p) {
+                thumbPaths.insert(p, at: min(e.slot, thumbPaths.count))
+                pathsChanged = true
+            }
+            r.insert(e.row, at: min(max(at, 0), r.count))
+            total += 1
+        }
+        rows = r
+        tries = [:]
+        if pathsChanged { pathsVersion &+= 1 }
     }
 
     private func run() async {
@@ -1074,9 +1109,11 @@ struct GridScreen: View {
         }
         .sheet(isPresented: $showLabelPicker) {
             // same grouped sheet as the viewer (label_groups.txt tabs, Recent): a check = on every selected image
-            TabbedLabelSheet(current: sheetCurrent ?? commonLabels, have: sheetHave ?? labelCounts) { adds, removes in
-                if !adds.isEmpty { batchLabel(adds, "add") }
-                if !removes.isEmpty { batchLabel(removes, "remove") }
+            TabbedLabelSheet(current: sheetCurrent ?? commonLabels, have: sheetHave ?? labelCounts,
+                             onUndo: { undoAndReselect() }) { adds, removes in
+                let b = UUID().uuidString     // one Save = one undo step
+                if !adds.isEmpty { batchLabel(adds, "add", batch: b) }
+                if !removes.isEmpty { batchLabel(removes, "remove", batch: b) }
             }
         }
         .sheet(isPresented: $showRemoveLabelPicker) {
@@ -1121,19 +1158,32 @@ struct GridScreen: View {
                 // tap = the full label sheet; hold = the last 10 labels (like the viewer's + Label)
                 Menu {
                     let have = source.kind == .xalbum ? Set<String>() : commonLabels
-                    ForEach(Array(RecentLabels.list.prefix(10)), id: \.self) { l in
+                    let pins = LabelHistory.pins
+                    // the 5 most recent single labels, then the 5 most recent combos, then pinned combos
+                    let singles = LabelHistory.rows(combos: false).map { $0.labels[0] }
+                        .filter { !pins.contains([$0]) }.prefix(5)
+                    ForEach(Array(singles), id: \.self) { l in
                         Button {
                             batchLabel(l, have.contains(l) ? "remove" : "add")
                         } label: {
                             if have.contains(l) { Label(l, systemImage: "checkmark") } else { Text(l) }
                         }
                     }
+                    let recentCombos = LabelHistory.rows(combos: true).map { $0.labels }.filter { !pins.contains($0) }.prefix(5)
+                    if !recentCombos.isEmpty {
+                        Section("Recent combos") {
+                            ForEach(Array(recentCombos), id: \.self) { ls in
+                                Button { batchLabel(ls, "add", batch: UUID().uuidString) } label: {
+                                    Label(ls.joined(separator: " + "), systemImage: "clock.arrow.circlepath")
+                                }
+                            }
+                        }
+                    }
                     // #84: pinned combos (label sheet Recent > Pinned); tap = add the whole combo
-                    let pins = LabelHistory.pins
                     if !pins.isEmpty {
-                        Section("Combos") {
+                        Section("Pinned combos") {
                             ForEach(pins, id: \.self) { ls in
-                                Button { batchLabel(ls, "add") } label: {
+                                Button { batchLabel(ls, "add", batch: UUID().uuidString) } label: {
                                     Label(ls.joined(separator: " + "), systemImage: "pin")
                                 }
                             }
@@ -1570,7 +1620,27 @@ struct GridScreen: View {
 
     private func batchLabel(_ label: String, _ op: String) { batchLabel([label], op) }
 
-    private func batchLabel(_ labels: [String], _ op: String) {
+    /// Label sheet Undo: undo the last label action, put those images back in this view (Hide after
+    /// labeling took them out) and select them.
+    private func undoAndReselect() {
+        Task { @MainActor in
+            let (msg, ops) = await undo.undoAction()
+            guard !ops.isEmpty else { show(msg); return }
+            let paths = Set(ops.flatMap { $0.paths })
+            pendingRemoval.subtract(paths)
+            model.restore(paths: paths)
+            for o in ops { model.updateLabels(paths: Set(o.paths), labels: o.labels, add: o.op != "add") }
+            let idx = Set(model.rows.indices.filter { !model.rows[$0].isBlank && paths.contains(model.rows[$0].p) })
+            if !idx.isEmpty {
+                selecting = true
+                selected = idx
+                if let first = idx.min() { revealPath = model.rows[first].p; revealToken += 1 }
+            }
+            show(msg + (idx.isEmpty ? "" : ", \(idx.count) selected"))
+        }
+    }
+
+    private func batchLabel(_ labels: [String], _ op: String, batch: String? = nil) {
         let real = op == "add" && labels.contains { !LabelCatalog.shared.isMeta($0) }
         guard !selected.isEmpty, !labels.isEmpty else { show("Nothing selected"); return }
         if op == "add" { RecentLabels.push(labels) }
@@ -1613,7 +1683,8 @@ struct GridScreen: View {
                 }
                 i += 100
             }
-            for (l, ps) in changed { LabelUndo.shared.record(paths: ps, labels: [l], op: op) }
+            let b = batch ?? (labels.count > 1 ? UUID().uuidString : nil)
+            for (l, ps) in changed { LabelUndo.shared.record(paths: ps, labels: [l], op: op, batch: b) }
             // grid captions follow the change at once (#81)
             model.updateLabels(paths: Set(done), labels: labels, add: op == "add")
             removedSinceBatch = 0
