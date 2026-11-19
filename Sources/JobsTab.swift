@@ -818,7 +818,6 @@ struct JobsTab: View {
             Button { Clip.copy(j.file) } label: { Label("Copy job name (for /rerunjob)", systemImage: "doc.on.doc") }
             Button { Clip.copy(j.id) } label: { Label("Copy id " + j.id, systemImage: "number") }
         }
-        .accessibilityIdentifier("jobs-past-" + j.id)
     }
 
     private func togglePin(_ file: String) {

@@ -159,7 +159,6 @@ struct LabelsSheet: View {
                             .accessibilityIdentifier("label-add-" + n)
                         }
                     }
-                    .accessibilityIdentifier("label-add-section-" + sec.0)
                 }
             }
             }

@@ -635,9 +635,9 @@ class H(BaseHTTPRequestHandler):
                     cur = list(LABEL_EDITS.get(p, base))
                     for l in b.get("labels") or []:
                         if b.get("op") == "remove" and l in cur:
-                            cur.remove(l); changes.append([l, p])
+                            cur.remove(l); changes.append([p, l])
                         elif b.get("op") != "remove" and l not in cur:
-                            cur.append(l); changes.append([l, p])
+                            cur.append(l); changes.append([p, l])
                     LABEL_EDITS[p] = cur
                     results[p] = True
                 resp = {"ok": True, "results": results, "changes": changes, "reasons": {}}

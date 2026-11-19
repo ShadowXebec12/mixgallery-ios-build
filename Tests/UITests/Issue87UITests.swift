@@ -234,7 +234,9 @@ final class Issue87UITests: XCTestCase {
         var tries = 0
         while !text("Framing").exists && tries < 6 { app.swipeUp(); tries += 1 }
         need(text("Framing"), "Framing group header")
-        XCTAssertTrue(el("label-add-lower body").exists, "lower body listed")
+        tries = 0
+        while !el("label-add-lower body").isHittable && tries < 4 { app.swipeUp(); tries += 1 }
+        need(el("label-add-lower body"), "lower body listed under Framing")
         shot("f1 viewer labels grouped")
         el("label-add-lower body").tap()
         sleep(2)
