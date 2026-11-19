@@ -58,7 +58,8 @@ PAGEHITS = {}         # "route|name|page" -> times requested (catches a page fet
 LASTPOSE = {}         # query of the latest /pose request (checks what the grid asked for)
 APPDATA = {}          # (app, kind) -> {updatedAt, data}
 # speed tests: latency like the real server over Wi-Fi (set by /_set, cleared by /_reset)
-DELAY = {"thumbs": 0.0, "page": 0.0, "page0": 0.0}
+DELAY = {"thumbs": 0.0, "page": 0.0, "page0": 0.0, "fail502": 0.0}   # fail502: next N /label_batch apply, then 502
+POSEQ = []            # #87: every /pose page query (page 0 too)
 THUMBHITS = [0]       # thumbnails served (POST /thumbs paths + GET /thumb)
 LASTXALBUM = {}       # query of the latest /xalbum page request
 
@@ -105,13 +106,29 @@ for _i in range(40):
     XALB.append({"p": _p, "n": "xal%03d.png" % _i, "s": str(2000 + _i), "h": "hashxal%03d" % _i,
                  "d": 1760000000 + _i * 60, "stars": 0, "c": [CHARS[_i % 3]],
                  "tags": ["reverse cowgirl" if _i % 4 else "prone bone"],
-                 "real": [] if _i % 2 == 0 else ["oral"]})
+                 "real": [] if _i % 2 == 0 else ["oral", "best riz style"]})
 
 
 def xal_row(r):
+    # like the live server: `labels` = real pose labels or the WD guess, `rl` = every real label (#87 badges)
     real = LABEL_EDITS.get(r["p"], r["real"])
-    return {"p": r["p"], "n": r["n"], "s": r["s"], "h": r["h"], "d": r["d"], "stars": STARS.get(r["p"], 0),
-            "labels": real or r["tags"], "wd": 0 if real else 1}
+    pose = [l for l in real if l not in ("best riz style",) and l not in META_LABELS]
+    row = {"p": r["p"], "n": r["n"], "s": r["s"], "h": r["h"], "d": r["d"], "stars": STARS.get(r["p"], 0),
+           "labels": pose or r["tags"], "wd": 0 if pose else 1}
+    if real:
+        row["rl"] = real
+    return row
+
+
+def pg_groups(rows):
+    """#87 pggroup=count: groups by first label, biggest first, newest first inside; pg + pgn per row."""
+    key = [(labels_of(r) or ["no pose label"])[0] for r in rows]
+    cnt = {}
+    for k in key:
+        cnt[k] = cnt.get(k, 0) + 1
+    order = sorted(cnt, key=lambda k: (-cnt[k], k))
+    pairs = sorted(zip(key, rows), key=lambda kr: (order.index(kr[0]), -kr[1]["d"]))
+    return [dict(r, pg=k, pgn=cnt[k]) for k, r in pairs]
 
 
 def labels_of(r):
@@ -256,6 +273,9 @@ class H(BaseHTTPRequestHandler):
                 if k in q:
                     DELAY[k] = float(q[k][0])
             return self._send(200, dict(DELAY))
+        if route == "/_poseq":
+            with LOCK:
+                return self._send(200, POSEQ)
         if route == "/_thumbhits":
             return self._send(200, {"n": THUMBHITS[0]})
         if route == "/_lastxalbum":
@@ -265,6 +285,7 @@ class H(BaseHTTPRequestHandler):
             with LOCK:
                 for k in DELAY:
                     DELAY[k] = 0.0
+                POSEQ.clear()
                 LASTXALBUM.clear()
                 LOG.clear()
                 STARS.clear()
@@ -354,9 +375,14 @@ class H(BaseHTTPRequestHandler):
             if data is None:
                 return self._send(404, {"error": "unknown pose"})
             rows = apply_filters(data, q)
+            grouped = (q.get("sort", [""])[0] or "").startswith("poselabel") and q.get("pggroup", [""])[0] == "count"
             if q.get("paths"):
                 return self._send(200, {"total": len(rows), "paths": [r["p"] for r in rows]})
+            with LOCK:
+                POSEQ.append(q)
             page, per, out = page_of(rows, q, 200)
+            if grouped:
+                out = pg_groups([live(r) for r in rows])[page * per:(page + 1) * per]
             d = DELAY["page0"] if page == 0 else DELAY["page"]
             if d:
                 time.sleep(d)
@@ -641,10 +667,16 @@ class H(BaseHTTPRequestHandler):
                     LABEL_EDITS[p] = cur
                     results[p] = True
                 resp = {"ok": True, "results": results, "changes": changes, "reasons": {}}
+                if DELAY["fail502"] > 0:
+                    # #87: DOpus applied it but the reply never made it (the "stuck" retries)
+                    DELAY["fail502"] -= 1
+                    return self._send(502, {"ok": False, "err": "mock: reply lost"})
             elif u.path == "/imglabels_batch":
                 out = {}
                 for p in b.get("paths") or []:
                     row = next((r for rs in V45.values() for r in rs if r["p"] == p), None)
+                    if not row:
+                        row = next((r for rs in V3.values() for r in rs if r["p"] == p), None)
                     xr = next((r for r in XALB if r["p"] == p), None)
                     out[p] = LABEL_EDITS.get(p, row["labels"] if row else (xr["real"] if xr else []))
                 resp = {"ok": True, "labels": out}

@@ -127,14 +127,21 @@ final class Issue87UITests: XCTestCase {
         XCTAssertTrue(((combos?["groups"] as? [String]) ?? []).contains("cowgirl"), "cowgirl folder made")
         shot("b3 grid after apply (2 hidden)")
 
-        // Undo from the label sheet
+        // #87 round 2: no Undo row in the label sheet any more; Undo lives in the View menu
         if !el("pill-labels").exists { el("toolbar-select").tap() }
         grid.cells.element(boundBy: 0).tap()
         need(el("pill-labels"), "labels pill again")
         el("pill-labels").tap()
-        need(el("labelsheet-undo"), "Undo in the label sheet")
-        shot("b4 undo row")
-        el("labelsheet-undo").tap()
+        need(el("labelsheet-mode"), "label sheet again")
+        XCTAssertFalse(el("labelsheet-undo").exists, "no Undo row in the label sheet")
+        shot("b4 sheet without undo")
+        app.swipeDown(velocity: .fast)
+        sleep(1)
+        if el("labelsheet-mode").exists { app.buttons["Clear"].firstMatch.tap(); app.swipeDown(velocity: .fast) }
+        el("toolbar-view").tap()
+        need(el("view-undo"), "Undo in the View menu")
+        shot("b4b view menu undo")
+        el("view-undo").tap()
         sleep(3)
         let removes = posts("/label_batch").compactMap { $0["json"] as? [String: Any] }
             .filter { ($0["op"] as? String) == "remove" }.flatMap { ($0["labels"] as? [String]) ?? [] }
@@ -218,6 +225,118 @@ final class Issue87UITests: XCTestCase {
         sleep(1)
         need(text("Pinned"), "Pinned section")
         shot("e2 past jobs pinned")
+    }
+
+    private func mock(_ path: String) -> Any? {
+        guard let d = try? Data(contentsOf: URL(string: server + path)!) else { return nil }
+        return try? JSONSerialization.jsonObject(with: d)
+    }
+
+    private func pickSort(_ key: String) {
+        el("toolbar-sort").tap()
+        need(el("sort-" + key), "sort " + key)
+        el("sort-" + key).tap()
+        sleep(2)
+    }
+
+    /// Tags (pose label) sort: the app asks for merged groups (pggroup=count), a header tap closes /
+    /// opens its group, the header button collapses / expands all, and collapsed groups still load.
+    func test87g_GroupHeadersCollapse() {
+        launch(["columns=4"])
+        openAlbum("ass pinup")
+        pickSort("poselabel")
+        let h = el("group-header-average")
+        need(h, "average group header (first: groups tie at 150, A-Z)")
+        let qs = (mock("/_poseq") as? [[String: [String]]]) ?? []
+        XCTAssertTrue(qs.contains { $0["pggroup"]?.first == "count" && ($0["sort"]?.first ?? "").hasPrefix("poselabel") },
+                      "grouped sort asked with pggroup=count: \(qs.suffix(2))")
+        shot("g1 grouped headers")
+        let before = grid.cells.count
+        h.tap()
+        sleep(1)
+        XCTAssertEqual(h.value as? String, "collapsed", "tap closed the group")
+        let afterOne = grid.cells.count
+        print("GROUPS cells before", before, "after one collapsed", afterOne)
+        shot("g2 one group collapsed")
+        h.tap()
+        sleep(1)
+        XCTAssertEqual(h.value as? String, "expanded", "second tap opened it again")
+        let all = el("groups-collapse-all")
+        need(all, "collapse all button")
+        all.tap()
+        sleep(3)
+        shot("g3 all collapsed")
+        XCTAssertEqual(grid.cells.count, 0, "no tiles with every group collapsed")
+        need(el("group-header-oral"), "last group header loads while collapsed")
+        need(el("group-header-best riz style"), "third group header loads while collapsed")
+        need(el("groups-expand-all"), "expand all button")
+        el("groups-expand-all").firstMatch.tap()
+        sleep(2)
+        XCTAssertGreaterThan(grid.cells.count, 0, "expand all brings the tiles back")
+        shot("g4 expanded again")
+    }
+
+    /// Unlabeled album: style labels (in `rl`) show as grid badges.
+    func test87h_UnlabeledBadges() {
+        launch(["dict_labelBadges=best riz style:R"])
+        let tab = app.tabBars.buttons["Unlabeled"]
+        need(tab, "Unlabeled tab")
+        tab.tap()
+        let album = app.staticTexts["Best riz"]
+        need(album, "Best riz album card")
+        album.tap()
+        need(grid.cells.firstMatch, "unlabeled grid")
+        sleep(2)
+        let badge = grid.staticTexts.matching(identifier: "tile-badge").matching(NSPredicate(format: "label == 'R'")).firstMatch
+        need(badge, "R badge on an Unlabeled tile")
+        shot("h1 unlabeled badges")
+    }
+
+    /// A label change whose reply was lost (502) but which the server did apply: the retry pill clears
+    /// itself on the next retry instead of ending up "stuck".
+    func test87i_StuckRetryClearsWhenApplied() {
+        launch(["columns=3"])
+        openAlbum()
+        _ = mock("/_set?fail502=1")
+        el("toolbar-select").tap()
+        grid.cells.element(boundBy: 0).tap()
+        need(el("pill-labels"), "labels pill")
+        el("pill-labels").tap()
+        need(el("labelsheet-mode"), "label sheet")
+        el("labelsheet-tab-Framing").tap()
+        need(el("labelsheet-close up"), "close up chip")
+        el("labelsheet-close up").tap()
+        el("labelsheet-save").tap()
+        let pill = el("retry-pill")
+        need(pill, "retry pill after the lost reply", timeout: 30)
+        shot("i1 retry pill")
+        let sendsBefore = posts("/label_batch").count
+        pill.tap()
+        var tries = 0
+        while pill.exists && tries < 20 { sleep(1); tries += 1 }
+        XCTAssertFalse(pill.exists, "pill gone once the server says the label is on")
+        XCTAssertEqual(posts("/label_batch").count, sendsBefore, "no second send needed: \(posts("/label_batch").count - sendsBefore)")
+        shot("i2 pill cleared")
+    }
+
+    /// Each album keeps its own scroll spot: scroll album A, open B, back to A lands where A was.
+    func test87j_ScrollMemoryPerAlbum() {
+        launch(["columns=3"])
+        openAlbum("frontal pinup")
+        for _ in 0..<4 { grid.swipeUp(velocity: .fast) }
+        sleep(3)
+        func top() -> Int { Int(((grid.value as? String) ?? "").replacingOccurrences(of: "top ", with: "")) ?? -1 }
+        let a = top()
+        XCTAssertGreaterThan(a, 0, "album A scrolled down: \(String(describing: grid.value))")
+        shot("j1 album A scrolled")
+        openAlbum("prone bone sex")
+        sleep(1)
+        openAlbum("frontal pinup")
+        sleep(3)
+        let back = top()
+        print("SCROLLMEM", a, back)
+        XCTAssertTrue(back > 0 && abs(back - a) <= 6, "album A opens where it was: saved \(a), now \(back)")
+        shot("j2 album A again")
     }
 
     /// Viewer ... > Labels and quick tags: Add a label is grouped like the label sheet.
