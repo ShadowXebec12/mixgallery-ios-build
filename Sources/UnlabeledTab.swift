@@ -59,6 +59,7 @@ struct UnlabeledTab: View {
     }()
     @State private var err = ""
     @State private var showOptions = false
+    @State private var showPosePicker = false
     @State private var showFilters = false
     @State private var xfilter = FilterState()   // Filters sheet picks for this album (chars, labels, fav, ...)
     @State private var path: [Source] = []
@@ -247,30 +248,18 @@ struct UnlabeledTab: View {
         }
     }
 
+    /// Pose ▾: a searchable sheet (was a plain menu: 100+ pose tags and characters could not be searched).
     private var poseMenu: some View {
-        Menu {
-            Button { tag = "" } label: {
-                if tag.isEmpty { Label("All poses", systemImage: "checkmark") } else { Text("All poses") }
-            }
-            Section("Pose tags in this album") {
-                ForEach(tags, id: \.tag) { t in
-                    Button { tag = t.tag } label: {
-                        if tag == t.tag { Label("\(t.tag)  \(t.count)", systemImage: "checkmark") }
-                        else { Text("\(t.tag)  \(t.count)") }
-                    }
-                }
-            }
-            if !groups.isEmpty {
-                Menu("Classifier groups (no label yet)") {
-                    ForEach(groups) { g in
-                        Button("\(g.pose)  \(g.count)") { path.append(Source(kind: .unlabeled, name: g.pose)) }
-                    }
-                }
-            }
-        } label: {
-            pill((tag.isEmpty ? "Pose: all" : "Pose: " + tag) + " ▾", on: !tag.isEmpty)
+        Button { showPosePicker = true } label: {
+            let t = [tag.isEmpty ? "Pose: all" : "Pose: " + tag, xchar].filter { !$0.isEmpty }.joined(separator: " · ")
+            pill(t + " ▾", on: !tag.isEmpty || !xchar.isEmpty)
         }
         .accessibilityIdentifier("xa-pose")
+        .sheet(isPresented: $showPosePicker) {
+            XPoseSearchSheet(tags: tags, chars: chars, groups: groups, tag: $tag, xchar: $xchar) { g in
+                path.append(Source(kind: .unlabeled, name: g.pose))
+            }
+        }
     }
 
     private func pill(_ t: String, on: Bool) -> some View {
@@ -328,9 +317,10 @@ struct XAlbumOptionsSheet: View {
             Form {
                 // same as the web Album options: character and impaint/body for this album (#74 item 5)
                 Section("This album") {
-                    Picker("Character", selection: $xchar) {
-                        Text("All characters (\(chars.count))").tag("")
-                        ForEach(chars, id: \.self) { c in Text("\(c.char) (\(c.count))").tag(c.char) }
+                    NavigationLink {
+                        XCharSearchList(chars: chars, xchar: $xchar)
+                    } label: {
+                        LabeledContent("Character", value: xchar.isEmpty ? "All (\(chars.count))" : xchar)
                     }
                     Picker("Impaint/body", selection: $xlabel) {
                         Text("All impaint/body").tag("")
@@ -496,5 +486,114 @@ struct XAlbumPoseDrawer: View {
                 let proj = min(0, max(closedX, (open ? 0 : closedX) + v.predictedEndTranslation.width))
                 setOpen(proj > closedX / 2)
             }
+    }
+}
+
+
+/// Unlabeled album Pose ▾ sheet: one search box over the album's pose tags, characters and the old
+/// classifier groups. Tap a pose / character to filter the album (tap the picked one again to clear).
+struct XPoseSearchSheet: View {
+    let tags: [XTag]
+    let chars: [XChar]
+    let groups: [UnlabeledGroup]
+    @Binding var tag: String
+    @Binding var xchar: String
+    let openGroup: (UnlabeledGroup) -> Void
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private func hit(_ s: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty || s.localizedCaseInsensitiveContains(q)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if query.isEmpty {
+                    Button { tag = ""; dismiss() } label: { row("All poses", nil, on: tag.isEmpty) }
+                }
+                let ts = tags.filter { hit($0.tag) }
+                if !ts.isEmpty {
+                    Section("Pose tags in this album") {
+                        ForEach(ts, id: \.tag) { t in
+                            Button { tag = tag == t.tag ? "" : t.tag; dismiss() } label: { row(t.tag, t.count, on: tag == t.tag) }
+                        }
+                    }
+                }
+                let cs = chars.filter { hit($0.char) }
+                if !cs.isEmpty {
+                    Section("Characters in this album") {
+                        ForEach(cs, id: \.char) { c in
+                            Button { xchar = xchar == c.char ? "" : c.char; dismiss() } label: { row(c.char, c.count, on: xchar == c.char) }
+                        }
+                    }
+                }
+                let gs = groups.filter { hit($0.pose) }
+                if !gs.isEmpty {
+                    Section("Classifier groups (no label yet)") {
+                        ForEach(gs) { g in
+                            Button { dismiss(); openGroup(g) } label: { row(g.pose, g.count, on: false) }
+                        }
+                    }
+                }
+                if !query.isEmpty && ts.isEmpty && cs.isEmpty && gs.isEmpty {
+                    Text("Nothing matches \"\(query)\"").foregroundColor(.secondary)
+                }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search poses and characters")
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .navigationTitle("Pose / character")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if !tag.isEmpty || !xchar.isEmpty { Button("Clear") { tag = ""; xchar = ""; dismiss() } }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+
+    private func row(_ title: String, _ count: Int?, on: Bool) -> some View {
+        HStack {
+            Text(title).foregroundColor(.primary)
+            Spacer()
+            if let n = count { Text(n.formatted()).foregroundColor(.secondary) }
+            if on { Image(systemName: "checkmark").foregroundColor(.accentColor) }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// Album options > Character: searchable list (was a plain picker).
+struct XCharSearchList: View {
+    let chars: [XChar]
+    @Binding var xchar: String
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            if query.isEmpty {
+                Button { xchar = ""; dismiss() } label: {
+                    HStack { Text("All characters (\(chars.count))").foregroundColor(.primary); Spacer(); if xchar.isEmpty { Image(systemName: "checkmark") } }
+                }
+            }
+            ForEach(chars.filter { query.isEmpty || $0.char.localizedCaseInsensitiveContains(query) }, id: \.char) { c in
+                Button { xchar = c.char; dismiss() } label: {
+                    HStack {
+                        Text(c.char).foregroundColor(.primary)
+                        Spacer()
+                        Text(c.count.formatted()).foregroundColor(.secondary)
+                        if xchar == c.char { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+        }
+        .searchable(text: $query, prompt: "Search characters")
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .navigationTitle("Character")
     }
 }
