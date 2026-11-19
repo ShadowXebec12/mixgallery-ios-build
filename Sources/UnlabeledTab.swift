@@ -87,6 +87,13 @@ struct UnlabeledTab: View {
         .onChange(of: xchar) { _ in rebuild() }
         .onChange(of: xlabel) { _ in rebuild() }
         .sheet(isPresented: $showOptions) { XAlbumOptionsSheet(chars: chars, xchar: $xchar, xlabel: $xlabel) }
+        // here at the root like Album options: attached inside the pushed album screen it opened with
+        // the lists as they were when the screen was pushed (empty: tags load after), so search found nothing
+        .sheet(isPresented: $showPosePicker) {
+            XPoseSearchSheet(tags: tags, chars: chars, groups: groups, tag: $tag, xchar: $xchar) { g in
+                path.append(Source(kind: .unlabeled, name: g.pose))
+            }
+        }
         .sheet(isPresented: $showFilters) { FilterSheet(source: source) { s in applyFilters(s.filter) } }
     }
 
@@ -255,11 +262,6 @@ struct UnlabeledTab: View {
             pill(t + " ▾", on: !tag.isEmpty || !xchar.isEmpty)
         }
         .accessibilityIdentifier("xa-pose")
-        .sheet(isPresented: $showPosePicker) {
-            XPoseSearchSheet(tags: tags, chars: chars, groups: groups, tag: $tag, xchar: $xchar) { g in
-                path.append(Source(kind: .unlabeled, name: g.pose))
-            }
-        }
     }
 
     private func pill(_ t: String, on: Bool) -> some View {

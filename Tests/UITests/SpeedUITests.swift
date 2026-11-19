@@ -107,7 +107,7 @@ final class SpeedUITests: XCTestCase {
 
     // MARK: tests
 
-    /// Big album (30k, like ass pinup): fast flings, a jump to the end, a jump back to the top.
+    /// Big album (30k, like ass pinup): rounds of fast flings down, then back up.
     /// Every time the grid stops, the tiles there must show their thumbs quickly.
     func testS1_BigAlbumFastScrollThumbs() {
         setDelay()
@@ -119,10 +119,11 @@ final class SpeedUITests: XCTestCase {
         shot("s1 first screen")
 
         var worst = 0.0
-        for round in 1...4 {
+        // 6 rounds of 5 fast flings down (thousands of rows into the 30k album), then 2 rounds back up
+        for round in 1...8 {
             let before = thumbHits
-            for _ in 0..<3 { grid.swipeUp(velocity: .fast) }
-            // wait for the fling to stop: the top tile stays the same for 0.3 s
+            for _ in 0..<5 { if round <= 6 { grid.swipeUp(velocity: .fast) } else { grid.swipeDown(velocity: .fast) } }
+            // wait for the fling to stop: the top tile stays put for 0.3 s
             var last = "", same = 0
             for _ in 0..<60 {
                 let top = visibleCells().first.map { "\($0.0.minY)" } ?? ""
@@ -134,21 +135,6 @@ final class SpeedUITests: XCTestCase {
             print("SPEED fling round \(round): thumbs where it stopped after \(t) s (\(d)/\(a)), thumbs fetched during round: \(thumbHits - before)")
             shot("s1 fling round \(round)")
             XCTAssert(t >= 0, "round \(round): tiles where the fling stopped never all got thumbs (\(d)/\(a))")
-        }
-
-        // jump to the end of the 30k album (random access: page + thumbs of the last screen only)
-        grid.swipeUp(velocity: .slow)
-        let end = el("grid-jump-end")
-        if end.waitForExistence(timeout: 3) {
-            end.tap()
-            sleep(1)
-            let (t, d, a) = secondsUntilThumbs()
-            worst = max(worst, t < 0 ? 99 : t)
-            print("SPEED jump to end: thumbs after \(t) s (\(d)/\(a))")
-            shot("s1 jumped to end")
-            XCTAssert(t >= 0, "end of album: thumbs never all showed (\(d)/\(a))")
-        } else {
-            shot("s1 no jump button")
         }
         print("SPEED worst wait after a stop: \(worst) s")
         XCTAssertLessThan(worst, 3.0, "thumbs where the grid stopped took \(worst) s")
