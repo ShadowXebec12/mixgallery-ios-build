@@ -217,6 +217,7 @@ final class ThumbCell: UICollectionViewCell {
         badge.layer.cornerRadius = 4
         badge.clipsToBounds = true
         badge.isHidden = true
+        badge.accessibilityIdentifier = "tile-badge"
         contentView.addSubview(badge)
 
         // The web gallery's P / Mix / B / B+ / Act / F / M copy row. Off by default; which chips
@@ -421,6 +422,29 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     private var starts: [Int] = [0]
     private var titles: [String] = [""]
 
+    // #87: collapsible group headers. A group is collapsed when it differs from the default
+    // (Collapse all / Expand all set the default and clear the single toggles), so groups that
+    // arrive with later pages follow the last "all" choice.
+    private var collapseDefault = false
+    private var toggledGroups: Set<String> = []
+
+    private func isCollapsed(_ s: Int) -> Bool {
+        groupByAlbum && s < titles.count && (collapseDefault != toggledGroups.contains(titles[s]))
+    }
+
+    /// Images in a section, collapsed or not.
+    private func fullCount(_ s: Int) -> Int {
+        guard s < starts.count else { return 0 }
+        return (s + 1 < starts.count ? starts[s + 1] : itemTotal) - starts[s]
+    }
+
+    /// Section of a flat row index.
+    private func section(of i: Int) -> Int {
+        var lo = 0, hi = starts.count - 1
+        while lo < hi { let m = (lo + hi + 1) / 2; if starts[m] <= i { lo = m } else { hi = m - 1 } }
+        return lo
+    }
+
     private func rebuildSections() {
         starts = [0]; titles = [""]
         guard groupByAlbum, !rows.isEmpty else { return }
@@ -474,10 +498,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     var total = 0
     private var itemTotal: Int { groupByAlbum ? rows.count : max(rows.count, total) }
 
-    private func count(_ s: Int) -> Int {
-        guard s < starts.count else { return 0 }
-        return (s + 1 < starts.count ? starts[s + 1] : itemTotal) - starts[s]
-    }
+    private func count(_ s: Int) -> Int { isCollapsed(s) ? 0 : fullCount(s) }
 
     private var cv: UICollectionView!
     private let layout = UICollectionViewFlowLayout()
@@ -578,8 +599,14 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     /// Top = first image; End = last loaded image (the next page loads from there as usual).
     private func jump(top: Bool) {
         guard !rows.isEmpty else { return }
-        cv.scrollToItem(at: ip(top ? 0 : itemTotal - 1), at: top ? .top : .bottom, animated: false)
+        cv.layoutIfNeeded()
+        let y = top ? -cv.adjustedContentInset.top
+            : max(-cv.adjustedContentInset.top, cv.contentSize.height - cv.bounds.height + cv.adjustedContentInset.bottom)
+        cv.setContentOffset(CGPoint(x: 0, y: y), animated: false)   // works with collapsed groups too
         showJumpButtons()
+        loadIfNearBottom()
+        cv.layoutIfNeeded()
+        reportTop()          // #87: a jump is a new spot to come back to, like a scroll that stopped
     }
 
     // MARK: drag range select
@@ -633,7 +660,8 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     private func rangeMoved(to pt: CGPoint) {
         guard let a = rangeAnchor, let i = index(at: pt), i != rangeLast else { return }
         rangeLast = i
-        let span = Set(min(a, i)...max(a, i))
+        // #87: images inside a collapsed group are not on screen: a drag across its header skips them
+        let span = Set((min(a, i)...max(a, i)).filter { !isCollapsed(section(of: $0)) })
         let next = rangeDeselect ? rangeBase.subtracting(span) : rangeBase.union(span)
         guard next != selected else { return }
         let changed = next.symmetricDifference(selected)
@@ -820,6 +848,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         if scrollTo(path: want) {
             pendingRestore = nil
             restoreDone = true
+            if let i = rows.firstIndex(where: { $0.p == want }) { cv.accessibilityValue = "top \(i)" }
             return
         }
         if sparse {
@@ -829,6 +858,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
                 let target = ip(i)
                 if target.section < cv.numberOfSections, target.item < cv.numberOfItems(inSection: target.section) {
                     cv.scrollToItem(at: target, at: .top, animated: false)
+                    cv.accessibilityValue = "top \(i)"
                 }
             }
             pendingRestore = nil
@@ -836,7 +866,10 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             return
         }
         restoreTries += 1
-        if restoreTries > 8 {          // about 8 pages deep; past that, just stay at the top
+        // #87: grouped views (tags sort) load page by page: keep going until the saved row number's
+        // page is in (plus a few, rows move a little), not just 8 pages
+        let cap = max(8, (pendingRestoreIndex ?? 0) / 200 + 4)
+        if restoreTries > cap {        // past that, just stay at the top
             pendingRestore = nil
             restoreDone = true
             return
@@ -856,7 +889,8 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         cell.setNoPose(r.nopose)
         // labels never show together with the tile buttons (they would overlap). Only Pose /
         // Secondary pose / Framing labels are names (#81); others with a badge show as that badge
-        let badged = r.labels.filter { badges[$0.lowercased()] != nil }
+        // #87: Unlabeled rows carry their style labels etc. in `rl` (`labels` = pose labels / WD guess)
+        let badged = r.badgeLabels.filter { badges[$0.lowercased()] != nil }
         cell.setBadges(badged.compactMap { badges[$0.lowercased()] },
                        color: badged.first.map { Prefs.badgeColor($0) })
         cell.setCaption(showCaptions && !tileButtons
@@ -973,10 +1007,13 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
 
     private func reportTop() {
         guard let top = cv.indexPathsForVisibleItems.min(), has(flat(top)) else { return }
+        cv.accessibilityValue = "top \(flat(top))"      // UI tests read where the grid is
         onTopChanged?(rows[flat(top)].p, flat(top))
     }
 
     func scrollViewDidEndDecelerating(_ sv: UIScrollView) { setFling(false); reportTop() }
+
+    func scrollViewDidScrollToTop(_ sv: UIScrollView) { reportTop() }     // status bar tap
 
     func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate { setFling(false); reportTop() }
@@ -1035,14 +1072,13 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String,
                         at indexPath: IndexPath) -> UICollectionReusableView {
         let h = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "h", for: indexPath) as! AlbumHeader
-        let s = indexPath.section
-        h.label.text = s < titles.count ? titles[s] + "  ·  " + String(count(s)) : ""
+        configure(h, indexPath.section)
         return h
     }
 
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
                         referenceSizeForHeaderInSection section: Int) -> CGSize {
-        groupByAlbum && !rows.isEmpty ? CGSize(width: collectionView.bounds.width, height: 30) : .zero
+        groupByAlbum && !rows.isEmpty ? CGSize(width: collectionView.bounds.width, height: 36) : .zero
     }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
@@ -1112,6 +1148,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     /// when the top row changes, so scrolling itself stays cheap.
     private func updateLookahead(force: Bool) {
         guard isViewLoaded, !rows.isEmpty else { return }
+        loadIfNearBottom()
         let vis = cv.indexPathsForVisibleItems
         guard let lo = vis.min(), let hi = vis.max() else { return }
         // one page arrives at a time: after each one (and on every scroll) ask again until the rows
@@ -1128,6 +1165,63 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         let upBack = Array(stride(from: last + 1, to: min(rows.count, last + 1 + screen * 2), by: 1))
         let idx = scrollingDown ? fwd + back : upFwd + upBack
         ImageLoader.shared.setLookahead(idx.compactMap { rows[$0].isBlank ? thumbPathAt?($0) : rows[$0].p })
+    }
+
+    /// #87: with groups collapsed there may be no tiles on screen to ask for the next page, so the
+    /// bottom of the content asks instead (grouped views load page by page).
+    private func loadIfNearBottom() {
+        guard groupByAlbum, !sparse, !rows.isEmpty else { return }
+        let h = cv.bounds.height
+        if cv.contentOffset.y + h >= cv.contentSize.height - h * 2 { onNearEnd?() }
+    }
+
+    /// Header tap: open / close that group; the header stays where it is.
+    private func toggleGroup(_ s: Int) {
+        guard s < titles.count else { return }
+        let n = fullCount(s)
+        let closing = !isCollapsed(s)
+        if toggledGroups.contains(titles[s]) { toggledGroups.remove(titles[s]) } else { toggledGroups.insert(titles[s]) }
+        let paths = (0..<n).map { IndexPath(item: $0, section: s) }
+        UIView.performWithoutAnimation {
+            cv.performBatchUpdates({
+                if closing { cv.deleteItems(at: paths) } else { cv.insertItems(at: paths) }
+            }, completion: { [weak self] _ in self?.loadIfNearBottom() })
+        }
+        if let h = cv.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader,
+                                        at: IndexPath(item: 0, section: s)) as? AlbumHeader {
+            configure(h, s)
+        }
+    }
+
+    /// Collapse all / Expand all, keeping the tapped group's header at the same spot on screen.
+    private func setAllGroups(collapsed: Bool, keep s: Int) {
+        let kind = UICollectionView.elementKindSectionHeader
+        let at = IndexPath(item: 0, section: s)
+        let before = cv.layoutAttributesForSupplementaryElement(ofKind: kind, at: at).map { $0.frame.minY - cv.contentOffset.y }
+        collapseDefault = collapsed
+        toggledGroups = []
+        cv.reloadData()
+        cv.layoutIfNeeded()
+        if let dy = before, let a = cv.layoutAttributesForSupplementaryElement(ofKind: kind, at: at) {
+            let maxY = max(-cv.adjustedContentInset.top,
+                           cv.contentSize.height - cv.bounds.height + cv.adjustedContentInset.bottom)
+            cv.setContentOffset(CGPoint(x: 0, y: min(maxY, max(-cv.adjustedContentInset.top, a.frame.minY - dy))), animated: false)
+        }
+        loadIfNearBottom()
+    }
+
+    private func configure(_ h: AlbumHeader, _ s: Int) {
+        guard s < titles.count else { h.label.text = ""; return }
+        // the server's group size when it sent one (whole album), else the rows loaded so far
+        let n = (s < starts.count && starts[s] < rows.count ? rows[starts[s]].pgn : nil) ?? fullCount(s)
+        h.label.text = titles[s] + "  ·  " + String(n)
+        h.setCollapsed(isCollapsed(s), allCollapsed: collapseDefault)
+        h.onTap = { [weak self] in self?.toggleGroup(s) }
+        h.onAll = { [weak self] in
+            guard let self = self else { return }
+            self.setAllGroups(collapsed: !self.collapseDefault, keep: s)
+        }
+        h.label.accessibilityIdentifier = "group-header-" + titles[s]
     }
 
     // MARK: layout
@@ -1216,17 +1310,47 @@ extension GridVC: UIGestureRecognizerDelegate {
     }
 }
 
-/// Album name above its run of images in grouped results.
+/// Album / group name above its run of images in grouped results. #87: tap = open / close the
+/// group (chevron), the button on the right = Collapse all / Expand all.
 final class AlbumHeader: UICollectionReusableView {
     let label = UILabel()
+    private let chevron = UIImageView()
+    private let all = UIButton(type: .system)
+    var onTap: (() -> Void)?
+    var onAll: (() -> Void)?
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
+        chevron.tintColor = UIColor(white: 0.75, alpha: 1)
+        chevron.contentMode = .center
+        chevron.frame = CGRect(x: 6, y: 0, width: 20, height: bounds.height)
+        chevron.autoresizingMask = [.flexibleHeight]
+        addSubview(chevron)
         label.font = .systemFont(ofSize: 13, weight: .semibold)
         label.textColor = UIColor(white: 0.75, alpha: 1)
-        label.frame = bounds.insetBy(dx: 10, dy: 0)
+        label.frame = CGRect(x: 28, y: 0, width: max(0, bounds.width - 28 - 44), height: bounds.height)
         label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(label)
+        all.tintColor = UIColor(white: 0.75, alpha: 1)
+        all.frame = CGRect(x: max(0, bounds.width - 44), y: 0, width: 44, height: bounds.height)
+        all.autoresizingMask = [.flexibleLeftMargin, .flexibleHeight]
+        all.addAction(UIAction { [weak self] _ in self?.onAll?() }, for: .touchUpInside)
+        addSubview(all)
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func tapped() { onTap?() }
+
+    func setCollapsed(_ collapsed: Bool, allCollapsed: Bool) {
+        let cfg = UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)
+        chevron.image = UIImage(systemName: collapsed ? "chevron.right" : "chevron.down", withConfiguration: cfg)
+        all.setImage(UIImage(systemName: allCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
+                             withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)), for: .normal)
+        all.accessibilityLabel = allCollapsed ? "Expand all groups" : "Collapse all groups"
+        all.accessibilityIdentifier = allCollapsed ? "groups-expand-all" : "groups-collapse-all"
+        label.accessibilityValue = collapsed ? "collapsed" : "expanded"
+        label.accessibilityTraits = .button
+    }
 }

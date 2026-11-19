@@ -59,6 +59,8 @@ struct FilterState: Hashable, Codable {
         if !dateFrom.isEmpty { o.append(("date_from", dateFrom)) }
         if !dateTo.isEmpty { o.append(("date_to", dateTo)) }
         if !sort.isEmpty { o.append(("sort", sort)) }
+        // #87: tags sort = merged pose groups, biggest first, newest first inside (app only)
+        if sort.hasPrefix("poselabel") { o.append(("pggroup", "count")) }
         return o
     }
 

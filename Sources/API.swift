@@ -31,11 +31,18 @@ struct Row: Decodable, Identifiable, Hashable {
     var wd = false
     /// "Tags (pose label)" sort: server's DOpus Pose Group text, used as the section header
     var pg: String?
+    /// #87: grouped pose sort: how many images the server put in this row's group (header count)
+    var pgn: Int?
+    /// #87: Unlabeled albums: every real label (style labels too) for the grid badges; `labels` there
+    /// holds only pose labels or the WD guess
+    var rl: [String]?
+    /// Labels the grid badges look at.
+    var badgeLabels: [String] { rl ?? labels }
     var id: String { p }
     /// A grid slot whose row has not been fetched yet (GridModel random access): empty path.
     var isBlank: Bool { p.isEmpty }
 
-    enum K: String, CodingKey { case p, n, s, h, pid, mid, stars, d, labels, fz, album, pid3, nopose, wd, pg }
+    enum K: String, CodingKey { case p, n, s, h, pid, mid, stars, d, labels, fz, album, pid3, nopose, wd, pg, pgn, rl }
 
     /// A bare image path (mix samples, wiki tag samples): the name is the last path component.
     init(path: String) {
@@ -61,6 +68,8 @@ struct Row: Decodable, Identifiable, Hashable {
         nopose = ((try? c.decode(Int.self, forKey: .nopose)) ?? 0) == 1
         wd = ((try? c.decode(Int.self, forKey: .wd)) ?? 0) == 1
         pg = try? c.decode(String.self, forKey: .pg)
+        pgn = try? c.decode(Int.self, forKey: .pgn)
+        rl = try? c.decode([String].self, forKey: .rl)
     }
 }
 
