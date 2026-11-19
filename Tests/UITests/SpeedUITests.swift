@@ -181,6 +181,9 @@ final class SpeedUITests: XCTestCase {
         search.tap()
         search.typeText("prone")
         let prone = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'prone bone'")).firstMatch
+        if !prone.waitForExistence(timeout: 10) {
+            print("XTAGS mock reply:", String(data: (try? Data(contentsOf: URL(string: server + "/xtags?name=x")!)) ?? Data(), encoding: .utf8) ?? "")
+        }
         need(prone, "prone bone search hit")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'reverse cowgirl'")).firstMatch.exists,
                        "reverse cowgirl should be filtered out")
@@ -216,11 +219,14 @@ final class SpeedUITests: XCTestCase {
         shot("s4 long press menu")
         copy.tap()
         let toast = el("grid-toast")
-        need(toast, "toast after Copy image")
-        let copied = NSPredicate(format: "label CONTAINS[c] 'copied'")
-        expectation(for: copied, evaluatedWith: toast)
-        waitForExpectations(timeout: 10)
+        // the toast goes "Copying..." -> "Image copied" and fades: poll for the second one
+        var seen = false
+        for _ in 0..<100 {
+            if toast.exists, toast.label.lowercased().contains("copied") { seen = true; break }
+            usleep(100_000)
+        }
         shot("s4 image copied")
+        XCTAssertTrue(seen, "toast never said the image was copied")
         let log = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(string: server + "/_log")!))) as? [[String: Any]] ?? []
         XCTAssertTrue(log.contains { ($0["path"] as? String) == "/img" }, "original image downloaded for the clipboard")
 

@@ -90,7 +90,8 @@ struct UnlabeledTab: View {
         // here at the root like Album options: attached inside the pushed album screen it opened with
         // the lists as they were when the screen was pushed (empty: tags load after), so search found nothing
         .sheet(isPresented: $showPosePicker) {
-            XPoseSearchSheet(tags: tags, chars: chars, groups: groups, tag: $tag, xchar: $xchar) { g in
+            XPoseSearchSheet(album: albumName, rated: rated, tags: tags, chars: chars, groups: groups,
+                             tag: $tag, xchar: $xchar) { g in
                 path.append(Source(kind: .unlabeled, name: g.pose))
             }
         }
@@ -495,14 +496,40 @@ struct XAlbumPoseDrawer: View {
 /// Unlabeled album Pose ▾ sheet: one search box over the album's pose tags, characters and the old
 /// classifier groups. Tap a pose / character to filter the album (tap the picked one again to clear).
 struct XPoseSearchSheet: View {
-    let tags: [XTag]
-    let chars: [XChar]
-    let groups: [UnlabeledGroup]
+    let album: String
+    let rated: String
+    @State var tags: [XTag]
+    @State var chars: [XChar]
+    @State var groups: [UnlabeledGroup]
     @Binding var tag: String
     @Binding var xchar: String
     let openGroup: (UnlabeledGroup) -> Void
     @State private var query = ""
     @Environment(\.dismiss) private var dismiss
+
+    init(album: String, rated: String, tags: [XTag], chars: [XChar], groups: [UnlabeledGroup],
+         tag: Binding<String>, xchar: Binding<String>, openGroup: @escaping (UnlabeledGroup) -> Void) {
+        self.album = album
+        self.rated = rated
+        _tags = State(initialValue: tags)
+        _chars = State(initialValue: chars)
+        _groups = State(initialValue: groups)
+        _tag = tag
+        _xchar = xchar
+        self.openGroup = openGroup
+    }
+
+    /// The sheet asks for this album's pose tags / characters itself when it opens: the copies handed
+    /// in by the album screen could be empty (simulator test: "Nothing matches" for a pose the album has).
+    private func load() async {
+        if let r = try? await API.get(XTagsResponse.self, "/xtags", ["name": album, "rated": rated]) {
+            tags = r.tags
+            chars = r.chars ?? []
+        }
+        if groups.isEmpty, let r = try? await API.get(UnlabeledResponse.self, "/unlabeled") {
+            groups = r.groups.sorted { $0.count > $1.count }
+        }
+    }
 
     private func hit(_ s: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -548,6 +575,7 @@ struct XPoseSearchSheet: View {
             .textInputAutocapitalization(.never)
             .navigationTitle("Pose / character")
             .navigationBarTitleDisplayMode(.inline)
+            .task { await load() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if !tag.isEmpty || !xchar.isEmpty { Button("Clear") { tag = ""; xchar = ""; dismiss() } }

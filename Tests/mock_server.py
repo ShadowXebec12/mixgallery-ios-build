@@ -284,6 +284,8 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, [{"pose": "mock unlabeled", "count": len(XALB), "sample": XALB[0]["p"],
                                      "tab": "api", "sub": "Best riz"}])
         if route == "/xtags":
+            with LOCK:
+                LOG.append({"method": "GET", "path": "/xtags", "query": q, "json": None, "bytes": 0})
             cnt, ccnt = {}, {}
             for r in XALB:
                 for t in r["tags"]:
