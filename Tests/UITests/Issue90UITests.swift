@@ -58,12 +58,20 @@ final class Issue90UITests: XCTestCase {
         need(el("search-field"), "search field")
     }
 
+    /// a menu item: the sidebar's hidden version picker has buttons with the same names, so the one on screen
+    private func menuItem(_ label: String) -> XCUIElement {
+        let q = app.buttons.matching(NSPredicate(format: "label == %@", label))
+        for i in 0..<q.count where q.element(boundBy: i).isHittable { return q.element(boundBy: i) }
+        return q.firstMatch
+    }
+
     private func pickVersion(_ v: String) {
         let ver = chip("4.5 ▾")
         need(ver, "version chip")
         ver.tap()
-        need(app.buttons[v], "version " + v)
-        app.buttons[v].tap()
+        sleep(1)
+        need(menuItem(v), "version " + v)
+        menuItem(v).tap()
         need(chip(v + " ▾"), "version chip shows " + v)
     }
 
@@ -168,20 +176,23 @@ final class Issue90UITests: XCTestCase {
         need(grid.cells.firstMatch, "results")
         el("toolbar-select").tap()
         grid.cells.element(boundBy: 0).tap()
-        need(el("batch-Generate"), "Generate in the selection bar")
-        el("batch-Generate").tap()
-        app.buttons["Generate with options..."].tap()
+        // the selection bar's gen pill: hold = the Generate menu
+        need(el("pill-gen"), "gen in the selection bar")
+        el("pill-gen").press(forDuration: 1.2)
+        need(menuItem("Generate with options..."), "Generate menu")
+        menuItem("Generate with options...").tap()
         need(el("gen-start"), "Generate sheet")
         el("gen-mode").tap()
-        need(app.buttons["i2i"], "mode menu")
-        app.buttons["i2i"].tap()
+        sleep(1)
+        need(menuItem("i2i"), "mode menu")
+        menuItem("i2i").tap()
         el("gen-start").tap()
         XCTAssertFalse(el("gen-start").waitForExistence(timeout: 3) && el("gen-start").isHittable, "sheet closed after Start")
         shot("f1 closed after start")
         // reopen: the last options are filled in (mode i2i shows the strength slider)
-        el("batch-Generate").tap()
-        need(app.buttons["Again: i2i, 0.78"], "Again with the last settings in the Generate menu")
-        app.buttons["Generate with options..."].tap()
+        el("pill-gen").press(forDuration: 1.2)
+        need(menuItem("Again: i2i, 0.78"), "Again with the last settings in the gen hold menu")
+        menuItem("Generate with options...").tap()
         need(el("gen-strength"), "prefilled with the last mode (i2i strength)")
         // Count tab
         el("gen-tabs").buttons["Count"].tap()
