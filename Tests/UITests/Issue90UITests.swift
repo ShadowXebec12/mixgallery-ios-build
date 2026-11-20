@@ -197,7 +197,10 @@ final class Issue90UITests: XCTestCase {
         // Count tab
         el("gen-tabs").buttons["Count"].tap()
         need(el("count-repi2i"), "Count tab")
-        el("count-repi2i").buttons["Increment"].tap()
+        // two steppers (txt2img, i2i chain): the second one's + button
+        let plus = app.buttons.matching(NSPredicate(format: "label == %@", "Increment"))
+        need(plus.element(boundBy: 1), "i2i chain + button")
+        plus.element(boundBy: 1).tap()
         el("count-save").tap()
         need(el("count-status"), "count saved")
         XCTAssertTrue(el("count-status").label.contains("i2i chain x2"), el("count-status").label)
