@@ -313,11 +313,12 @@ struct DrawerAllFilters: View {
         defer { loading = false }
         nameq = s.filter.nameq; hashq = s.filter.hashq; pids = s.filter.pids.joined(separator: ", ")
         dateFrom = s.filter.dateFrom; dateTo = s.filter.dateTo
+        let counts = Task { try await fetchFacets(s) }     // #88: side by side with the lists below
         await groups.load()
         await catalog.load(v3: s.v3)
         await mixStore.load()
         do {
-            let r = try await fetchFacets(s)
+            let r = try await counts.value
             if s.identityIgnoringSort == target.identityIgnoringSort { facets = r; err = "" }
         } catch is CancellationError {
         } catch {

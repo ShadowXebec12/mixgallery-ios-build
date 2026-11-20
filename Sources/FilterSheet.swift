@@ -76,11 +76,14 @@ struct FilterSheet: View {
             .presentationDetents([.medium, .large])
         }
         .task {
+            // #88: the counts go out first and load side by side with the lists (they used to wait for all four)
+            let src = source
+            let counts = Task { try await fetchFacets(src) }
             await groups.load()
             await catalog.load(v3: source.v3)
             await hideStore.load()
             await mixStore.load()
-            do { facets = try await fetchFacets(source) } catch { err = "Counts: " + error.localizedDescription }
+            do { facets = try await counts.value } catch { err = "Counts: " + error.localizedDescription }
             loading = false
         }
     }

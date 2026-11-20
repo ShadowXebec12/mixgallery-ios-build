@@ -28,6 +28,12 @@ struct FilterState: Hashable, Codable {
     /// Hide images that already have a Pose / Framing / Secondary pose label (server hideposed=1).
     /// Optional so saved bookmarks / recents still decode.
     var hidePosed: Bool? = nil
+    /// #89 Search tab: which images a search covers: "pose" (pose album images), "nopose" (images no
+    /// pose album holds), nil = all. Sent only to /search and /searchfacets (scope=).
+    var searchScope: String? = nil
+    /// #89 Search tab: group the results by "pose" (album), "char" or "mix", nil = no groups.
+    /// Sent only to /search (group=); the grid shows collapsible headers.
+    var groupBy: String? = nil
 
     var activeCount: Int {
         include.count + exclude.count + chars.count + series.count + styles.count + mixes.count
@@ -240,6 +246,10 @@ private func listRequest(_ s: Source, _ page: Int) -> (String, [(String, String)
 /// #87: key of a view's grouped tags sort list in PoseGroupStore (its request without the page), nil when
 /// the view has no such list.
 func poseGroupKey(_ s: Source) -> String? {
+    if searchGrouped(s) {
+        // #89: the grouped search's header list (page 0 of /search carries every group and its size)
+        return "/search?" + searchItems(s, 0).filter { $0.0 != "page" && $0.0 != "per" }.map { $0.0 + "=" + $0.1 }.joined(separator: "&")
+    }
     guard s.filter.sort.hasPrefix("poselabel"), let (route, items) = listRequest(s, 0) else { return nil }
     return route + "?" + items.filter { $0.0 != "page" && $0.0 != "per" }.map { $0.0 + "=" + $0.1 }.joined(separator: "&")
 }
@@ -267,13 +277,22 @@ private func searchItems(_ s: Source, _ page: Int) -> [(String, String)] {
     // V5 is its own version in the search index now (ver=v5), same route as 4.5 / V3
     if s.v5 == true { items.append(("ver", "v5")) } else if s.v3 { items.append(("ver", "v3")) }
     if let e = s.filter.expr { items.append(("expr", e)) }
-    if !s.v3 && !s.filter.series.isEmpty {
+    if let sc = s.filter.searchScope, !sc.isEmpty { items.append(("scope", sc)) }
+    let gb = s.filter.groupBy ?? ""
+    if gb == "char" || gb == "mix" {
+        items.append(("group", gb))          // #89: headers per character / mix, sorted inside each
+    } else if gb == "pose" {
+        // #89: album headers (the server's default grouping), sorted inside each album
+    } else if !s.v3 && !s.filter.series.isEmpty {
         items.append(("group", "char"))      // a series search is grouped by character, like the web gallery
     } else if !s.filter.sort.isEmpty && !s.isIdSearch {
         items.append(("flat", "1"))          // a sort across every album is one list, not one per album
     }
     return items
 }
+
+/// #89: a Search tab view with group headers (Group by pose / character / mix).
+func searchGrouped(_ s: Source) -> Bool { s.kind == .global && !(s.filter.groupBy ?? "").isEmpty }
 
 private func fetchPageScoped(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
     if let (route, items) = listRequest(s, page) {
@@ -287,6 +306,7 @@ private func fetchPageScoped(_ s: Source, _ page: Int) async throws -> ([Row], I
     case .global:
         let items = searchItems(s, page)
         let r = try await API.get(RowsResponse.self, "/search", items: items)
+        if page == 0, let g = r.groups, let k = poseGroupKey(s) { PoseGroupStore.shared.set(k, g) }
         if page == 0 {
             // asked separately, after the page: counting costs the server a second search
             let countItems = items.filter { $0.0 != "per" } + [("per", "1"), ("hidden", "1")]
@@ -316,8 +336,10 @@ struct FacetsResponse: Decodable {
     var mixes: [String: Int] = [:]
     var chunks: [String: Int] = [:]
     var styles: [String: Int] = [:]
+    /// /searchfacets while the server's search index is still building (first minutes after a start)
+    var indexed: Bool = true
 
-    enum K: String, CodingKey { case total, labels, chars, series, mixes, chunks, styles }
+    enum K: String, CodingKey { case total, labels, chars, series, mixes, chunks, styles, indexed }
 
     init() {}
 
@@ -330,10 +352,23 @@ struct FacetsResponse: Decodable {
         mixes = (try? c.decode([String: Int].self, forKey: .mixes)) ?? [:]
         chunks = (try? c.decode([String: Int].self, forKey: .chunks)) ?? [:]
         styles = (try? c.decode([String: Int].self, forKey: .styles)) ?? [:]
+        indexed = (try? c.decode(Bool.self, forKey: .indexed)) ?? true
     }
 }
 
 func fetchFacets(_ s: Source) async throws -> FacetsResponse {
+    // #88: an album's facets from the search index (one indexed query, ~0.1-0.2 s) instead of the
+    // /facets scan of every row (1-1.6 s, again after every label change). Hide-posed has no index
+    // form, so that view keeps /facets; so does the first minute after a server start.
+    if s.kind == .album && s.filter.hidePosed != true {
+        var items: [(String, String)] = [("album", s.name)]
+        let v5 = s.v5 == true || (s.v3 && (API.v5Scope ?? API.v5))     // V5 albums ride on the V3 routes
+        if v5 { items.append(("ver", "v5")) } else if s.v3 { items.append(("ver", "v3")) }
+        items += s.filter.items()
+        if let r = try? await API.get(FacetsResponse.self, "/searchfacets", items: items), r.indexed {
+            return r
+        }
+    }
     var items: [(String, String)] = []
     switch s.kind {
     case .album:
@@ -355,6 +390,7 @@ func fetchFacets(_ s: Source) async throws -> FacetsResponse {
     if s.kind == .label && s.pose == nil { f.include = [] }
     items += f.items()
     if s.kind == .global, let e = s.filter.expr { items.append(("expr", e)) }
+    if s.kind == .global, let sc = s.filter.searchScope, !sc.isEmpty { items.append(("scope", sc)) }
     let path = s.kind == .global ? "/searchfacets" : (s.v3 ? "/v3facets" : "/facets")
     return try await API.get(FacetsResponse.self, path, items: items)
 }

@@ -290,6 +290,10 @@ struct SavedSearch: Codable, Hashable, Identifiable {
     var v5: Bool? = nil
     var fav: Bool
     var pinned: Bool
+    /// #89 scope ("pose" / "nopose", nil = all) and grouping ("pose" / "char" / "mix"); optional so
+    /// saved searches from older builds still decode
+    var scope: String? = nil
+    var groupBy: String? = nil
 }
 
 @MainActor
@@ -328,6 +332,10 @@ struct SearchTab: View {
     @State private var v3 = false
     @State private var v5 = false
     @State private var fav = false
+    /// #89: "" = all images, "pose" = pose dir images only, "nopose" = images in no pose dir
+    @AppStorage("search_scope") private var scope = ""
+    /// #89: "" = no groups, "pose" / "char" / "mix" = collapsible headers per pose album / character / mix
+    @AppStorage("search_group") private var groupBy = ""
     @State private var terms: [SearchTerm] = []
     @State private var live: Source = Source(kind: .global, name: "")
     @State private var path: [Source] = []
@@ -387,7 +395,8 @@ struct SearchTab: View {
             TextField("Name", text: $newName)
             Button("Save") {
                 saved.add(SavedSearch(name: newName.isEmpty ? SearchTerm.text(terms) : newName,
-                                      terms: terms, v3: v3, v5: v5, fav: fav, pinned: pinOnSave))
+                                      terms: terms, v3: v3, v5: v5, fav: fav, pinned: pinOnSave,
+                                      scope: scope.isEmpty ? nil : scope, groupBy: groupBy.isEmpty ? nil : groupBy))
             }
             Button("Cancel", role: .cancel) {}
         }
@@ -398,6 +407,8 @@ struct SearchTab: View {
         .onChange(of: v3) { now in Task { await catalog.load(v3: now) }; rebuild() }
         .onChange(of: v5) { _ in rebuild() }
         .onChange(of: fav) { _ in rebuild() }
+        .onChange(of: scope) { _ in rebuild() }
+        .onChange(of: groupBy) { _ in rebuild() }
     }
 
     // MARK: top: term chips with operator badges + the text box + Saved button
@@ -465,6 +476,21 @@ struct SearchTab: View {
                 Button("V5") { v5 = true; v3 = true }
                 Button("V3") { v5 = false; v3 = true }
             } label: { facet(v5 ? "V5 ▾" : (v3 ? "V3 ▾" : "4.5 ▾"), on: true) }
+            // #89: which images the search covers (default every NAI gens image but the excluded folders)
+            Menu {
+                pick("All images", scope == "") { scope = "" }
+                pick("Pose dirs only", scope == "pose") { scope = "pose" }
+                pick("Not in pose dirs", scope == "nopose") { scope = "nopose" }
+            } label: { facet((scope == "pose" ? "Pose dirs" : (scope == "nopose" ? "Not in pose dirs" : "All imgs")) + " ▾", on: !scope.isEmpty) }
+                .accessibilityIdentifier("search-scope")
+            // #89: collapsible headers per pose album / character / mix
+            Menu {
+                pick("No groups", groupBy == "") { groupBy = "" }
+                pick("Group by pose", groupBy == "pose") { groupBy = "pose" }
+                pick("Group by character", groupBy == "char") { groupBy = "char" }
+                pick("Group by mix", groupBy == "mix") { groupBy = "mix" }
+            } label: { facet(groupBy.isEmpty ? "Group ▾" : "By " + (groupBy == "char" ? "character" : groupBy) + " ▾", on: !groupBy.isEmpty) }
+                .accessibilityIdentifier("search-group")
             Button { facetSheet = "char" } label: { facet("Char ▾", on: terms.contains { $0.kind == "char" }) }
                 .buttonStyle(.plain)
             Button { facetSheet = "series" } label: { facet("Series ▾", on: terms.contains { $0.kind == "series" }) }
@@ -603,6 +629,13 @@ struct SearchTab: View {
     }
 
     struct FacetKind: Identifiable { let id: String }
+
+    /// a menu entry with a checkmark when it is the current choice
+    private func pick(_ title: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if on { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
+    }
 
     private func facet(_ t: String, on: Bool) -> some View {
         Text(t).font(.caption.weight(.semibold))
@@ -829,6 +862,8 @@ struct SearchTab: View {
         f.fav = fav
         f.expr = SearchTerm.exprJSON(terms)
         f.exprText = terms.isEmpty ? nil : SearchTerm.text(terms)
+        f.searchScope = scope.isEmpty ? nil : scope
+        f.groupBy = groupBy.isEmpty ? nil : groupBy
         let s = Source(kind: .global, name: "", v3: v3, v5: v5 ? true : nil, filter: f)
         if s != live {
             live = s
@@ -841,12 +876,15 @@ struct SearchTab: View {
         v3 = s.v3
         v5 = s.v5 ?? false
         fav = s.fav
+        scope = s.scope ?? ""
+        groupBy = s.groupBy ?? ""
         query = ""
         rebuild()
     }
 
     private func global(_ edit: (inout FilterState) -> Void) -> Source {
         var f = FilterState()
+        f.searchScope = scope.isEmpty ? nil : scope
         edit(&f)
         return Source(kind: .global, name: "", v3: v3, v5: v5 ? true : nil, filter: f)
     }
