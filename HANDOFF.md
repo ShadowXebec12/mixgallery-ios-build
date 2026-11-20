@@ -8,6 +8,50 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-20 - #90: search facets for every version, search toggles, group Select, 6 tabs, Generate prefill/autoclose/Count, drawer combos, wiki pose labels (branch fix/90-search-facets, IPA f5250e8)
+Plain summary:
+- Search facet chips (Male, Body, Series, Scene, ...) are no longer blank in V5 / V3.
+- The Search top bar has two toggles: search as you type, hide chip rows.
+- Group headers have Select.
+- The bottom bar has six smaller tabs, including Mixes.
+- Generate starts from the last options and closes on Start. It has a Count tab (Discord !count). The gen pill hold menu has "Again: last".
+- The pose drawer nests full pose labels (oral cowboy shot, ...) under their pose group.
+- The Wiki has a Pose labels tab for the album's pose group.
+- Filters in a pose drawer view now count that view.
+
+Details:
+- Cause of the blank facets: `SearchCatalog` was keyed on v3 only. V5 used V3's album label list (/v3labels: 2 names in the mock, few live), V3/V5 had no series, and `groupList` dropped labels with 0 images.
+  - Now one name list for every version: label_groups.txt + /labels + /chars + /series, loaded once.
+  - Counts per version come from `/searchfacets?ver=45|v3|v5`, cached per version.
+  - 0-count labels are listed, dimmed.
+  - The Mix sheet uses the version's facet mixes.
+  - The catalog reloads when V5 changes, not only V3.
+- Toggles (SearchTab toolbar, @AppStorage `search_live_typing`, `search_hide_chips`):
+  - Live typing runs 0.4 s after the last key (`.task(id: query)`, cancels the previous one).
+  - An exact label / char / series name becomes that term; anything else = filename contains.
+  - A dashed "Showing:" chip and the best matches to tap appear above the grid. Return adds the term. Provisional searches stay out of recents.
+- Group Select (GridVC `AlbumHeader.select`, `onSelectGroup`): selects the group's flat index range, then `model.fill`s the pages not loaded yet. `batchGenOpts` fills too (label / PC clip already did).
+- Tabs (MixGalleryApp `RootView`):
+  - Own bar, because the system bar shows 5 and puts the rest under More. Tab tags 0-4 unchanged, Mixes = 5, Shortcut `mixes`.
+  - Tabs are built on first visit and kept. Hidden tabs get opacity 0, no hits, no accessibility.
+  - The bar hides while the keyboard is up.
+  - JobsTab polls only while `router.tab == 2` (onAppear no longer fires on a switch).
+  - Test ids: `tab-<Title>`; all `app.tabBars` refs were updated.
+- Generate:
+  - `GenSheet.init` fills `opts` from `GenOptions.last` when its mode exists for the version.
+  - Start / Discord preset = toast + dismiss. #35's stay-open behavior is reversed, as asked.
+  - New `GenCountTab` (GenTabs.swift) reads with `set name=rep2img value=""` and writes rep2img, repi2i, chainstrength, chainmix, chainfinalmix, chainfinalstrength. chainvibe goes to v4.5 only (v5 char gen has no chainvibe).
+- Drawer: `PoseBase.combos`, rendered as `comboRow` (blue "pose" tag) before the framing / secondary sub-rows. Search finds nested combos and opens their row.
+- Wiki: `AlbumWikiView` "Pose labels" tab from `/pose_group_labels`.
+- Pose-view Filters: `fetchFacets(.posetag)` sends the drawer's tags as one /searchfacets expr (any = OR group, all = AND each, + sub). Scope all = the 3 versions summed. The view's pose labels are listed first.
+- Server (gallery db53a4c, 584a8f7, LIVE 8899): V3/V5 star ratings by NTFS file id (ratings sit on collection hardlinks; never by filename); /pose_base combos; /pose_group_labels; DOpus label rename follow-up (plump/love handles -> body plump/love handles applied). See FABLE_HANDOFF.
+- Tests: `Tests/UITests/Issue90UITests.swift` (`[uitest90]`, plus #89 and 87m).
+  - Run 44806051697: 11 of 12 passed. 90f only failed on finding the stepper's + button; autoclose, prefill, "Again" and the Count tab itself passed.
+  - The lookup is fixed in 26c1149; rerun 44808123838.
+  - The mock gained /pose_base, /pose_group_labels, chargen `set`, and Male / Scene groups.
+- IPA: `ios apps\MixGallery\MixGallery.ipa` = f5250e8 (app code = 75ee7f5; later commits are tests only). Old: `past versions\MixGallery 0.9 0ba0a47.ipa`. NOT checked on a phone.
+- Still open: "Use for i2i" (2,986 rows) is no DOpus label any more (renamed to what? ask the owner).
+
 ## 2026-11-19 (late night) - Viewer Copy to PC group + batch-gen merge (branch fix/89-search 0ba0a47, IPA 0ba0a47)
 Plain summary: viewer ... > Copy to PC is a group: Copy image, Paste + Alt+C, Paste + Alt+M, Alt+I, Paste + Alt+M, Paste + Alt+I (the PC's ES paste cycler modes). Also includes the other session's fix/batch-gen-one-job (43bdc77, Gen on selection = one /regen_many job).
 - App 31fa9e7 (`ViewerVC.swift` copyPC case + `pasteOnPC`): POST /copyimage {path, keys: c|mi|m|i}; toast says when NovelAI was not in front (copied, not pasted).
