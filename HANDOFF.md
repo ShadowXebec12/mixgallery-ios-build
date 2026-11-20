@@ -50,7 +50,7 @@ Details:
   - The lookup is fixed in 26c1149; rerun 44808123838.
   - The mock gained /pose_base, /pose_group_labels, chargen `set`, and Male / Scene groups.
 - IPA: `ios apps\MixGallery\MixGallery.ipa` = f5250e8 (app code = 75ee7f5; later commits are tests only). Old: `past versions\MixGallery 0.9 0ba0a47.ipa`. NOT checked on a phone.
-- Still open: "Use for i2i" (2,986 rows) is no DOpus label any more (renamed to what? ask the owner).
+- Not a rename: "Use for i2i" is the DOpus label "Use for i2i " (trailing space), untouched.
 
 ## 2026-11-19 (late night) - Viewer Copy to PC group + batch-gen merge (branch fix/89-search 0ba0a47, IPA 0ba0a47)
 Plain summary: viewer ... > Copy to PC is a group: Copy image, Paste + Alt+C, Paste + Alt+M, Alt+I, Paste + Alt+M, Paste + Alt+I (the PC's ES paste cycler modes). Also includes the other session's fix/batch-gen-one-job (43bdc77, Gen on selection = one /regen_many job).
