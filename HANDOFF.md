@@ -8,6 +8,12 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-19 (late night) - Viewer Copy to PC group + batch-gen merge (branch fix/89-search 0ba0a47, IPA 0ba0a47)
+Plain summary: viewer ... > Copy to PC is a group: Copy image, Paste + Alt+C, Paste + Alt+M, Alt+I, Paste + Alt+M, Paste + Alt+I (the PC's ES paste cycler modes). Also includes the other session's fix/batch-gen-one-job (43bdc77, Gen on selection = one /regen_many job).
+- App 31fa9e7 (`ViewerVC.swift` copyPC case + `pasteOnPC`): POST /copyimage {path, keys: c|mi|m|i}; toast says when NovelAI was not in front (copied, not pasted).
+- Server gallery df558a8 LIVE 8899: `_nai_window_active` (foreground title has NovelAI, class Chrome_WidgetWin_1; no process calls), `_paste_with_keys_later` (Ctrl+V, 0.5 s, Alt+key; mi: 1.5 s, Ctrl+V, 0.5 s, Alt+I; stops if NovelAI leaves the front).
+- Tested: window check against the real windows (NovelAI Brave windows match, other foreground does not), route alive. The actual paste + Alt keys into NovelAI NOT tested (would type into the live NovelAI page). CI run 44650021577 build only. Old IPA `past versions\MixGallery 0.9 9d1ef5a.ipa`. Build repo private. NOT checked on a phone.
+
 ## 2026-11-19 (night) - #89/#88 search fixed + every NAI gens image, Scope / Group chips (branch fix/89-search 9d1ef5a, IPA 9d1ef5a)
 Plain summary: search works again (29c3700 and 57a9282 showed "The data couldn't be read..." on every search and on chip taps), search covers every NAI gens image but the excluded folders, Scope and Group chips, V5 facets filled, album Filters counts faster.
 - Cause: /search sent `groups` as {"album","count","start"}; 29c3700 decoded `RowsResponse.groups` as [name, count] lists, so every /search page failed. `PGGroup` decodes both shapes and `RowsResponse` only requires `rows` now (46fe6c6). Server also sends lists (gallery c4677e3), so the old IPAs work again too.
