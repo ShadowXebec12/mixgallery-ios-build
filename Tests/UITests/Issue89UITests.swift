@@ -64,8 +64,10 @@ final class Issue89UITests: XCTestCase {
         need(field, "search field")
         field.tap()
         field.typeText(text)
-        need(el("search-char-" + char), "character suggestion " + char)
-        el("search-char-" + char).tap()
+        // suggestion rows have no id: the character row is the one whose text is the name
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", char)).firstMatch
+        need(row, "character suggestion " + char)
+        row.tap()
     }
 
     /// The bug itself: a character search shows images, not the decode error.
@@ -130,8 +132,9 @@ final class Issue89UITests: XCTestCase {
         let view = app.buttons["View selected (2)"]
         need(view, "View selected")
         view.tap()
-        need(el("viewer-chip-char"), "character chip in the viewer")
-        el("viewer-chip-char").tap()
+        let chip = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "viewer-chip-char-")).firstMatch
+        need(chip, "character chip in the viewer")
+        chip.tap()
         sleep(2)
         noDecodeError("chip from View selected")
         need(app.collectionViews["grid"].cells.firstMatch, "results after the chip tap")
