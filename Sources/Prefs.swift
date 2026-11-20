@@ -228,7 +228,7 @@ enum OrderList: String, CaseIterable, Identifiable {
         case .viewerMenu:
             return [("promptInfo", "Prompt info"), ("labels", "Labels and quick tags"), ("poseList", "Add to pose list"),
                     ("queueLater", "Queue for later"),
-                    ("share", "Share image"), ("save", "Save to Photos"), ("copyPC", "Copy image to PC"),
+                    ("share", "Share image"), ("save", "Save to Photos"), ("copyPC", "Copy to PC"),
                     ("copyImage", "Copy image"),
                     ("copy", "Copy (name, path, hash)"), ("cref", "Register as char ref"),
                     ("vibe", "Register as vibe"), ("slideshowSpeed", "Slideshow speed"),

@@ -1247,6 +1247,23 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         present(a, animated: true)
     }
 
+    /// Copy to PC > Paste + Alt keys: the PC copies the image, pastes it into NovelAI and presses the keys.
+    private func pasteOnPC(_ path: String, keys: String, title: String) {
+        toast(title + "...")
+        Task { @MainActor in
+            do {
+                let d = try await API.postJSON("/copyimage", ["path": path, "keys": keys])
+                if d["pasted"] as? Bool == false {
+                    self.toast("Copied on the PC, not pasted: " + ((d["note"] as? String) ?? "NovelAI not in front"))
+                } else {
+                    self.toast(title + " sent")
+                }
+            } catch {
+                self.toast(title + " failed: " + error.localizedDescription)
+            }
+        }
+    }
+
     private func run(_ label: String, _ op: @escaping () async throws -> String) {
         toast(label + "...")
         Task { @MainActor in
@@ -1310,10 +1327,22 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                     self?.showFileInfo()
                 })
             case "copyPC":
-                elements.append(UIAction(title: "Copy image to PC", image: UIImage(systemName: "desktopcomputer")) { [weak self] _ in
+                // Copy to PC group: plain copy, or copy + paste into NovelAI + Alt keys (the PC's ES paste
+                // cycler modes, plus Alt+C). The server pastes only while NovelAI is the PC's active window.
+                let plain = UIAction(title: "Copy image", image: UIImage(systemName: "desktopcomputer")) { [weak self] _ in
                     guard let r = self?.currentRow else { return }
                     self?.run("Copy to PC") { try await API.postJSON("/copyimage", ["path": r.p]); return "Image copied on the PC" }
-                })
+                }
+                let pastes: [(String, String)] = [("c", "Paste + Alt+C"), ("mi", "Paste + Alt+M, Alt+I"),
+                                                  ("m", "Paste + Alt+M"), ("i", "Paste + Alt+I")]
+                let keyed: [UIMenuElement] = pastes.map { k, title in
+                    UIAction(title: title, image: UIImage(systemName: "keyboard")) { [weak self] _ in
+                        guard let r = self?.currentRow else { return }
+                        self?.pasteOnPC(r.p, keys: k, title: title)
+                    }
+                }
+                elements.append(UIMenu(title: "Copy to PC", image: UIImage(systemName: "desktopcomputer"),
+                                       children: [plain as UIMenuElement] + keyed))
             case "copy":
                 let name = UIAction(title: "Filename") { [weak self] _ in self?.perform(.copyName) }
                 let path = UIAction(title: "Path") { [weak self] _ in
