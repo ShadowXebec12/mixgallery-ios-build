@@ -171,6 +171,28 @@ enum GenService {
         var failed = 0
         var lastErr = ""
         var started = ""
+        if rows.count > 1 {
+            // Many images: ONE /regen_many request per body variant -> server makes one char gen job
+            // (per v3/v5 group), so a single stop/kill stops the whole selection.
+            let per = rows.map { opts.bodies(path: $0.p, pose: pose) }
+            for i in 0..<(per.first?.count ?? 0) {
+                var body = per[0][i]
+                body.removeValue(forKey: "p")
+                body["paths"] = per.compactMap { $0.count > i ? ($0[i]["p"] as? String) : nil }
+                do {
+                    let d = try await API.postJSON("/regen_many", body, timeout: 120)
+                    if (d["ok"] as? Bool) == false {
+                        failed += rows.count; lastErr = (d["error"] as? String) ?? "failed"
+                    } else { ok += (d["queued"] as? Int) ?? rows.count }
+                } catch {
+                    failed += rows.count
+                    lastErr = error.localizedDescription
+                }
+            }
+            if ok > 0 { watch() }
+            if failed == 0 { return "\(opts.preset.title): \(ok) queued as one job" }
+            return "\(opts.preset.title): \(ok) queued, \(failed) failed (\(lastErr))"
+        }
         for r in rows {
             for body in opts.bodies(path: r.p, pose: pose) {
                 do {
