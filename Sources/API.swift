@@ -74,13 +74,22 @@ struct Row: Decodable, Identifiable, Hashable {
 }
 
 /// #87 grouped tags sort: one group header and its size, sent as ["name", 123] on page 0.
+/// #89: /search sends ["name", count, start]; older servers sent {"album", "count", "start"}.
+/// Both decode here, so a group list in either shape never breaks the page it rides on.
 struct PGGroup: Decodable, Equatable {
     let name: String
     let count: Int
+    init(name: String, count: Int) { self.name = name; self.count = count }
+    private enum K: String, CodingKey { case name, album, count }
     init(from decoder: Decoder) throws {
-        var c = try decoder.unkeyedContainer()
-        name = try c.decode(String.self)
-        count = try c.decode(Int.self)
+        if var c = try? decoder.unkeyedContainer() {
+            name = try c.decode(String.self)
+            count = try c.decode(Int.self)
+            return
+        }
+        let k = try decoder.container(keyedBy: K.self)
+        name = (try? k.decode(String.self, forKey: .name)) ?? (try? k.decode(String.self, forKey: .album)) ?? ""
+        count = (try? k.decode(Int.self, forKey: .count)) ?? 0
     }
 }
 
@@ -100,6 +109,18 @@ struct RowsResponse: Decodable {
     let groups: [PGGroup]?
     /// /search page 0: images left out by the ON "hide everywhere" presets
     let hidden: Int?
+
+    private enum K: String, CodingKey { case total, rows, groups, hidden }
+
+    /// #89: only `rows` is required. A side field in an unexpected shape (29c3700 broke every search
+    /// page on `groups`) is dropped instead of failing the whole page.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        rows = try c.decode([Row].self, forKey: .rows)
+        total = try? c.decode(Int.self, forKey: .total)
+        groups = try? c.decode([PGGroup].self, forKey: .groups)
+        hidden = try? c.decode(Int.self, forKey: .hidden)
+    }
 }
 
 struct LabelsResponse: Decodable {
