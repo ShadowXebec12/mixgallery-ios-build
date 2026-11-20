@@ -73,6 +73,13 @@ final class MixStore: ObservableObject {
     func title(for id: String) -> String {
         items.first(where: { $0.id == id })?.name ?? id
     }
+
+    /// #90: id -> name of every named mix (one dictionary for thousands of lookups)
+    var titles: [String: String] {
+        var d: [String: String] = [:]
+        for m in items { if let n = m.name, !n.isEmpty { d[m.id] = n } }
+        return d
+    }
 }
 
 /// Pick a mix (shown by chunk name, then id) to regenerate with.

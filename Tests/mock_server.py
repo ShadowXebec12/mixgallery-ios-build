@@ -102,7 +102,9 @@ LABEL_GROUPS = [
     {"name": "Style", "labels": ["best riz style"]},
     {"name": "Body", "labels": ["body thick"]},
     {"name": "Inpaint", "labels": ["impaint needed hands"]},
-    {"name": "Other", "labels": ["average", "added to collection", "shoota"]},
+    {"name": "Male", "labels": ["shoota", "ugly male"]},
+    {"name": "Scene", "labels": ["background beach"]},      # #90: no image has it: the sheet still lists it
+    {"name": "Other", "labels": ["average", "added to collection"]},
 ]
 COMBOS = {"groups": [], "combos": [{"name": "doggy low", "labels": ["doggystyle", "lower body"], "group": ""}]}
 # Unlabeled album (GET /xalbums, /xalbum): even rows only have WD tagger names (wd=1), odd rows a real label
@@ -308,6 +310,17 @@ class H(BaseHTTPRequestHandler):
 
         if route == "/label_groups":
             return self._send(200, LABEL_GROUPS)
+        if route == "/pose_base":
+            # #90: a pose group row carries its full pose labels ("combos") next to the sub-rows
+            return self._send(200, [
+                {"tag": "oral", "count": 30, "subs": [{"label": "from side", "group": "framing", "count": 5}],
+                 "combos": [{"label": "oral cowboy shot", "count": 7}, {"label": "oral lying on side", "count": 4}]},
+                {"tag": "cowgirl", "count": 20, "subs": [], "combos": []}])
+        if route == "/pose_group_labels":
+            g = q.get("group", [""])[0].lower()
+            labs = [{"label": g + " from side", "count": 3, "v45": 2, "v3": 0, "v5": 1},
+                    {"label": g + " lower body", "count": 0, "v45": 0, "v3": 0, "v5": 0}] if g else []
+            return self._send(200, {"group": g, "labels": labs})
         if route == "/job_history":
             jobs = [{"file": "20261118_1%04d_job.json" % i, "id": "id%04d" % i,
                      "model": ["v4.5", "v4.5", "v5", "v3"][i % 4], "time": "2026-11-18 10:%02d:00" % (i % 60),
@@ -775,9 +788,21 @@ class H(BaseHTTPRequestHandler):
                     resp = {"ok": True, "chars": [c.strip() for c in value.split(",") if c.strip()]}
                 elif cmd == "charref":
                     resp = {"ok": True, "char": "yae miko", "count": 1}
+                elif cmd == "set":
+                    # #90 Generate > Count: like the char gen, an empty value only reads
+                    a = b.get("args") or {}
+                    n, v = a.get("name", ""), str(a.get("value", ""))
+                    if v.strip():
+                        COUNT_SET[n] = ("" if v.lower() in ("off", "none", "clear") else v) if n in ("chainmix", "chainfinalmix", "chainvibe") else float(v)
+                    resp = {"ok": True, **{k: (int(x) if k in ("rep2img", "repi2i") and isinstance(x, float) else x)
+                                            for k, x in COUNT_SET.items()}}
                 else:
                     resp = {"ok": True, "cmd": cmd, "args": b.get("args") or {}}
         return self._send(200, resp)
+
+
+COUNT_SET = {"rep2img": 1, "repi2i": 1, "chainstrength": 0.0, "chainmix": "", "chainfinalmix": "",
+             "chainfinalstrength": 0.0, "chainvibe": ""}
 
 
 if __name__ == "__main__":

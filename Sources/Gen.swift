@@ -257,11 +257,23 @@ struct GenSheet: View {
     private var genRows: [Row] { useQueued ? queue.paths.map { Row(path: $0) } : rows }
     @Environment(\.dismiss) private var dismiss
 
+    /// #90: the sheet opens with the last gen's options (character, mix, settings) already filled in
+    init(rows: [Row], pose: String, v3: Bool, onDone: @escaping (String) -> Void) {
+        self.rows = rows
+        self.pose = pose
+        self.v3 = v3
+        self.onDone = onDone
+        if let last = GenOptions.last, GenOptions.Preset.available(v3: v3).contains(last.preset) {
+            _opts = State(initialValue: last)
+            _typedChar = State(initialValue: last.charVerbatim ? last.char : "")
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("Tab", selection: $tab) {
-                    ForEach(["Basic", "UC / Negs", "Template", "Cards"], id: \.self) { Text($0).tag($0) }
+                    ForEach(["Basic", "UC / Negs", "Template", "Cards", "Count"], id: \.self) { Text($0).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 12).padding(.vertical, 6)
@@ -270,6 +282,7 @@ struct GenSheet: View {
                 case "UC / Negs": GenUCTab()
                 case "Template": GenTemplateTab()
                 case "Cards": GenCardsTab()
+                case "Count": GenCountTab()
                 default: basicForm
                 }
             }
@@ -293,7 +306,10 @@ struct GenSheet: View {
             .sheet(isPresented: $showPresets) {
                 PresetPickerSheet { name in
                     let paths = genRows.map { $0.p }
-                    Task { @MainActor in lastResult = await GenService.sendPresetBatch(paths: paths, preset: name) }
+                    // #90: the sheet closes; the result comes as a toast
+                    let done = onDone
+                    Task { @MainActor in done(await GenService.sendPresetBatch(paths: paths, preset: name)) }
+                    dismiss()
                 }
             }
         }
@@ -466,12 +482,10 @@ struct GenSheet: View {
         let o = opts
         UserDefaults.standard.set(o.strength, forKey: "i2iStrength")
         GenOptions.saveLast(o)
-        Task { @MainActor in
-            let msg = await GenService.send(rows: genRows, pose: pose, opts: o)
-            sending = false
-            onDone(msg)
-            // the page stays open (#35): the result shows at the top, Done closes it
-            lastResult = msg
-        }
+        // #90: the sheet closes as soon as the gen is sent off; the result comes as a toast (onDone)
+        let rs = genRows, p = pose, done = onDone
+        done(o.preset.title + ": sending \(rs.count)...")
+        Task { @MainActor in done(await GenService.send(rows: rs, pose: p, opts: o)) }
+        dismiss()
     }
 }

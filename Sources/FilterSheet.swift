@@ -309,7 +309,10 @@ struct FilterSheet: View {
                     // #84: labels present in this view first (most used first), then the rest
                     let names = sectionNames(tab)
                     let c = labelCounts
-                    let here = sorted(names.filter { (c[$0] ?? 0) > 0 || draft.include.contains($0) || draft.exclude.contains($0) })
+                    // #90: in a pose drawer view the pose(s) being shown come first
+                    let inView = source.kind == .posetag ? Set(((source.tags ?? []) + [source.sub ?? ""]).map { $0.lowercased() }) : []
+                    let hereAll = sorted(names.filter { (c[$0] ?? 0) > 0 || draft.include.contains($0) || draft.exclude.contains($0) })
+                    let here = hereAll.filter { inView.contains($0.lowercased()) } + hereAll.filter { !inView.contains($0.lowercased()) }
                     let hereSet = Set(here)
                     let rest = names.filter { !hereSet.contains($0) }
                     if !here.isEmpty && !rest.isEmpty {

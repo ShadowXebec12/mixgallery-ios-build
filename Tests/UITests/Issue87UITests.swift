@@ -201,7 +201,7 @@ final class Issue87UITests: XCTestCase {
         need(q, "Queue for job")
         q.tap()
         sleep(1)
-        app.tabBars.buttons["Jobs"].tap()
+        app.buttons["tab-" + "Jobs"].tap()
         need(el("jobs-live-dev"), "live dev row")
         let send = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'jobs-queue-send-'")).firstMatch
         need(send, "per-model Send")
@@ -321,7 +321,7 @@ final class Issue87UITests: XCTestCase {
     /// Unlabeled album: style labels (in `rl`) show as grid badges.
     func test87h_UnlabeledBadges() {
         launch(["dict_labelBadges=best riz style:R"])
-        let tab = app.tabBars.buttons["Unlabeled"]
+        let tab = app.buttons["tab-" + "Unlabeled"]
         need(tab, "Unlabeled tab")
         tab.tap()
         let album = app.staticTexts["Best riz"]

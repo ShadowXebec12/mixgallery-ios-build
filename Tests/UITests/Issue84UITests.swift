@@ -207,7 +207,7 @@ final class Issue84UITests: XCTestCase {
     /// Unlabeled album: WD tagger names are yellow at the top of the tile, real labels white at the bottom.
     func test84f_WdCaptionsOnTop() {
         launch()
-        let tab = app.tabBars.buttons["Unlabeled"]
+        let tab = app.buttons["tab-" + "Unlabeled"]
         need(tab, "Unlabeled tab")
         tab.tap()
         sleep(3)

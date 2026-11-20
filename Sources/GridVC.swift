@@ -66,6 +66,8 @@ struct GridRepresentable: UIViewControllerRepresentable {
     /// GridModel.thumbPath: the thumbnail of a slot whose row has not arrived yet (whole-album path list).
     var thumbPathAt: ((Int) -> String?)? = nil
     var pathsVersion: Int = 0
+    /// #90: the Select button on a group header: every image of that group (flat row indexes)
+    var onSelectGroup: ((Range<Int>) -> Void)? = nil
 
     func makeUIViewController(context: Context) -> GridVC {
         let vc = GridVC()
@@ -85,6 +87,7 @@ struct GridRepresentable: UIViewControllerRepresentable {
         vc.onSelectionChanged = { s in self.selected = s }
         vc.onSwipeUp = onSwipeUp
         vc.onMenuAction = onMenuAction
+        vc.onSelectGroup = onSelectGroup
         vc.onCopied = onCopied
         vc.onTopChanged = onTopChanged
         vc.onNeedMoreForRestore = onNearEnd
@@ -404,6 +407,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     var onNearEnd: (() -> Void)?
     var onBeginSelect: ((Int) -> Void)?
     var onMenuAction: ((String, Int) -> Void)?
+    var onSelectGroup: ((Range<Int>) -> Void)?
     var revealToken = 0
     var onFavToggle: ((Int) -> Void)?
     var onSelectionChanged: ((Set<Int>) -> Void)?
@@ -1268,6 +1272,13 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             guard let self = self else { return }
             self.setAllGroups(collapsed: !self.collapseDefault, keep: s)
         }
+        // #90: select every image of this group (also the ones not loaded yet)
+        h.onSelect = { [weak self] in
+            guard let self = self, s < self.starts.count else { return }
+            let a = self.starts[s]
+            self.onSelectGroup?(a..<(a + self.fullCount(s)))
+        }
+        h.select.accessibilityIdentifier = "group-select-" + titles[s]
         h.label.accessibilityIdentifier = "group-header-" + titles[s]
     }
 
@@ -1369,8 +1380,10 @@ final class AlbumHeader: UICollectionReusableView {
     let label = UILabel()
     private let chevron = UIImageView()
     private let all = UIButton(type: .system)
+    let select = UIButton(type: .system)
     var onTap: (() -> Void)?
     var onAll: (() -> Void)?
+    var onSelect: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1382,7 +1395,7 @@ final class AlbumHeader: UICollectionReusableView {
         addSubview(chevron)
         label.font = .systemFont(ofSize: 13, weight: .semibold)
         label.textColor = UIColor(white: 0.75, alpha: 1)
-        label.frame = CGRect(x: 28, y: 0, width: max(0, bounds.width - 28 - 44), height: bounds.height)
+        label.frame = CGRect(x: 28, y: 0, width: max(0, bounds.width - 28 - 44 - 72), height: bounds.height)
         label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(label)
         all.tintColor = UIColor(white: 0.75, alpha: 1)
@@ -1390,6 +1403,14 @@ final class AlbumHeader: UICollectionReusableView {
         all.autoresizingMask = [.flexibleLeftMargin, .flexibleHeight]
         all.addAction(UIAction { [weak self] _ in self?.onAll?() }, for: .touchUpInside)
         addSubview(all)
+        select.setTitle("Select", for: .normal)
+        select.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+        select.tintColor = UIColor(white: 0.75, alpha: 1)
+        select.frame = CGRect(x: max(0, bounds.width - 44 - 68), y: 0, width: 64, height: bounds.height)
+        select.autoresizingMask = [.flexibleLeftMargin, .flexibleHeight]
+        select.accessibilityLabel = "Select all in this group"
+        select.addAction(UIAction { [weak self] _ in self?.onSelect?() }, for: .touchUpInside)
+        addSubview(select)
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

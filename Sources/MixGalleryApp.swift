@@ -24,25 +24,44 @@ struct MixGalleryApp: App {
 
 struct RootView: View {
     @ObservedObject private var router = Router.shared
+    /// tabs built so far: a tab is made on its first visit and then kept (like TabView)
+    @State private var visited: Set<Int> = []
+    @State private var keyboard = false
+
+    /// #90: six tabs. The system tab bar shows five on a phone and puts the rest under "More", so the
+    /// bar is our own, with smaller items. Tags 0-4 are unchanged (Router, Shortcuts); Mixes = 5.
+    struct TabItem: Identifiable {
+        let tag: Int
+        let title: String
+        let icon: String
+        var id: Int { tag }
+    }
+    static let tabs: [TabItem] = [
+        TabItem(tag: 0, title: "Albums", icon: "square.grid.2x2"), TabItem(tag: 1, title: "Search", icon: "magnifyingglass"),
+        TabItem(tag: 5, title: "Mixes", icon: "paintpalette"), TabItem(tag: 2, title: "Jobs", icon: "list.bullet.rectangle"),
+        TabItem(tag: 3, title: "Wiki", icon: "book"), TabItem(tag: 4, title: "Unlabeled", icon: "tag.slash"),
+    ]
+    static let barHeight: CGFloat = 46
 
     var body: some View {
-        TabView(selection: $router.tab) {
-            AlbumsTab()
-                .tabItem { Label("Albums", systemImage: "square.grid.2x2") }
-                .tag(0)
-            SearchTab()
-                .tabItem { Label("Search", systemImage: "magnifyingglass") }
-                .tag(1)
-            JobsTab()
-                .tabItem { Label("Jobs", systemImage: "list.bullet.rectangle") }
-                .tag(2)
-            WikiTab()
-                .tabItem { Label("Wiki", systemImage: "book") }
-                .tag(3)
-            UnlabeledTab()
-                .tabItem { Label("Unlabeled", systemImage: "tag.slash") }
-                .tag(4)
+        ZStack {
+            ForEach(Self.tabs) { t in
+                if visited.contains(t.tag) || router.tab == t.tag {
+                    let on = router.tab == t.tag
+                    tabView(t.tag)
+                        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: keyboard ? 0 : Self.barHeight) }
+                        .opacity(on ? 1 : 0)
+                        .allowsHitTesting(on)
+                        .accessibilityHidden(!on)
+                        .zIndex(on ? 1 : 0)
+                }
+            }
         }
+        .overlay(alignment: .bottom) { if !keyboard { tabBar } }
+        .onAppear { visited.insert(router.tab) }
+        .onChange(of: router.tab) { t in visited.insert(t) }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
         .onOpenURL { router.handle($0) }
         .task {
             await RatingsStore.shared.refresh()
@@ -51,6 +70,59 @@ struct RootView: View {
                 LabelSync.shared.start()
                 await LaptopSync.shared.start()
             }
+        }
+    }
+}
+
+extension RootView {
+    @ViewBuilder
+    func tabView(_ tag: Int) -> some View {
+        switch tag {
+        case 0: AlbumsTab()
+        case 1: SearchTab()
+        case 2: JobsTab()
+        case 3: WikiTab()
+        case 4: UnlabeledTab()
+        default: MixesTab()
+        }
+    }
+
+    /// the bottom bar: six small items (icon + caption), the picked one in the accent color
+    var tabBar: some View {
+        HStack(spacing: 0) {
+            ForEach(Self.tabs) { t in
+                let on = router.tab == t.tag
+                Button { router.tab = t.tag } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: t.icon).font(.system(size: 18, weight: on ? .semibold : .regular))
+                        Text(t.title).font(.system(size: 10, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: Self.barHeight)
+                    .foregroundColor(on ? .accentColor : Color(white: 0.6))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(t.title)
+                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                .accessibilityIdentifier("tab-" + t.title)
+            }
+        }
+        .padding(.horizontal, 2)
+        .background(.bar, ignoresSafeAreaEdges: .bottom)
+        .overlay(alignment: .top) { Divider() }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("tabbar")
+    }
+}
+
+/// #90: the mix cards on their own tab (still also in the Albums sidebar)
+struct MixesTab: View {
+    @State private var path: [Source] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            MixCardsScreen(onOpen: { s in path.append(s) })
+                .navigationDestination(for: Source.self) { s in PushedSource(source: s) }
         }
     }
 }
@@ -537,12 +609,13 @@ struct SidebarView: View {
                     }
                     if seg == 1 {
                         if !poseErr.isEmpty { Text(poseErr).font(.footnote).foregroundColor(.secondary) }
-                        let shown = poseTags.filter { filter.isEmpty || $0.tag.localizedCaseInsensitiveContains(filter) }
+                        let shown = poseTags.filter { filter.isEmpty || $0.tag.localizedCaseInsensitiveContains(filter)
+                            || $0.combos.contains { c in c.label.localizedCaseInsensitiveContains(filter) } }
                         if shown.isEmpty && poseErr.isEmpty {
                             Text(poseTags.isEmpty ? "Loading labels..." : "No matching labels")
                                 .font(.footnote).foregroundColor(.secondary)
                         }
-                        PoseBaseRows(rows: shown, pick: pick)
+                        PoseBaseRows(rows: shown, pick: pick, query: filter)
                     } else {
                         ForEach(plainItems) { it in row(it) }
                     }

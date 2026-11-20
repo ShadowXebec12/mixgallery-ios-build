@@ -94,7 +94,7 @@ final class MixGalleryUITests: XCTestCase {
     private func countNow() -> String { el("grid-count").exists ? el("grid-count").label : "<no count>" }
 
     private func tab(_ name: String) {
-        let b = app.tabBars.buttons[name]
+        let b = app.buttons["tab-" + name]
         need(b, "tab " + name)
         b.tap()
     }
@@ -117,7 +117,7 @@ final class MixGalleryUITests: XCTestCase {
     /// Bottom tabs exist; edge swipe opens the sidebar; tags are grouped; tap filters, X excludes.
     func test02_SidebarTagsIncludeAndExclude() {
         launch()
-        for t in ["Albums", "Search", "Jobs", "Wiki", "Unlabeled"] { XCTAssertTrue(app.tabBars.buttons[t].waitForExistence(timeout: 15), "tab " + t) }
+        for t in ["Albums", "Search", "Jobs", "Wiki", "Unlabeled"] { XCTAssertTrue(app.buttons["tab-" + t].waitForExistence(timeout: 15), "tab " + t) }
         need(el("sidebar-handle"), "sidebar handle")
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))

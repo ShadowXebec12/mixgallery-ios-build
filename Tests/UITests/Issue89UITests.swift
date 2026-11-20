@@ -59,7 +59,7 @@ final class Issue89UITests: XCTestCase {
     }
 
     private func searchFor(_ text: String, char: String) {
-        app.tabBars.buttons["Search"].tap()
+        app.buttons["tab-" + "Search"].tap()
         let field = el("search-field")
         need(field, "search field")
         field.tap()

@@ -453,12 +453,12 @@ struct XAlbumPoseDrawer: View {
             .padding(.horizontal, 14)
             if !err.isEmpty { Text(err).font(.footnote).foregroundColor(.secondary) }
             List {
-                let shown = rows.filter { LabelMatch.matches($0.tag, query) }
+                let shown = rows.filter { $0.matches(query) }
                 if shown.isEmpty {
                     Text(rows.isEmpty && err.isEmpty ? "Loading labels..." : "No matching labels")
                         .font(.footnote).foregroundColor(.secondary).listRowBackground(Color.clear)
                 }
-                PoseBaseRows(rows: shown, pick: pick, showHide: false)
+                PoseBaseRows(rows: shown, pick: pick, showHide: false, query: query)
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)

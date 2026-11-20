@@ -16,39 +16,97 @@ final class SearchCatalog: ObservableObject {
     @Published var series: [CountedName] = []
     @Published var albums: [CountedName] = []
     @Published var labels: [CountedName] = []
+    /// #90: mixes of this version with their counts (key = mix id); empty until the counts are in
+    @Published var mixes: [CountedName] = []
     @Published var loading = false
-    private var loadedV3: Bool? = nil
+    /// "45" | "v3" | "v5": the version the lists above are for
+    @Published private(set) var ver = ""
 
-    func load(v3: Bool) async {
-        if loadedV3 == v3 || loading { return }
+    // #90: ONE list of names for every version (your labels from label_groups.txt + every DOpus label,
+    // every character, every series); only the counts differ per version and come from the search
+    // index (/searchfacets?ver=). V5 used to get V3's album label list and V3 / V5 had no series.
+    private var labelNames: [String] = []
+    private var charNames: [String] = []
+    private var seriesAll: [(key: String, label: String)] = []
+    private var facetsByVer: [String: FacetsResponse] = [:]
+    private var albumsByVer: [String: [CountedName]] = [:]
+    private var want = ""
+
+    static func verKey(v3: Bool, v5: Bool) -> String { v5 ? "v5" : (v3 ? "v3" : "45") }
+
+    func load(v3: Bool, v5: Bool = false, force: Bool = false) async {
+        let key = Self.verKey(v3: v3, v5: v5)
+        want = key
+        if !force && ver == key && facetsByVer[key] != nil { return }
         loading = true
-        defer { loading = false }
+        defer { if want == key { loading = false } }
+        await loadNames()
+        if want != key { return }
+        publish(key)                     // names at once (counts from the cache, or 0 until they arrive)
+        var items: [(String, String)] = []
+        if key != "45" { items.append(("ver", key)) }
+        if let f = try? await API.get(FacetsResponse.self, "/searchfacets", items: items), f.indexed {
+            facetsByVer[key] = f
+        } else if facetsByVer[key] == nil, key != "v5",
+                  let r = try? await API.get(LabelsResponse.self, key == "v3" ? "/v3labels" : "/labels", ["counts": "1"]) {
+            var f = FacetsResponse()          // index still building after a server start: album counts
+            f.labels = r.counts ?? [:]
+            facetsByVer[key] = f
+        }
+        if albumsByVer[key] == nil {
+            // V5 albums ride on the /v3 routes with ver=5 (as API.urlItems does for a V5 view)
+            if let poses = try? await API.get([Pose].self, key == "45" ? "/poses" : "/v3poses",
+                                              items: key == "v5" ? [("ver", "5")] : []) {
+                albumsByVer[key] = poses.map { CountedName(name: $0.pose, count: $0.count) }
+            }
+        }
+        if want == key { publish(key) }
+    }
 
-        if let poses = try? await API.get([Pose].self, v3 ? "/v3poses" : "/poses") {
-            albums = poses.map { CountedName(name: $0.pose, count: $0.count) }
+    /// the version-independent name lists, once (again after a failed try)
+    private func loadNames() async {
+        if !labelNames.isEmpty && !charNames.isEmpty && !seriesAll.isEmpty { return }
+        await LabelGroups.shared.loadFile()
+        var names: [String] = []
+        var seen = Set<String>()
+        func add(_ n: String) { if seen.insert(n.lowercased()).inserted { names.append(n) } }
+        for g in LabelGroups.shared.fileOrder { for l in LabelGroups.shared.fileGroups[g] ?? [] { add(l) } }
+        if let r = try? await API.get(LabelsResponse.self, "/labels", ["counts": "1"]) {
+            r.all.forEach(add)
+            (r.counts ?? [:]).keys.sorted().forEach(add)
         }
-        if let r = try? await API.get(LabelsResponse.self, v3 ? "/v3labels" : "/labels", ["counts": "1"]) {
-            let counts = r.counts ?? [:]
-            var names = Set(r.all)
-            for k in counts.keys { names.insert(k) }
-            labels = names.map { CountedName(name: $0, count: counts[$0] ?? 0) }.sorted { $0.count > $1.count }
-        }
-        if let any = try? await API.getAny(v3 ? "/v3chars" : "/chars"), let d = any as? [String: Any] {
+        if !names.isEmpty { labelNames = names }
+        if charNames.isEmpty, let any = try? await API.getAny("/chars"), let d = any as? [String: Any] {
             let counts = (d["counts"] as? [String: Any]) ?? [:]
-            let all = (d["all"] as? [String]) ?? Array(counts.keys)
-            chars = all.map { CountedName(name: $0, count: (counts[$0] as? Int) ?? 0) }.sorted { $0.count > $1.count }
+            charNames = (d["all"] as? [String]) ?? Array(counts.keys)
         }
-        if !v3, let any = try? await API.getAny("/series"), let d = any as? [String: Any] {
+        if seriesAll.isEmpty, let any = try? await API.getAny("/series"), let d = any as? [String: Any] {
             let all = (d["all"] as? [String: Any]) ?? [:]
-            let counts = (d["counts"] as? [String: Any]) ?? [:]
-            series = all.map { k, v in
-                let label = ((v as? [String: Any])?["label"] as? String) ?? k
-                return CountedName(name: label, count: (counts[k] as? Int) ?? 0, key: k)
-            }.sorted { $0.count > $1.count }
-        } else if v3 {
-            series = []
+            seriesAll = all.map { k, v in (key: k, label: ((v as? [String: Any])?["label"] as? String) ?? k) }
+                .sorted { $0.label < $1.label }
         }
-        loadedV3 = v3
+    }
+
+    private func publish(_ key: String) {
+        let f = facetsByVer[key] ?? FacetsResponse()
+        let lc = Dictionary(f.labels.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: +)
+        var seen = Set<String>()
+        var ls = labelNames.filter { seen.insert($0.lowercased()).inserted }.map { CountedName(name: $0, count: lc[$0.lowercased()] ?? 0) }
+        for (n, c) in f.labels where seen.insert(n.lowercased()).inserted { ls.append(CountedName(name: n, count: c)) }
+        labels = ls.sorted { $0.count > $1.count }
+        seen = []
+        var cs = charNames.filter { seen.insert($0.lowercased()).inserted }.map { CountedName(name: $0, count: f.chars[$0] ?? 0) }
+        for (n, c) in f.chars where seen.insert(n.lowercased()).inserted { cs.append(CountedName(name: n, count: c)) }
+        chars = cs.sorted { $0.count > $1.count }
+        var keys = Set<String>()
+        var ss = seriesAll.map { s -> CountedName in keys.insert(s.key); return CountedName(name: s.label, count: f.series[s.key] ?? 0, key: s.key) }
+        for (k, c) in f.series where !keys.contains(k) { ss.append(CountedName(name: k, count: c, key: k)) }
+        series = ss.sorted { $0.count > $1.count }
+        let titles = MixStore.shared.titles
+        mixes = f.mixes.map { CountedName(name: titles[$0.key] ?? $0.key, count: $0.value, key: $0.key) }
+            .sorted { $0.count > $1.count }
+        albums = albumsByVer[key] ?? []
+        ver = key
     }
 }
 
@@ -209,6 +267,7 @@ struct FacetPickerSheet: View {
                             Image(systemName: picked.contains(c.id) ? "checkmark.circle.fill" : "circle")
                                 .foregroundColor(picked.contains(c.id) ? .accentColor : .secondary)
                             Text(c.name).lineLimit(2)
+                                .foregroundColor(c.count == 0 ? .secondary : .primary)
                             Spacer()
                             Text(c.count.formatted()).font(.footnote).foregroundColor(.secondary)
                         }
@@ -347,6 +406,11 @@ struct SearchTab: View {
     @State private var pinOnSave = false
     @State private var facetSheet: String?
     @State private var showHistory = false
+    /// #90 top bar toggles: results update as you type / the facet chip rows hidden
+    @AppStorage("search_live_typing") private var liveTyping = false
+    @AppStorage("search_hide_chips") private var hideChips = false
+    /// live typing: the term the typed text stands for right now (not added to the terms yet)
+    @State private var liveTerm: SearchTerm?
     @ObservedObject private var labelGroups = LabelGroups.shared
     @ObservedObject private var catalog = SearchCatalog.shared
     @ObservedObject private var mixStore = MixStore.shared
@@ -371,8 +435,13 @@ struct SearchTab: View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 termBar
-                facetRow
-                if !q.isEmpty {
+                if !hideChips { facetRow }
+                if !q.isEmpty && liveTyping && liveTerm != nil {
+                    liveStrip
+                    resultBar
+                    SourceView(source: $live)
+                        .id(live.identityIgnoringSort)
+                } else if !q.isEmpty {
                     List { suggestions }.listStyle(.plain)
                 } else if hasSearch {
                     resultBar
@@ -384,6 +453,21 @@ struct SearchTab: View {
             }
             .navigationTitle("Search")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                // #90: search as you type on / off, facet chip rows shown / hidden
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button { liveTyping.toggle() } label: {
+                        Image(systemName: liveTyping ? "bolt.circle.fill" : "bolt.circle")
+                    }
+                    .accessibilityLabel(liveTyping ? "Search as you type: on" : "Search as you type: off")
+                    .accessibilityIdentifier("search-live-toggle")
+                    Button { hideChips.toggle() } label: {
+                        Image(systemName: hideChips ? "chevron.down.circle" : "chevron.up.circle")
+                    }
+                    .accessibilityLabel(hideChips ? "Show chip rows" : "Hide chip rows")
+                    .accessibilityIdentifier("search-chips-toggle")
+                }
+            }
             .navigationDestination(for: Source.self) { s in PushedSource(source: s) }
         }
         .sheet(isPresented: $showSaved) {
@@ -401,11 +485,14 @@ struct SearchTab: View {
             Button("Cancel", role: .cancel) {}
         }
         .task {
-            await catalog.load(v3: v3)
             await mixStore.load()
+            await catalog.load(v3: v3, v5: v5)
         }
-        .onChange(of: v3) { now in Task { await catalog.load(v3: now) }; rebuild() }
-        .onChange(of: v5) { _ in rebuild() }
+        // #90: V5 has its own lists (it used to keep V3's) and every version loads again on a switch
+        .onChange(of: v3) { now in Task { await catalog.load(v3: now, v5: v5) }; rebuild() }
+        .onChange(of: v5) { now in Task { await catalog.load(v3: v3, v5: now) }; rebuild() }
+        .task(id: liveTyping ? query : "") { await liveTick() }
+        .onChange(of: liveTyping) { on in if !on { liveTerm = nil; rebuild() } }
         .onChange(of: fav) { _ in rebuild() }
         .onChange(of: scope) { _ in rebuild() }
         .onChange(of: groupBy) { _ in rebuild() }
@@ -450,7 +537,11 @@ struct SearchTab: View {
                     .autocorrectionDisabled(true)
                     .focused($focused)
                     .submitLabel(.search)
-                    .onSubmit { if !q.isEmpty { addTerm(SearchTerm(kind: "name", value: q, op: typedOp, title: "name: " + q)) } }
+                    .onSubmit {
+                        guard !q.isEmpty else { return }
+                        if liveTyping, let t = liveTerm { addTerm(t) }
+                        else { addTerm(SearchTerm(kind: "name", value: q, op: typedOp, title: "name: " + q)) }
+                    }
                     .frame(minWidth: 90)
                     .accessibilityIdentifier("search-field")
             }
@@ -525,8 +616,11 @@ struct SearchTab: View {
         } else if id == "series" {
             FacetPickerSheet(title: "Series", list: catalog.series, selected: selected("series", nil)) { setFacet("series", nil, $0) }
         } else {
+            // #90: the mixes of this version with their counts (4.5's list only until those load)
             FacetPickerSheet(title: "Mixes",
-                             list: mixStore.items.map { CountedName(name: $0.name ?? $0.id, count: $0.count, key: $0.id) },
+                             list: catalog.ver == SearchCatalog.verKey(v3: v3, v5: v5) && !catalog.mixes.isEmpty
+                                 ? catalog.mixes
+                                 : mixStore.items.map { CountedName(name: $0.name ?? $0.id, count: $0.count, key: $0.id) },
                              selected: selected("mix", nil)) { setFacet("mix", nil, $0) }
         }
     }
@@ -550,9 +644,11 @@ struct SearchTab: View {
             .flatMap { labelGroups.fileGroups[$0] ?? [] }
         let by = Dictionary(catalog.labels.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
         var seen = Set<String>()
+        // #90: every label of the group is listed, also with 0 images in this version (was left out,
+        // so a group with nothing in V3 / V5 opened as an empty sheet)
         return names.compactMap { n in
             let k = n.lowercased()
-            return seen.insert(k).inserted ? by[k] : nil
+            return seen.insert(k).inserted ? (by[k] ?? CountedName(name: n, count: 0)) : nil
         }
     }
 
@@ -805,6 +901,67 @@ struct SearchTab: View {
         if catalog.loading { Section { ProgressView() } }
     }
 
+    // MARK: live typing (#90)
+
+    /// 0.4 s after the last key: the typed text becomes a provisional term and the grid follows it.
+    /// An exact label / character / series name is that term; anything else = filename contains.
+    private func liveTick() async {
+        guard liveTyping else { return }
+        if q.isEmpty {
+            if liveTerm != nil { liveTerm = nil; rebuild() }
+            return
+        }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        if Task.isCancelled || q.isEmpty { return }
+        let t = liveResolve(q)
+        if t != liveTerm { liveTerm = t; rebuild() }
+    }
+
+    private func liveResolve(_ text: String) -> SearchTerm {
+        let low = text.lowercased()
+        if let l = catalog.labels.first(where: { $0.name.lowercased() == low }) {
+            return SearchTerm(kind: "label", value: l.name, op: typedOp)
+        }
+        if let c = catalog.chars.first(where: { $0.name.lowercased() == low }) {
+            return SearchTerm(kind: "char", value: c.name, op: typedOp)
+        }
+        if let s = catalog.series.first(where: { $0.name.lowercased() == low || $0.key.lowercased() == low }) {
+            return SearchTerm(kind: "series", value: s.key.isEmpty ? s.name : s.key, op: typedOp, title: s.name)
+        }
+        return SearchTerm(kind: "name", value: text, op: typedOp, title: "name: " + text)
+    }
+
+    /// live typing: what the grid shows now, plus the best matches to tap (each adds that term)
+    private var liveStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                if let t = liveTerm {
+                    Text("Showing: " + t.display).font(.caption.weight(.semibold))
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .overlay(Capsule().stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1, dash: [3])))
+                        .accessibilityIdentifier("search-live-term")
+                }
+                ForEach(top(catalog.chars, 3)) { c in liveChip("person", c.name) { addTerm(SearchTerm(kind: "char", value: c.name, op: typedOp)) } }
+                ForEach(top(catalog.labels, 3)) { l in liveChip("tag", l.name) { addTerm(SearchTerm(kind: "label", value: l.name, op: typedOp)) } }
+                ForEach(top(catalog.series, 2)) { s in
+                    liveChip("books.vertical", s.name) {
+                        addTerm(SearchTerm(kind: "series", value: s.key.isEmpty ? s.name : s.key, op: typedOp, title: s.name))
+                    }
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 4)
+        }
+    }
+
+    private func liveChip(_ icon: String, _ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon).font(.caption).lineLimit(1)
+                .padding(.horizontal, 9).padding(.vertical, 5)
+                .background(Color.white.opacity(0.1), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: actions
 
     private func chipColor(_ t: SearchTerm) -> Color {
@@ -860,14 +1017,18 @@ struct SearchTab: View {
     private func rebuild() {
         var f = FilterState()
         f.fav = fav
-        f.expr = SearchTerm.exprJSON(terms)
-        f.exprText = terms.isEmpty ? nil : SearchTerm.text(terms)
+        // #90 live typing: the typed text's term goes in too, without being added to the terms
+        var all = terms
+        let provisional = liveTyping && !q.isEmpty && liveTerm != nil
+        if provisional, let t = liveTerm { all.append(t) }
+        f.expr = SearchTerm.exprJSON(all)
+        f.exprText = all.isEmpty ? nil : SearchTerm.text(all)
         f.searchScope = scope.isEmpty ? nil : scope
         f.groupBy = groupBy.isEmpty ? nil : groupBy
         let s = Source(kind: .global, name: "", v3: v3, v5: v5 ? true : nil, filter: f)
         if s != live {
             live = s
-            if !terms.isEmpty || fav { recents.add(s) }
+            if (!terms.isEmpty || fav) && !provisional { recents.add(s) }
         }
     }
 

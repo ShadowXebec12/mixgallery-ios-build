@@ -906,7 +906,8 @@ struct GridScreen: View {
                               total: model.gridTotal,
                               sparse: model.sparse,
                               thumbPathAt: { i in model.thumbPath(i) },
-                              pathsVersion: model.pathsVersion)
+                              pathsVersion: model.pathsVersion,
+                              onSelectGroup: { r in selectGroup(r) })
             if model.rows.isEmpty {
                 if let e = model.error {
                     Text(e).foregroundColor(.secondary).multilineTextAlignment(.center).padding()
@@ -1326,6 +1327,10 @@ struct GridScreen: View {
         Button("Regen") { remember("gen", "regen"); batchGen(.regen) }
         if !source.v3 { Button("Regen actual") { remember("gen", "actual"); batchGen(.actual) } }
         Button("i2i " + String(format: "%.2f", GenDefaults.i2iStrength)) { remember("gen", "i2i"); batchGen(.i2i) }
+        // #90: the last Generate sheet options, in one tap
+        if let last = GenOptions.last, GenOptions.Preset.available(v3: source.v3).contains(last.preset) {
+            Button("Again: " + last.summary) { batchGenOpts(last) }
+        }
         Button("Use Discord preset...") { remember("gen", "preset"); showPresetPicker = true }
         Button("Generate with options...") { if selected.isEmpty { show("Nothing selected") } else { showGen = true } }
     }
@@ -1436,6 +1441,9 @@ struct GridScreen: View {
                 Button("Regen") { batchGen(.regen) }
                 if !source.v3 { Button("Regen actual") { batchGen(.actual) } }
                 Button("i2i " + String(format: "%.2f", GenDefaults.i2iStrength)) { batchGen(.i2i) }
+                if let last = GenOptions.last, GenOptions.Preset.available(v3: source.v3).contains(last.preset) {
+                    Button("Again: " + last.summary) { batchGenOpts(last) }
+                }
                 Button("Generate with options...") { if selected.isEmpty { show("Nothing selected") } else { showGen = true } }
             } label: { chipLabel("Generate", "wand.and.stars") }
                 .accessibilityIdentifier("batch-Generate")
@@ -1496,6 +1504,17 @@ struct GridScreen: View {
                             })
             .ignoresSafeArea()
             .background(ClearCoverBackground())
+    }
+
+    /// #90: a group header's Select: every image of the group joins the selection, and the pages not
+    /// loaded yet are fetched so every batch action gets the whole group
+    private func selectGroup(_ r: Range<Int>) {
+        guard !r.isEmpty else { return }
+        let idx = Set(r)
+        selecting = true
+        selected.formUnion(idx)
+        show("Selected \(r.count) in this group")
+        Task { @MainActor in await model.fill(idx) }
     }
 
     private func gridMenuAction(_ id: String, _ i: Int) {
@@ -1777,13 +1796,23 @@ struct GridScreen: View {
     }
 
     private func batchGen(_ preset: GenOptions.Preset) {
-        let rs = selectedRows
-        guard !rs.isEmpty else { show("Nothing selected"); return }
         var o = GenOptions()
         o.preset = preset
+        batchGenOpts(o)
+    }
+
+    /// Gen on the selection with these options; selected rows not fetched yet (#90 group Select) load first.
+    private func batchGenOpts(_ o: GenOptions) {
+        guard !selected.isEmpty else { show("Nothing selected"); return }
+        let want = selected
         let pose = source.albumName ?? ""
-        show("\(preset.title): sending \(rs.count)...")
-        Task { @MainActor in show(await GenService.send(rows: rs, pose: pose, opts: o)) }
+        Task { @MainActor in
+            await model.fill(want)
+            let rs = want.sorted().compactMap { i in i < model.rows.count && !model.rows[i].isBlank ? model.rows[i] : nil }
+            guard !rs.isEmpty else { show("Nothing selected"); return }
+            show("\(o.preset.title): sending \(rs.count)...")
+            show(await GenService.send(rows: rs, pose: pose, opts: o))
+        }
     }
 
     private func batchImmich(_ albums: [String]) {

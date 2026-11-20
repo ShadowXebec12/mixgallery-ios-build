@@ -44,6 +44,21 @@ struct WikiFamiliesResponse: Decodable {
 }
 
 struct WikiAlbumRef: Hashable { let name: String }
+
+/// #90: one pose label of a pose group (pose-group-map.txt), images per version (GET /pose_group_labels)
+struct PoseGroupLabel: Decodable, Hashable, Identifiable {
+    let label: String
+    let count: Int
+    let v45: Int
+    let v3: Int
+    let v5: Int
+    var id: String { label }
+}
+
+struct PoseGroupLabelsResponse: Decodable {
+    let group: String
+    let labels: [PoseGroupLabel]
+}
 struct WikiSampleRef: Hashable { let album: String; let section: String; let tag: String }
 struct WikiFamilyRef: Hashable { let album: String; let t3: String }
 struct WikiSnippetRef: Hashable { let album: String; let type: String; let key: String; let title: String }
@@ -128,6 +143,8 @@ struct AlbumWikiView: View {
     @State private var snippets: [WikiSnippet] = []
     @State private var randomizers: [String] = []
     @State private var families: [WikiFamily] = []
+    /// #90: every pose label of this album's pose group (empty = the album is no pose group)
+    @State private var poseLabels: [PoseGroupLabel] = []
     @State private var query = ""
     @State private var picked: [String] = []
     @State private var loading = false
@@ -137,6 +154,7 @@ struct AlbumWikiView: View {
     private var modes: [(id: String, title: String)] {
         // Snippets go first: at the end of the row they were easy to miss
         var m: [(id: String, title: String)] = album.isEmpty ? [] : [(id: "snippets", title: "Snippets")]
+        if !poseLabels.isEmpty { m.insert((id: "poselabels", title: "Pose labels"), at: 0) }
         m += sections.map { (id: $0, title: sectionTitle($0)) }
         if !album.isEmpty {
             m.append(("randomizers", "Randomizers"))
@@ -179,6 +197,7 @@ struct AlbumWikiView: View {
             if loading { Section { ProgressView() } }
 
             switch mode {
+            case "poselabels": poseLabelRows
             case "snippets": snippetRows
             case "randomizers": randomizerRows
             case "families": familyRows
@@ -196,6 +215,7 @@ struct AlbumWikiView: View {
         .navigationDestination(for: WikiFamilyRef.self) { r in WikiFamilyView(ref: r) }
         .navigationDestination(for: WikiSnippetRef.self) { r in WikiSnippetView(ref: r) }
         .task(id: mode + "|" + snippetType + "|" + query) { await load() }
+        .task(id: album) { await loadPoseLabels() }
     }
 
     // MARK: rows
@@ -223,6 +243,36 @@ struct AlbumWikiView: View {
                 }
             }
         }
+    }
+
+    /// #90: the pose group's labels (ass pinup from side, ...), tap = copy; counts 4.5 / V3 / V5
+    @ViewBuilder
+    private var poseLabelRows: some View {
+        let shown = poseLabels.filter { query.isEmpty || LabelMatch.matches($0.label, query) }
+        Section("Pose labels in \(album) (\(shown.count))") {
+            ForEach(shown) { l in
+                HStack(spacing: 10) {
+                    pickCircle(l.label)
+                    Button { Clip.copy(l.label); note = "Copied: " + l.label } label: {
+                        HStack {
+                            Text(l.label).foregroundColor(l.count == 0 ? .secondary : .primary)
+                            Spacer()
+                            Text("4.5 \(l.v45) · V3 \(l.v3) · V5 \(l.v5)")
+                                .font(.caption2.monospacedDigit()).foregroundColor(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("wiki-poselabel-" + l.label)
+                }
+            }
+        }
+    }
+
+    private func loadPoseLabels() async {
+        guard !album.isEmpty,
+              let r = try? await API.get(PoseGroupLabelsResponse.self, "/pose_group_labels", ["group": album]) else { return }
+        poseLabels = r.labels
     }
 
     @ViewBuilder
@@ -362,6 +412,8 @@ struct AlbumWikiView: View {
         try? await Task.sleep(nanoseconds: 220_000_000)
         if Task.isCancelled { return }
         switch mode {
+        case "poselabels":
+            break                   // loaded once per album (loadPoseLabels), filtered on the phone
         case "snippets":
             if let r = try? await API.get(WikiSnippetsResponse.self, "/wikisnippets",
                                           ["type": snippetType, "album": album, "q": query, "limit": "200"]) {

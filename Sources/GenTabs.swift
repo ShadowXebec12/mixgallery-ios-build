@@ -94,6 +94,142 @@ struct GenUCTab: View {
     }
 }
 
+// MARK: - Count (Discord !count: per-source repeats + chain i2i settings)
+
+/// #90: the char gen's /count settings: how many times EVERY source is generated and the i2i chain
+/// (the result is i2i'd again, N steps). They stay for every gen until changed (not this gen only:
+/// that is Basic > Repeat).
+struct GenCountTab: View {
+    @State private var target: GenTarget = .both
+    @State private var rep2img = 1
+    @State private var repi2i = 1
+    @State private var chainStrength = 0.0
+    @State private var chainMix = ""
+    @State private var finalMix = ""
+    @State private var finalStrength = 0.0
+    @State private var chainVibe = "off"
+    @State private var status = ""
+    @State private var showMix: Int?          // 1 = chain mix, 2 = final mix
+    @StateObject private var mixStore = MixStore.shared
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Char gen", selection: $target) {
+                    ForEach(GenTarget.allCases) { t in Text(t.title).tag(t) }
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text("Discord !count. Applies to every gen of the char gen until changed, not just this one (that is Basic > Repeat).")
+            }
+            Section("Per source") {
+                Stepper("txt2img: \(rep2img) per source", value: $rep2img, in: 1...20)
+                    .accessibilityIdentifier("count-rep2img")
+                Stepper(repi2i == 1 ? "i2i chain: off" : "i2i chain: \(repi2i) steps", value: $repi2i, in: 1...20)
+                    .accessibilityIdentifier("count-repi2i")
+            }
+            Section {
+                VStack(alignment: .leading) {
+                    Text(chainStrength == 0 ? "Chain strength: same as the first i2i" : "Chain strength " + String(format: "%.2f", chainStrength))
+                        .font(.footnote)
+                    Slider(value: $chainStrength, in: 0...1, step: 0.01)
+                }
+                mixRow("Chain mix (steps 2..N)", chainMix, 1) { chainMix = "" }
+                mixRow("Final step mix", finalMix, 2) { finalMix = "" }
+                VStack(alignment: .leading) {
+                    Text(finalStrength == 0 ? "Final step strength: same as the chain" : "Final step strength " + String(format: "%.2f", finalStrength))
+                        .font(.footnote)
+                    Slider(value: $finalStrength, in: 0...1, step: 0.01)
+                }
+                if target != .v5 {
+                    Picker("Chain vibe (v4.5)", selection: $chainVibe) {
+                        Text("Off").tag("off")
+                        Text("First result").tag("first")
+                        Text("Previous result").tag("prev")
+                    }
+                }
+            } header: {
+                Text("Chain i2i settings")
+            }
+            Section {
+                Button("Save") { Task { await save() } }
+                    .accessibilityIdentifier("count-save")
+                Button("Reset to 1 / off") {
+                    rep2img = 1; repi2i = 1; chainStrength = 0; chainMix = ""; finalMix = ""; finalStrength = 0; chainVibe = "off"
+                    Task { await save() }
+                }
+            }
+            if !status.isEmpty { Text(status).font(.footnote).foregroundColor(.secondary).accessibilityIdentifier("count-status") }
+        }
+        .task(id: target) { await load() }
+        .sheet(item: Binding(get: { showMix.map { MixSlot(id: $0) } }, set: { showMix = $0?.id })) { slot in
+            MixPickerSheet(onPick: { id in if slot.id == 1 { chainMix = id } else { finalMix = id } })
+        }
+    }
+
+    private struct MixSlot: Identifiable { let id: Int }
+
+    private func mixRow(_ title: String, _ value: String, _ slot: Int, clear: @escaping () -> Void) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.footnote).foregroundColor(.secondary)
+                Text(value.isEmpty ? "Same as step 1" : mixStore.title(for: value))
+            }
+            Spacer()
+            if !value.isEmpty { Button("Clear", action: clear).buttonStyle(.borderless) }
+            Button("Pick...") { showMix = slot }.buttonStyle(.borderless)
+        }
+    }
+
+    private func num(_ v: Any?) -> Double {
+        if let d = v as? Double { return d }
+        if let i = v as? Int { return Double(i) }
+        if let s = v as? String { return Double(s) ?? 0 }
+        return 0
+    }
+
+    private func load() async {
+        // an empty value only reads the current settings
+        guard let d = try? await Chargen.send("set", ["name": "rep2img", "value": ""], account: target.accounts[0]) else {
+            status = "Could not read the count settings"
+            return
+        }
+        rep2img = max(1, Int(num(d["rep2img"])))
+        repi2i = max(1, Int(num(d["repi2i"])))
+        chainStrength = num(d["chainstrength"])
+        chainMix = (d["chainmix"] as? String) ?? ""
+        finalMix = (d["chainfinalmix"] as? String) ?? ""
+        finalStrength = num(d["chainfinalstrength"])
+        let v = (d["chainvibe"] as? String) ?? ""
+        chainVibe = v.isEmpty ? "off" : v
+        status = ""
+    }
+
+    private func save() async {
+        var sets: [(String, String)] = [
+            ("rep2img", String(rep2img)), ("repi2i", String(repi2i)),
+            ("chainstrength", String(format: "%.2f", chainStrength)),
+            ("chainmix", chainMix.isEmpty ? "off" : chainMix),
+            ("chainfinalmix", finalMix.isEmpty ? "off" : finalMix),
+            ("chainfinalstrength", String(format: "%.2f", finalStrength)),
+        ]
+        var bad: [String] = []
+        for a in target.accounts {
+            // the v5 char gen has no chain vibe setting
+            if a != "v5" { sets.append(("chainvibe", chainVibe)) } else { sets.removeAll { $0.0 == "chainvibe" } }
+            for (n, v) in sets {
+                do {
+                    let d = try await Chargen.send("set", ["name": n, "value": v], account: a)
+                    if (d["ok"] as? Bool) == false { bad.append("\(a) \(n): \((d["error"] as? String) ?? "failed")"); break }
+                } catch { bad.append(a + ": " + error.localizedDescription); break }
+            }
+        }
+        status = bad.isEmpty
+            ? "Saved on \(target.title): txt2img x\(rep2img), i2i chain x\(repi2i)"
+            : "Failed: " + bad.joined(separator: "; ")
+    }
+}
+
 // MARK: - Template (Discord /template, /load, /savetemplate, /cleartemplate)
 
 struct GenTemplateTab: View {

@@ -617,8 +617,11 @@ struct JobsTab: View {
             .refreshable { await refresh(); await loadPast() }
         }
         .task { await loadPast() }
-        .onAppear { visible = true }
+        // #90: the tab bar is the app's own now; a hidden tab stays on screen, so the polling follows
+        // which tab is picked (onAppear / onDisappear no longer fire on a tab switch)
+        .onAppear { visible = router.tab == 2 }
         .onDisappear { visible = false }
+        .onChange(of: router.tab) { t in visible = t == 2 }
         .task(id: visible) {
             // poll only while this tab is on screen; one request every 4 s
             guard visible else { return }

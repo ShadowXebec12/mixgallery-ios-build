@@ -369,6 +369,37 @@ func fetchFacets(_ s: Source) async throws -> FacetsResponse {
             return r
         }
     }
+    // #90: a pose drawer view (picked pose labels, any / all, + framing / secondary sub) had no counts,
+    // so its Filters sheet listed every label as "Not in this view". Counted by the search index with
+    // the same labels as one expr; scope "all" = the three versions added up.
+    if s.kind == .posetag, let tags = s.tags, !tags.isEmpty {
+        var all: [[[String]]] = (s.filter.labelOr || tags.count == 1)
+            ? [tags.map { ["label", $0] }] : tags.map { [["label", $0]] }
+        if let sb = s.sub, !sb.isEmpty { all.append([["label", sb]]) }
+        let body: [String: Any] = ["all": all, "not": [[String]]()]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else {
+            return FacetsResponse()
+        }
+        let expr = String(decoding: data, as: UTF8.self)
+        let vers: [String] = s.scope == "all" ? ["45", "v3", "v5"] : [s.scope == "v3" ? "v3" : (s.scope == "v5" ? "v5" : "45")]
+        var out = FacetsResponse()
+        for v in vers {
+            var items: [(String, String)] = [("expr", expr)]
+            if v != "45" { items.append(("ver", v)) }
+            var f = s.filter
+            f.labelOr = false           // in a pose view this flag is the drawer's any / all, not the filters'
+            items += f.items()
+            guard let r = try? await API.get(FacetsResponse.self, "/searchfacets", items: items), r.indexed else { continue }
+            out.total += r.total
+            for (k, n) in r.labels { out.labels[k, default: 0] += n }
+            for (k, n) in r.chars { out.chars[k, default: 0] += n }
+            for (k, n) in r.series { out.series[k, default: 0] += n }
+            for (k, n) in r.mixes { out.mixes[k, default: 0] += n }
+            for (k, n) in r.chunks { out.chunks[k, default: 0] += n }
+            for (k, n) in r.styles { out.styles[k, default: 0] += n }
+        }
+        return out
+    }
     var items: [(String, String)] = []
     switch s.kind {
     case .album:

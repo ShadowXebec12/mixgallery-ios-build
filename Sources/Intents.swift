@@ -122,6 +122,7 @@ enum QuickActions {
         case "jobs": Router.shared.tab = 2
         case "wiki": Router.shared.tab = 3
         case "unlabeled": Router.shared.tab = 4
+        case "mixes": Router.shared.tab = 5
         default: break
         }
     }

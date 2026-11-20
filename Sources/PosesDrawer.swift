@@ -137,10 +137,32 @@ struct PoseSub: Decodable, Hashable {
     let count: Int
 }
 
+/// #90: a full pose label of the row's pose group (pose-group-map.txt), e.g. "oral cowboy shot" under "oral"
+struct PoseCombo: Decodable, Hashable {
+    let label: String
+    let count: Int
+}
+
 struct PoseBase: Decodable, Hashable {
     let tag: String
     let count: Int
     let subs: [PoseSub]
+    /// #90: the group's full pose labels (older servers send none)
+    let combos: [PoseCombo]
+
+    enum K: String, CodingKey { case tag, count, subs, combos }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        tag = try c.decode(String.self, forKey: .tag)
+        count = try c.decode(Int.self, forKey: .count)
+        subs = (try? c.decodeIfPresent([PoseSub].self, forKey: .subs)) ?? []
+        combos = (try? c.decodeIfPresent([PoseCombo].self, forKey: .combos)) ?? []
+    }
+
+    /// the row or one of its full pose labels matches the drawer's search text
+    func matches(_ q: String) -> Bool {
+        q.isEmpty || LabelMatch.matches(tag, q) || combos.contains { LabelMatch.matches($0.label, q) }
+    }
 }
 
 /// The drawer list body (rows only, the host owns the List): used by the sidebar Tags tab and the
@@ -149,6 +171,8 @@ struct PoseBaseRows: View {
     let rows: [PoseBase]
     @ObservedObject var pick: PosePick
     var showHide = true
+    /// #90: the drawer's search text: rows whose full pose labels match open by themselves
+    var query = ""
     @ObservedObject private var hideStore = ExcludePresetStore.shared
     @State private var open: Set<String> = []
 
@@ -158,6 +182,12 @@ struct PoseBaseRows: View {
     var body: some View {
         ForEach(rows, id: \.tag) { t in
             poseRow(t)
+            // #90: the group's full pose labels first (oral cowboy shot, oral lying on side, ...),
+            // then the framing / secondary sub-rows as before
+            let combos = query.isEmpty ? t.combos : t.combos.filter { LabelMatch.matches($0.label, query) }
+            if open.contains(t.tag) || (!query.isEmpty && !combos.isEmpty) {
+                ForEach(combos, id: \.label) { c in comboRow(c) }
+            }
             if open.contains(t.tag) {
                 ForEach(t.subs, id: \.label) { s in subRow(t.tag, s) }
             }
@@ -193,11 +223,11 @@ struct PoseBaseRows: View {
             } label: {
                 Image(systemName: open.contains(t.tag) ? "chevron.down" : "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(t.subs.isEmpty ? Color.secondary.opacity(0.3) : .secondary)
+                    .foregroundColor(t.subs.isEmpty && t.combos.isEmpty ? Color.secondary.opacity(0.3) : .secondary)
                     .frame(width: 26, height: 34)
             }
             .buttonStyle(.plain)
-            .disabled(t.subs.isEmpty)
+            .disabled(t.subs.isEmpty && t.combos.isEmpty)
             .accessibilityIdentifier("side-poseopen-" + t.tag)
             if showHide {
                 Button { Task { await hideStore.toggleHide("label", t.tag) } } label: {
@@ -212,6 +242,39 @@ struct PoseBaseRows: View {
             }
         }
         .listRowBackground(on && pick.sub == nil ? Color.white.opacity(0.14) : Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    /// #90: one full pose label of the group: tick = add it, row = only this label
+    private func comboRow(_ c: PoseCombo) -> some View {
+        let on = pick.tags.contains(c.label)
+        return HStack(spacing: 8) {
+            Button { pick.toggle(c.label) } label: {
+                Image(systemName: on ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 16))
+                    .foregroundColor(on ? .blue : .secondary)
+                    .frame(width: 26, height: 30)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("side-combocheck-" + c.label)
+            Button { pick.only(c.label) } label: {
+                HStack(spacing: 8) {
+                    Text("pose")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Color(red: 0.06, green: 0.24, blue: 0.48), in: Capsule())
+                        .foregroundColor(Color(red: 0.70, green: 0.84, blue: 1.0))
+                    Text(c.label).font(.subheadline).lineLimit(2)
+                    Spacer()
+                    Text(c.count.formatted()).font(.caption).foregroundColor(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("side-combo-" + c.label)
+        }
+        .padding(.leading, 26)
+        .listRowBackground(on && pick.tags.count == 1 && pick.sub == nil ? Color.white.opacity(0.14) : Color.clear)
         .listRowSeparator(.hidden)
     }
 

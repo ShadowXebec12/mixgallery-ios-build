@@ -407,7 +407,7 @@ final class JobQueue: ObservableObject {
 @MainActor
 final class Router: ObservableObject {
     static let shared = Router()
-    @Published var tab = 0                 // 0 Albums, 1 Search, 2 Jobs, 3 Wiki, 4 Unlabeled
+    @Published var tab = 0                 // 0 Albums, 1 Search, 2 Jobs, 3 Wiki, 4 Unlabeled, 5 Mixes (#90)
     @Published var albumsSource: Source?   // set to open a view in the Albums tab
     @Published var wikiAlbum: String?      // set to open an album in the Wiki tab
     @Published var runJobName: String?     // set to run a saved job by title in the Jobs tab

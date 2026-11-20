@@ -167,7 +167,7 @@ final class SpeedUITests: XCTestCase {
     /// picking one filters the album.
     func testS3_UnlabeledPoseAndCharacterSearch() {
         launch()
-        let tab = app.tabBars.buttons["Unlabeled"]
+        let tab = app.buttons["tab-" + "Unlabeled"]
         need(tab, "Unlabeled tab")
         tab.tap()
         let album = app.staticTexts["Best riz"]
