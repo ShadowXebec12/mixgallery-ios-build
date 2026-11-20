@@ -8,6 +8,15 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-19 (night) - #89/#88 search fixed + every NAI gens image, Scope / Group chips (branch fix/89-search 9d1ef5a, IPA 9d1ef5a)
+Plain summary: search works again (29c3700 and 57a9282 showed "The data couldn't be read..." on every search and on chip taps), search covers every NAI gens image but the excluded folders, Scope and Group chips, V5 facets filled, album Filters counts faster.
+- Cause: /search sent `groups` as {"album","count","start"}; 29c3700 decoded `RowsResponse.groups` as [name, count] lists, so every /search page failed. `PGGroup` decodes both shapes and `RowsResponse` only requires `rows` now (46fe6c6). Server also sends lists (gallery c4677e3), so the old IPAs work again too.
+- Search tab (818a219): Scope chip (`search_scope`: All imgs / Pose dirs only / Not in pose dirs -> `scope=`), Group chip (`search_group`: pose / character / mix -> `group=`; char + mix headers from page 0's group list via `poseGroupKey`/`PoseGroupStore`, collapsible like #87). Both remembered and saved in saved searches. Only /search and /searchfacets get them.
+- #88 Filters slow: album counts come from `/searchfacets?album=` (index; 0.6 s warm vs 1.6 s cold /facets, also correct for V5 and the hide-everywhere presets), counts load side by side with the lists in FilterSheet and DrawerFilters. Hide posed keeps /facets.
+- Tests (CI run 44645156611): Issue89UITests a-d + test84a + test87m pass (`[uitest89]`). Mock /search now sends the live shapes (group lists, every 7th row "not in pose dir", scope/group/album). The first run failed only on stale test ids (suggestion rows have no id, viewer char chip id is `viewer-chip-char-<name>`); old test09_GlobalSearch still uses the stale id (pre-existing failure, not fixed).
+- Old IPA `past versions\MixGallery 0.9 57a9282.ipa`. Build repo private again. NOT checked on a phone.
+- Still open: non-pose thumbs are built on first view (0.15-0.7 s each) until the owner OKs `/prebuild?start=1&nonpose=1` (95k thumbs, 2-3 h, below normal).
+
 ## 2026-11-19 (later) - View selected in the selection bar, duplicate label rows removed (branch feat/87-labels-jobs-dragselect 57a9282, IPA 57a9282)
 Plain summary: "View selected (N)" is now the first item in the selection bar's More menu; the duplicate label rows the stale test server wrote are gone.
 - Selection bar (`SourceView.swift` `moreMenu`): "View selected (N)" above "Play as slideshow", id `pill-view-selected`; `gridMenuAction("viewSelected")` now runs before the blank-row guard (the tapped row may not be fetched yet on a sparse grid) and fills the selected rows first.
