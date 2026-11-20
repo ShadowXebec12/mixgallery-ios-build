@@ -64,6 +64,8 @@ DELAY = {"thumbs": 0.0, "page": 0.0, "page0": 0.0, "fail502": 0.0}   # fail502: 
 POSEQ = []            # #87: every /pose page query (page 0 too)
 THUMBHITS = [0]       # thumbnails served (POST /thumbs paths + GET /thumb)
 LASTXALBUM = {}       # query of the latest /xalbum page request
+SEARCHQ = []          # #89: every /search page query
+NONPOSE = "not in pose dir"
 
 
 def rows_for(slug, n):
@@ -282,6 +284,9 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, POSEQ)
         if route == "/_thumbhits":
             return self._send(200, {"n": THUMBHITS[0]})
+        if route == "/_searchq":
+            with LOCK:
+                return self._send(200, SEARCHQ)
         if route == "/_lastxalbum":
             with LOCK:
                 return self._send(200, LASTXALBUM)
@@ -290,6 +295,7 @@ class H(BaseHTTPRequestHandler):
                 for k in DELAY:
                     DELAY[k] = 0.0
                 POSEQ.clear()
+                SEARCHQ.clear()
                 LASTXALBUM.clear()
                 LOG.clear()
                 STARS.clear()
@@ -425,16 +431,62 @@ class H(BaseHTTPRequestHandler):
                                     "rows": out})
 
         if route in ("/search", "/searchfacets"):
-            # the indexed search: same reply shapes as /globalfilter and /facets?source=global
+            # the indexed search: same reply shapes as the live server (#89: groups are
+            # [name, count, start] lists, one per album; every 7th image stands in for an image no pose
+            # album holds, grouped last as "not in pose dir"; scope= / album= / group= like live)
             pool = V3 if q.get("ver", [""])[0] == "v3" else V45
-            rows = apply_filters([r for rs in pool.values() for r in rs], q)
+            if q.get("album", [""])[0]:
+                # one album (the app's album Filters sheet counts, #88): every row of that album
+                tagged = [(q["album"][0], r) for r in pool.get(q["album"][0], [])]
+            else:
+                tagged = []
+                for a, rs in pool.items():
+                    for i, r in enumerate(rs):
+                        tagged.append((NONPOSE if i % 7 == 6 else a, r))
+                tagged.sort(key=lambda x: x[0] == NONPOSE)        # stable: pose albums first
+            sc = q.get("scope", [""])[0]
+            if sc == "pose":
+                tagged = [x for x in tagged if x[0] != NONPOSE]
+            elif sc == "nopose":
+                tagged = [x for x in tagged if x[0] == NONPOSE]
+            album_of = {id(r): a for a, r in tagged}
+            rows = apply_filters([r for _, r in tagged], q)
             if route == "/searchfacets":
                 return self._send(200, facets(rows))
             if q.get("series"):
                 rows = rows[: len(rows) // 3]
+            grp = q.get("group", [""])[0]
+            flat = q.get("flat", [""])[0] == "1" and grp not in ("char", "mix")
+            key = None
+            if grp == "char":
+                key = lambda r: (r.get("chars") or ["(unresolved character)"])[0]
+            elif grp == "mix":
+                key = lambda r: r.get("mid") or "(no mix)"
+            elif not flat:
+                key = lambda r: album_of.get(id(r), "")
+            groups = []
+            if key:
+                order = {}
+                for r in rows:
+                    order[key(r)] = order.get(key(r), 0) + 1
+                names = list(order) if grp not in ("char", "mix") else sorted(order, key=lambda k: -order[k])
+                rank = {k: i for i, k in enumerate(names)}
+                rows = sorted(rows, key=lambda r: rank[key(r)])
+                start = 0
+                for k in names:
+                    groups.append([k, order[k], start])
+                    start += order[k]
+            if q.get("paths", [""])[0] == "1":
+                return self._send(200, {"total": len(rows), "paths": [r["p"] for r in rows]})
             page, per, out = page_of(rows, q, 200)
+            for r, o in zip(rows[page * per:(page + 1) * per], out):
+                o["album"] = key(r) if key else album_of.get(id(r), "")
+                if album_of.get(id(r)) == NONPOSE:
+                    o["nopose"] = 1
+            with LOCK:
+                SEARCHQ.append(q)
             return self._send(200, {"total": len(rows), "page": page, "per": per, "truncated": False,
-                                    "groups": [], "rows": out, "ms": [1, 1]})
+                                    "groups": groups, "rows": out, "hidden": 0, "ms": [1, 1]})
 
         if route in ("/globalfilter", "/v3globalfilter", "/seriesfilter"):
             rows = apply_filters(everything, q)
