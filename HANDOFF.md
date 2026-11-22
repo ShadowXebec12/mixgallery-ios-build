@@ -8,6 +8,16 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-21 - #93, #94, #96 + Generate close/last settings (branch fix/93-96, IPA c86a148)
+Plain summary:
+- #96: the two big jump buttons are now ONE small arrow at the bottom right (matched to the HashPhotos recording): shows only after about a screen of scrolling or a fling, points the way you scroll (down = to end, up = to top), fades 1.5 s after. A touch that stops a moving grid never jumps; sideways range select needs a clearly sideways drag (2.5x) and never starts while the grid is still moving.
+- #93: Swap (was Swap pose) lists every label on the images, pose ones first. View selected keeps the rows it opened with (labeling there no longer empties it when an image leaves the grid). Pill bar buttons: Settings > Order > Selection pill buttons (OrderList.pillBar); on = on the bar in that order, off = in More.
+- #94: Add to Immich album (pick or type a new album) in the grid long press menu (OrderList.gridMenu `immich`, after Copy image) and the viewer ... menu (viewerMenu `immich`). Uses the existing /immich_albums_phone + /immich_add_paths.
+- Generate: from the viewer the sheet sat open after Start (SwiftUI dismiss does nothing in a UIKit-presented host): GenSheet now takes onClose. GenOptions decodes tolerantly (missing fields = defaults), so last settings always prefill; GenOptions.last(v3:) falls back to Regen for a mode the version lacks; grid Gen hold menu always lists Use last settings.
+- NOT done: #95 char ref / vibe picker with thumbnails, auto-suggest char ref, same seed / random seed / random strength controls. Mockup shown and waiting on the user's OK; it needs gallery /regen to pass cref_path / vibe_path and char gen dev + v5 _start_genimage to use them instead of the source path.
+- Build: CI run 44975180957 (build only, no UI tests) on the temp public build repo, set private again. Old IPA `past versions\MixGallery 0.9 f5250e8.ipa`. NOT checked on a phone.
+- Search bugs audit session (same round) changed only the server: gallery baeb703 LIVE 8899.
+
 ## 2026-11-20 - #90: search facets for every version, search toggles, group Select, 6 tabs, Generate prefill/autoclose/Count, drawer combos, wiki pose labels (branch fix/90-search-facets, IPA f5250e8)
 Plain summary:
 - Search facet chips (Male, Body, Series, Scene, ...) are no longer blank in V5 / V3.
