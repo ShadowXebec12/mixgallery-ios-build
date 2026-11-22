@@ -200,7 +200,7 @@ enum Prefs {
 // MARK: - User-ordered lists (Settings > Order): what shows first
 
 enum OrderList: String, CaseIterable, Identifiable {
-    case promptSections, viewerMenu, batchActions, tagGroups, tileButtons, gridMenu, drawerGroups
+    case promptSections, viewerMenu, batchActions, pillBar, tagGroups, tileButtons, gridMenu, drawerGroups
 
     var id: String { rawValue }
     private var key: String { "order_" + rawValue }
@@ -210,6 +210,7 @@ enum OrderList: String, CaseIterable, Identifiable {
         case .promptSections: return "Prompt sections"
         case .viewerMenu: return "Viewer menu"
         case .batchActions: return "Selection bar buttons"
+        case .pillBar: return "Selection pill buttons (off = in More)"
         case .tagGroups: return "Tag groups in the sidebar"
         case .tileButtons: return "Buttons over each image"
         case .gridMenu: return "Grid long press menu (first 6)"
@@ -238,6 +239,13 @@ enum OrderList: String, CaseIterable, Identifiable {
                     ("quickTag", "Quick tag"), ("label", "Add label"), ("removeLabel", "Remove label"),
                     ("gen", "Generate"), ("queueJob", "Queue for job"), ("immich", "Immich"),
                     ("pcClip", "PC clip"), ("save", "Save to Photos"), ("done", "Done")]
+        case .pillBar:
+            // #93: on = a button on the pill bar, off = an entry in its More menu (both in this order)
+            return [("rate", "Rate"), ("fav", "Fav"), ("fix", "Fix"), ("pose", "Pose"), ("body", "Body"),
+                    ("gen", "Generate"), ("labels", "Labels"), ("clip", "PC clip"),
+                    ("viewSelected", "View selected"), ("slideshow", "Play as slideshow"),
+                    ("saveSlides", "Save as slideshow"), ("copy", "Copy names / paths / hashes"),
+                    ("queueJob", "Queue for job"), ("immich", "Immich album"), ("save", "Save to Photos")]
         case .tagGroups:
             return [("pose", "Pose labels"), ("meta", "Meta labels"), ("style", "Styles")]
         case .tileButtons:
@@ -292,6 +300,7 @@ enum OrderList: String, CaseIterable, Identifiable {
     private var defaultHidden: [String] {
         switch self {
         case .tileButtons: return ["prompt", "mix", "body", "bodyPose", "actual", "female", "male", "name", "path"]
+        case .pillBar: return ["viewSelected", "slideshow", "saveSlides", "copy", "queueJob", "immich", "save"]
         case .gridMenu: return ["copyHash", "fav", "rate5", "regen", "i2i", "gen", "addLabel", "pcClip", "queueJob", "save", "slideshow"]
         default: return []
         }
@@ -301,6 +310,12 @@ enum OrderList: String, CaseIterable, Identifiable {
     var visible: [String] {
         let off = hidden
         return current.filter { !off.contains($0) }
+    }
+
+    /// The switched-off ids in the saved order (the pill bar's More menu)
+    var offInOrder: [String] {
+        let off = hidden
+        return current.filter { off.contains($0) }
     }
 
     func name(_ id: String) -> String { items.first(where: { $0.id == id })?.name ?? id }

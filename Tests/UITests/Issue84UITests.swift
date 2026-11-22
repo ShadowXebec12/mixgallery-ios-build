@@ -126,7 +126,7 @@ final class Issue84UITests: XCTestCase {
         XCTAssertTrue(el("labelsheet-oral").exists, "oral (on fro000) shown in Already on")
         shot("b1 label sheet already on")
 
-        app.segmentedControls["labelsheet-mode"].buttons["Swap pose"].tap()
+        app.segmentedControls["labelsheet-mode"].buttons["Swap"].tap()
         need(el("labelsheet-combo-doggy low"), "combo in swap mode")
         need(el("labelsheet-swap-oral"), "current pose label in swap list")
         shot("b2 swap mode with combos")

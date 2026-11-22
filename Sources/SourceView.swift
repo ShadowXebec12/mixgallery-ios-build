@@ -485,6 +485,9 @@ struct Opened: Identifiable {
     var base = 0
     /// #87 "View selected": the viewer shows only these grid rows (viewer row k = grid row only[k])
     var only: [Int]? = nil
+    /// #93: the selected rows as they were when View selected opened, so labeling there (which can
+    /// drop an image from the grid, e.g. Unlabeled or a label filter) never empties the viewer
+    var onlyRows: [Row] = []
     /// One open of the viewer: if SwiftUI rebuilds the viewer while it is open (a label change or
     /// sheet re-renders the screen), it resumes on the image you were on, not the start (#74 item 14)
     let token = UUID()
@@ -1173,56 +1176,11 @@ struct GridScreen: View {
             .font(.title3)
             .padding(.horizontal, 16)
             HStack(spacing: 0) {
-                group("rate", "star", rateMenu) { if let n = Int(last("rate")) { batchRate(n) } else { batchRate(5) } }
-                group("fav", "heart", favMenu) { batchFav(last("fav") != "off") }
-                group("fix", "wrench.adjustable", fixMenu) { repeatLabelish("fix") }
-                Button { openSheet(pose: true) } label: { pillIcon("figure.stand", "pose") }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("pill-pose")
-                group("body", "person.fill", bodyMenu) { repeatLabelish("body") }
-                group("gen", "wand.and.stars", genMenu) { repeatGen() }
-                // tap = the full label sheet; hold = the last 10 labels (like the viewer's + Label)
-                Menu {
-                    let have = source.kind == .xalbum ? Set<String>() : commonLabels
-                    let pins = LabelHistory.pins
-                    // the 5 most recent single labels, then the 5 most recent combos, then pinned combos
-                    let singles = LabelHistory.rows(combos: false).map { $0.labels[0] }
-                        .filter { !pins.contains([$0]) }.prefix(5)
-                    ForEach(Array(singles), id: \.self) { l in
-                        Button {
-                            batchLabel(l, have.contains(l) ? "remove" : "add")
-                        } label: {
-                            if have.contains(l) { Label(l, systemImage: "checkmark") } else { Text(l) }
-                        }
-                    }
-                    let recentCombos = LabelHistory.rows(combos: true).map { $0.labels }.filter { !pins.contains($0) }.prefix(5)
-                    if !recentCombos.isEmpty {
-                        Section("Recent combos") {
-                            ForEach(Array(recentCombos), id: \.self) { ls in
-                                Button { batchLabel(ls, "add", batch: UUID().uuidString) } label: {
-                                    Label(ls.joined(separator: " + "), systemImage: "clock.arrow.circlepath")
-                                }
-                            }
-                        }
-                    }
-                    // #84: pinned combos (label sheet Recent > Pinned); tap = add the whole combo
-                    if !pins.isEmpty {
-                        Section("Pinned combos") {
-                            ForEach(pins, id: \.self) { ls in
-                                Button { batchLabel(ls, "add", batch: UUID().uuidString) } label: {
-                                    Label(ls.joined(separator: " + "), systemImage: "pin")
-                                }
-                            }
-                        }
-                    }
-                    Menu("More label actions") { labelsMenu }
-                } label: { pillIcon("tag", "labels") } primaryAction: { openSheet(pose: false) }
-                    .accessibilityIdentifier("pill-labels")
+                // #93: which buttons sit on the bar (and in what order) is Settings > Order >
+                // Selection pill buttons; the ones switched off are in More
+                ForEach(OrderList.pillBar.visible, id: \.self) { id in pillItem(id) }
                 Menu { moreMenu } label: { pillIcon("ellipsis", "more") }
                     .accessibilityIdentifier("pill-more")
-                Button { batchPcClip() } label: { pillIcon("doc.on.clipboard", "clip") }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("pill-clip")
             }
             .padding(.vertical, 8)
             .background(Color(white: 0.11), in: Capsule())
@@ -1245,6 +1203,82 @@ struct GridScreen: View {
                             },
                             onRemove: { l in batchLabel(l, "remove") })
         }
+    }
+
+    /// #93: one pill bar button by its Settings > Order id
+    @ViewBuilder private func pillItem(_ id: String) -> some View {
+        switch id {
+        case "rate": group("rate", "star", rateMenu) { if let n = Int(last("rate")) { batchRate(n) } else { batchRate(5) } }
+        case "fav": group("fav", "heart", favMenu) { batchFav(last("fav") != "off") }
+        case "fix": group("fix", "wrench.adjustable", fixMenu) { repeatLabelish("fix") }
+        case "pose":
+            Button { openSheet(pose: true) } label: { pillIcon("figure.stand", "pose") }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("pill-pose")
+        case "body": group("body", "person.fill", bodyMenu) { repeatLabelish("body") }
+        case "gen": group("gen", "wand.and.stars", genMenu) { repeatGen() }
+        case "labels": labelsPill
+        case "clip":
+            Button { batchPcClip() } label: { pillIcon("doc.on.clipboard", "clip") }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("pill-clip")
+        case "viewSelected": pillButton(id, "rectangle.stack", "view") { viewSelectedAction() }
+        case "slideshow": pillButton(id, "play.rectangle", "play") { playSelected() }
+        case "saveSlides": pillButton(id, "rectangle.stack.badge.plus", "slides") { saveSlidesAction() }
+        case "copy":
+            Menu { copyMenu } label: { pillIcon("doc.on.doc", "copy") }
+                .accessibilityIdentifier("pill-copy")
+        case "queueJob": pillButton(id, "tray.and.arrow.down", "queue") { queueSelected() }
+        case "immich": pillButton(id, "photo.on.rectangle.angled", "immich") { showAlbumPicker = true }
+        case "save": pillButton(id, "square.and.arrow.down", "save") { batch("Save") { r in try await PhotoSaver.save(path: r.p) } }
+        default: EmptyView()
+        }
+    }
+
+    private func pillButton(_ id: String, _ symbol: String, _ title: String, _ act: @escaping () -> Void) -> some View {
+        Button { act() } label: { pillIcon(symbol, title) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("pill-" + id)
+    }
+
+    /// tap = the full label sheet; hold = the last 10 labels (like the viewer's + Label)
+    private var labelsPill: some View {
+        Menu {
+            let have = source.kind == .xalbum ? Set<String>() : commonLabels
+            let pins = LabelHistory.pins
+            // the 5 most recent single labels, then the 5 most recent combos, then pinned combos
+            let singles = LabelHistory.rows(combos: false).map { $0.labels[0] }
+                .filter { !pins.contains([$0]) }.prefix(5)
+            ForEach(Array(singles), id: \.self) { l in
+                Button {
+                    batchLabel(l, have.contains(l) ? "remove" : "add")
+                } label: {
+                    if have.contains(l) { Label(l, systemImage: "checkmark") } else { Text(l) }
+                }
+            }
+            let recentCombos = LabelHistory.rows(combos: true).map { $0.labels }.filter { !pins.contains($0) }.prefix(5)
+            if !recentCombos.isEmpty {
+                Section("Recent combos") {
+                    ForEach(Array(recentCombos), id: \.self) { ls in
+                        Button { batchLabel(ls, "add", batch: UUID().uuidString) } label: {
+                            Label(ls.joined(separator: " + "), systemImage: "clock.arrow.circlepath")
+                        }
+                    }
+                }
+            }
+            // #84: pinned combos (label sheet Recent > Pinned); tap = add the whole combo
+            if !pins.isEmpty {
+                Section("Pinned combos") {
+                    ForEach(pins, id: \.self) { ls in
+                        Button { batchLabel(ls, "add", batch: UUID().uuidString) } label: {
+                            Label(ls.joined(separator: " + "), systemImage: "pin")
+                        }
+                    }
+                }
+            }
+            Menu("More label actions") { labelsMenu }
+        } label: { pillIcon("tag", "labels") } primaryAction: { openSheet(pose: false) }
+            .accessibilityIdentifier("pill-labels")
     }
 
     private func pillIcon(_ symbol: String, _ title: String) -> some View {
@@ -1352,33 +1386,60 @@ struct GridScreen: View {
     }
 
     @ViewBuilder private var moreMenu: some View {
-        // #87: the viewer on just the selection (label, rate, quick tag, unselect there); nearest the bar
-        Button {
-            if let i = selected.min() { gridMenuAction("viewSelected", i) } else { show("Nothing selected") }
-        } label: { Label("View selected (\(selected.count))", systemImage: "rectangle.stack") }
-        .accessibilityIdentifier("pill-view-selected")
-        Button("Play as slideshow") {
-            let rs = selectedRows
-            if rs.isEmpty { show("Nothing selected") } else { slidePlay = SlidePlay(rows: rs, v3: source.v3) }
-        }
-        Button("Save as slideshow...") {
-            if selected.isEmpty { show("Nothing selected"); return }
-            let extra = source.kind != .global ? source.filter.summary : ""
-            slideName = (source.title + (extra.isEmpty ? "" : " " + extra)).replacingOccurrences(of: ":", with: "")
-            showSaveSlides = true
-        }
-        Menu("Copy") {
-            Button("Copy filenames") { copyJoined { $0.n } }
-            Button("Copy paths") { copyJoined { $0.p } }
-            Button("Copy hashes") { copyJoined { $0.h ?? "" } }
-        }
-        Button("Queue for job") {
-            let n = JobQueue.shared.add(rows: selectedRows, v3: source.v3, v5: source.v5 == true)
-            show("Queued \(n) for a job (\(JobQueue.shared.paths.count) total)")
-        }
-        Button("Immich album...") { showAlbumPicker = true }
-        Button("Save to Photos") { batch("Save") { r in try await PhotoSaver.save(path: r.p) } }
+        // #93: the pill buttons switched off in Settings > Order > Selection pill buttons, in that order
+        ForEach(OrderList.pillBar.offInOrder, id: \.self) { id in moreItem(id) }
         Button("Clear selection") { selected = [] }
+    }
+
+    @ViewBuilder private func moreItem(_ id: String) -> some View {
+        switch id {
+        case "rate": Menu("Rate") { rateMenu }
+        case "fav": Menu("Fav") { favMenu }
+        case "fix": Menu("Fix") { fixMenu }
+        case "pose": Button("Pose...") { openSheet(pose: true) }
+        case "body": Menu("Body") { bodyMenu }
+        case "gen": Menu("Generate") { genMenu }
+        case "labels": Button("Labels...") { openSheet(pose: false) }
+        case "clip": Button("PC clip") { batchPcClip() }
+        case "viewSelected":
+            // #87: the viewer on just the selection (label, rate, quick tag, unselect there)
+            Button { viewSelectedAction() } label: { Label("View selected (\(selected.count))", systemImage: "rectangle.stack") }
+                .accessibilityIdentifier("pill-view-selected")
+        case "slideshow": Button("Play as slideshow") { playSelected() }
+        case "saveSlides": Button("Save as slideshow...") { saveSlidesAction() }
+        case "copy": Menu("Copy") { copyMenu }
+        case "queueJob": Button("Queue for job") { queueSelected() }
+        case "immich": Button("Immich album...") { showAlbumPicker = true }
+        case "save": Button("Save to Photos") { batch("Save") { r in try await PhotoSaver.save(path: r.p) } }
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder private var copyMenu: some View {
+        Button("Copy filenames") { copyJoined { $0.n } }
+        Button("Copy paths") { copyJoined { $0.p } }
+        Button("Copy hashes") { copyJoined { $0.h ?? "" } }
+    }
+
+    private func viewSelectedAction() {
+        if let i = selected.min() { gridMenuAction("viewSelected", i) } else { show("Nothing selected") }
+    }
+
+    private func playSelected() {
+        let rs = selectedRows
+        if rs.isEmpty { show("Nothing selected") } else { slidePlay = SlidePlay(rows: rs, v3: source.v3) }
+    }
+
+    private func saveSlidesAction() {
+        if selected.isEmpty { show("Nothing selected"); return }
+        let extra = source.kind != .global ? source.filter.summary : ""
+        slideName = (source.title + (extra.isEmpty ? "" : " " + extra)).replacingOccurrences(of: ":", with: "")
+        showSaveSlides = true
+    }
+
+    private func queueSelected() {
+        let n = JobQueue.shared.add(rows: selectedRows, v3: source.v3, v5: source.v5 == true)
+        show("Queued \(n) for a job (\(JobQueue.shared.paths.count) total)")
     }
 
     /// Use Discord preset: the whole selection in one /regen_phone_batch call (paths, no image upload).
@@ -1482,15 +1543,20 @@ struct GridScreen: View {
     /// as usual; unselecting there takes the image out of the grid selection.
     @ViewBuilder
     private func selectedViewer(_ o: Opened, _ only: [Int]) -> some View {
-        let ok = only.filter { $0 < model.rows.count && !model.rows[$0].isBlank }
-        ViewerRepresentable(rows: ok.map { model.rows[$0] }, start: ok.firstIndex(of: o.index) ?? 0, isV3: source.v3,
+        // #93: the viewer keeps the rows it opened with; a row still in the grid is taken fresh from
+        // there (new labels / stars), one that left the grid stays as it was. Selection maps by path.
+        let pos = Dictionary(model.rows.enumerated().map { ($1.p, $0) }, uniquingKeysWith: { a, _ in a })
+        let vrows = o.onlyRows.map { r in pos[r.p].map { model.rows[$0] } ?? r }
+        let ok = o.onlyRows.map { pos[$0.p] ?? -1 }        // grid index per viewer row, -1 = left the grid
+        ViewerRepresentable(rows: vrows, start: o.onlyRows.firstIndex { $0.p == (o.index < model.rows.count ? model.rows[o.index].p : "") } ?? 0, isV3: source.v3,
                             allLabels: source.kind == .xalbum, autoplay: false,
                             session: o.token,
                             pose: source.albumName ?? "",
-                            selected: Set(ok.indices.filter { selected.contains(ok[$0]) }),
+                            selected: Set(ok.indices.filter { ok[$0] >= 0 && selected.contains(ok[$0]) }),
                             onSelectionChanged: { s in
-                                selected = Set(s.compactMap { $0 < ok.count ? ok[$0] : nil })
-                                    .union(selected.subtracting(ok))
+                                let inGrid = Set(ok.filter { $0 >= 0 })
+                                selected = Set(s.compactMap { $0 < ok.count && ok[$0] >= 0 ? ok[$0] : nil })
+                                    .union(selected.subtracting(inGrid))
                             },
                             onFilter: { f in
                                 opened = nil
@@ -1500,7 +1566,7 @@ struct GridScreen: View {
                             onNearEnd: {},
                             moreAfter: false,
                             onCloseAt: { k in
-                                if k < ok.count { revealPath = model.rows[ok[k]].p; revealToken += 1 }
+                                if k < vrows.count { revealPath = vrows[k].p; revealToken += 1 }
                             })
             .ignoresSafeArea()
             .background(ClearCoverBackground())
@@ -1525,7 +1591,8 @@ struct GridScreen: View {
                 let only = want.sorted().filter { $0 < model.rows.count && !model.rows[$0].isBlank }
                 guard !only.isEmpty else { show("Nothing selected"); return }
                 API.v5 = source.v5 == true
-                opened = Opened(index: only.contains(i) ? i : only[0], only: only)
+                opened = Opened(index: only.contains(i) ? i : only[0], only: only,
+                                onlyRows: only.map { model.rows[$0] })
             }
             return
         }

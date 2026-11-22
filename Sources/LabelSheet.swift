@@ -295,13 +295,20 @@ struct TabbedLabelSheet: View {
         }
     }
 
+    /// #93: every label on the target images for Swap (pose ones first), not only pose labels
+    private var currentLabels: [String] {
+        have.keys.sorted {
+            (isPoseLabel($0) ? 0 : 1, groups.chipRank($0) ?? Int.max, $0) < (isPoseLabel($1) ? 0 : 1, groups.chipRank($1) ?? Int.max, $1)
+        }
+    }
+
     private var swapSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(currentPoses.isEmpty ? "No pose labels on these images" : "Tap to choose which to remove")
+            Text(currentLabels.isEmpty ? "No labels on these images" : "Tap to choose which to remove")
                 .font(.caption).foregroundColor(.secondary)
                 .padding(.horizontal, 12)
             WrapLayout(spacing: 6) {
-                ForEach(currentPoses, id: \.self) { l in
+                ForEach(currentLabels, id: \.self) { l in
                     let gone = swapRemove.contains(l)
                     let n = have[l] ?? 0
                     Button {
@@ -329,7 +336,7 @@ struct TabbedLabelSheet: View {
             VStack(spacing: 8) {
                 Picker("Mode", selection: $swapMode) {
                     Text("Add").tag(false)
-                    Text("Swap pose").tag(true)
+                    Text("Swap").tag(true)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 12)
