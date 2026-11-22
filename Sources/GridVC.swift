@@ -582,6 +582,15 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
 
     private let jumpStack = UIStackView()
     private var jumpHide: DispatchWorkItem?
+    private var jumpTapWhileMoving = false
+    private var dragStartY: CGFloat = 0
+    /// #96: true once this scroll is a long one (well past a screen, or a fast fling), like HashPhotos
+    private var longScroll = false
+
+    func scrollViewWillBeginDragging(_ sv: UIScrollView) {
+        dragStartY = sv.contentOffset.y
+        longScroll = false
+    }
 
     private func setupJumpButtons() {
         func make(_ symbol: String, _ id: String, _ act: @escaping () -> Void) -> UIButton {
@@ -593,7 +602,17 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             b.accessibilityIdentifier = id
             b.widthAnchor.constraint(equalToConstant: 40).isActive = true
             b.heightAnchor.constraint(equalToConstant: 40).isActive = true
-            b.addAction(UIAction { _ in act() }, for: .touchUpInside)
+            // #96: a touch that only stops a moving grid (or lands while the finger is scrolling)
+            // never jumps; only a tap on a still grid does
+            b.addAction(UIAction { [weak self] _ in
+                guard let self = self else { return }
+                self.jumpTapWhileMoving = self.cv.isDragging || self.cv.isDecelerating
+                    || CACurrentMediaTime() - self.lastScrollT < 0.2
+            }, for: .touchDown)
+            b.addAction(UIAction { [weak self] _ in
+                guard let self = self, !self.jumpTapWhileMoving else { return }
+                act()
+            }, for: .touchUpInside)
             return b
         }
         jumpStack.axis = .vertical
@@ -1166,8 +1185,13 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     private var scrollingDown = true
 
     func scrollViewDidScroll(_ sv: UIScrollView) {
-        if sv.isDragging || sv.isDecelerating { showJumpButtons() }
         let y = sv.contentOffset.y
+        // #96: only a real scroll (2 screens of travel this drag, or a fast fling) brings the jump
+        // buttons; small drags and taps never do
+        if sv.isDragging || sv.isDecelerating {
+            if !longScroll && (abs(y - dragStartY) > sv.bounds.height * 2 || flingOn) { longScroll = true }
+            if longScroll { showJumpButtons() }
+        }
         if abs(y - lastOffsetY) > 1 { scrollingDown = y > lastOffsetY; lastOffsetY = y }
         if sv.isDragging || sv.isDecelerating { trackFling(y) }
         updateLookahead(force: false)
@@ -1359,8 +1383,11 @@ extension GridVC: UIGestureRecognizerDelegate {
         if g === rangeRecognizer, let pan = g as? UIPanGestureRecognizer {
             // a mostly sideways start on an image (vertical = scroll), in or out of selection mode
             guard selecting || onBeginSelect != nil else { return false }
-            let v = pan.velocity(in: view)
-            return abs(v.x) > abs(v.y) * 1.2 && index(at: pan.location(in: cv)) != nil
+            // #96: a touch that stops a moving grid is never a select, and only a clearly sideways
+            // drag selects (a curved thumb scroll used to start selection at 1.2x)
+            if cv.isDecelerating || CACurrentMediaTime() - lastScrollT < 0.3 { return false }
+            let v = pan.velocity(in: view), t = pan.translation(in: view)
+            return abs(v.x) > abs(v.y) * 2.5 && abs(t.x) > abs(t.y) * 2 && index(at: pan.location(in: cv)) != nil
         }
         guard g === swipeUpRecognizer else { return true }
         guard onSwipeUp != nil else { return false }
