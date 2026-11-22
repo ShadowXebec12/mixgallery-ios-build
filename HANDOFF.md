@@ -8,6 +8,16 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-22 - Label sheet: last 2 labels above Pinned (branch fix/93-96, app 737232c, NOT in an IPA yet)
+Plain summary:
+- Recent tab now opens with a "Last used" section above Pinned: the 2 newest labels, newest first. A combo counts as its separate labels. Those 2 no longer repeat under Recent labels.
+- Swap for every label was already done in #93 (bfc6bf8). The "Swap pose" screenshot in the brief was the Immich fork, fixed there in immich-custom 993882b with the same Last used row.
+
+Details:
+- `Sources\LabelSheet.swift`: `LabelHistory.lastUsed(n)`, used in `recent`.
+- Immich: `mobile\lib\custom\label_sheet.dart`, branch custom. Its 5 label sheet tests pass and the analyzer is clean.
+- NOT compiled yet on the Swift side (no Mac, compiles in the next CI build). IPAs held until #97 and #99 are done, one build per round.
+
 ## 2026-11-22 - #95 char ref + vibe picker, auto-suggest ref, Seed same/new/random, random i2i strength (branch fix/93-96, app e365446, IPA e365446)
 Plain summary:
 - Generate page, Basic tab: Char ref picker with thumbnails (the refs from the char gen settings page). Tap = use it on this gen, tap again = none, Refresh button reloads the list.
