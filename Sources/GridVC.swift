@@ -578,13 +578,16 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         setupJumpButtons()
     }
 
-    // MARK: HashPhotos-style jump buttons (show while scrolling, fade ~1.5 s after it stops)
+    // MARK: HashPhotos-style jump button (#96, matched to the HashPhotos screen recording): ONE small
+    // arrow at the bottom right, only while scrolling. It points the way you scroll (down = jump to
+    // the end, up = jump to the top) and fades ~1.5 s after scrolling stops.
 
-    private let jumpStack = UIStackView()
+    private let jumpBtn = UIButton(type: .system)
+    private var jumpDown = true
     private var jumpHide: DispatchWorkItem?
     private var jumpTapWhileMoving = false
     private var dragStartY: CGFloat = 0
-    /// #96: true once this scroll is a long one (well past a screen, or a fast fling), like HashPhotos
+    /// true once this scroll has gone about a screen (or is a fast fling); small drags never show it
     private var longScroll = false
 
     func scrollViewWillBeginDragging(_ sv: UIScrollView) {
@@ -593,46 +596,51 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     }
 
     private func setupJumpButtons() {
-        func make(_ symbol: String, _ id: String, _ act: @escaping () -> Void) -> UIButton {
-            let b = UIButton(type: .system)
-            b.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .bold)), for: .normal)
-            b.tintColor = .white
-            b.backgroundColor = UIColor(white: 0.15, alpha: 0.85)
-            b.layer.cornerRadius = 20
-            b.accessibilityIdentifier = id
-            b.widthAnchor.constraint(equalToConstant: 40).isActive = true
-            b.heightAnchor.constraint(equalToConstant: 40).isActive = true
-            // #96: a touch that only stops a moving grid (or lands while the finger is scrolling)
-            // never jumps; only a tap on a still grid does
-            b.addAction(UIAction { [weak self] _ in
-                guard let self = self else { return }
-                self.jumpTapWhileMoving = self.cv.isDragging || self.cv.isDecelerating
-                    || CACurrentMediaTime() - self.lastScrollT < 0.2
-            }, for: .touchDown)
-            b.addAction(UIAction { [weak self] _ in
-                guard let self = self, !self.jumpTapWhileMoving else { return }
-                act()
-            }, for: .touchUpInside)
-            return b
-        }
-        jumpStack.axis = .vertical
-        jumpStack.spacing = 10
-        jumpStack.addArrangedSubview(make("arrow.up.to.line", "grid-jump-top") { [weak self] in self?.jump(top: true) })
-        jumpStack.addArrangedSubview(make("arrow.down.to.line", "grid-jump-end") { [weak self] in self?.jump(top: false) })
-        jumpStack.alpha = 0
-        jumpStack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(jumpStack)
+        let b = jumpBtn
+        b.tintColor = .white
+        b.layer.shadowColor = UIColor.black.cgColor
+        b.layer.shadowOpacity = 0.9
+        b.layer.shadowRadius = 3
+        b.layer.shadowOffset = .zero
+        b.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        b.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        // a touch that only stops a moving grid never jumps; only a tap on a still grid does
+        b.addAction(UIAction { [weak self] _ in
+            guard let self = self else { return }
+            self.jumpTapWhileMoving = self.cv.isDragging || self.cv.isDecelerating
+                || CACurrentMediaTime() - self.lastScrollT < 0.2
+        }, for: .touchDown)
+        b.addAction(UIAction { [weak self] _ in
+            guard let self = self, !self.jumpTapWhileMoving else { return }
+            self.jump(top: !self.jumpDown)
+        }, for: .touchUpInside)
+        setJumpDirection(down: true)
+        b.alpha = 0
+        b.isUserInteractionEnabled = false
+        b.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(b)
         NSLayoutConstraint.activate([
-            jumpStack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
-            jumpStack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            b.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -2),
+            b.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -60),   // above the count / selection pill
         ])
+    }
+
+    private func setJumpDirection(down: Bool) {
+        guard down != jumpDown || jumpBtn.image(for: .normal) == nil else { return }
+        jumpDown = down
+        jumpBtn.setImage(UIImage(systemName: down ? "arrow.down.to.line" : "arrow.up.to.line",
+                                 withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)), for: .normal)
+        jumpBtn.accessibilityIdentifier = down ? "grid-jump-end" : "grid-jump-top"
     }
 
     private func showJumpButtons() {
         jumpHide?.cancel()
-        if jumpStack.alpha < 1 { UIView.animate(withDuration: 0.15) { self.jumpStack.alpha = 1 } }
+        setJumpDirection(down: scrollingDown)
+        jumpBtn.isUserInteractionEnabled = true
+        if jumpBtn.alpha < 1 { UIView.animate(withDuration: 0.15) { self.jumpBtn.alpha = 1 } }
         let w = DispatchWorkItem { [weak self] in
-            UIView.animate(withDuration: 0.35) { self?.jumpStack.alpha = 0 }
+            self?.jumpBtn.isUserInteractionEnabled = false
+            UIView.animate(withDuration: 0.35) { self?.jumpBtn.alpha = 0 }
         }
         jumpHide = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: w)
@@ -1186,13 +1194,13 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
 
     func scrollViewDidScroll(_ sv: UIScrollView) {
         let y = sv.contentOffset.y
-        // #96: only a real scroll (2 screens of travel this drag, or a fast fling) brings the jump
-        // buttons; small drags and taps never do
+        if abs(y - lastOffsetY) > 1 { scrollingDown = y > lastOffsetY; lastOffsetY = y }
+        // #96: only a real scroll (a screen of travel this drag, or a fast fling) brings the jump
+        // arrow; small drags and taps never do
         if sv.isDragging || sv.isDecelerating {
-            if !longScroll && (abs(y - dragStartY) > sv.bounds.height * 2 || flingOn) { longScroll = true }
+            if !longScroll && (abs(y - dragStartY) > sv.bounds.height || flingOn) { longScroll = true }
             if longScroll { showJumpButtons() }
         }
-        if abs(y - lastOffsetY) > 1 { scrollingDown = y > lastOffsetY; lastOffsetY = y }
         if sv.isDragging || sv.isDecelerating { trackFling(y) }
         updateLookahead(force: false)
     }
