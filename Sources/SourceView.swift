@@ -844,6 +844,8 @@ struct GridScreen: View {
     @State private var showPosePicker = false
     @State private var showRemoveLabelPicker = false
     @State private var showAlbumPicker = false
+    /// #94: grid long press "Add to Immich album" sends just this image, not the selection
+    @State private var immichOnly: [String]?
     @State private var slidePlay: SlidePlay?
     @State private var revealPath: String?
     @State private var revealToken = 0
@@ -1149,7 +1151,8 @@ struct GridScreen: View {
             LabelPickerSheet(v3: source.v3, title: "Remove label") { label in batchLabel(label, "remove") }
         }
         .sheet(isPresented: $showAlbumPicker) {
-            AlbumPickerSheet { names in batchImmich(names) }
+            AlbumPickerSheet { names in batchImmich(names, paths: immichOnly) }
+                .onDisappear { immichOnly = nil }
         }
         .sheet(isPresented: $showGen) {
             GenSheet(rows: selectedRows, pose: source.albumName ?? "", v3: source.v3) { msg in show(msg) }
@@ -1621,6 +1624,9 @@ struct GridScreen: View {
             let n = JobQueue.shared.add(rows: [model.rows[i]], v3: source.v3, v5: source.v5 == true)
             show(n > 0 ? "Queued for later (\(JobQueue.shared.paths.count))" : "Already queued")
         case "save": batch("Save") { r in try await PhotoSaver.save(path: r.p) }
+        case "immich":
+            immichOnly = [model.rows[i].p]
+            showAlbumPicker = true
         case "gen", "addLabel":
             // these open a sheet that reads the selection, so the one image stays selected
             if id == "gen" { showGen = true } else { openSheet(pose: false) }
@@ -1882,8 +1888,8 @@ struct GridScreen: View {
         }
     }
 
-    private func batchImmich(_ albums: [String]) {
-        let paths = selectedRows.map { $0.p }
+    private func batchImmich(_ albums: [String], paths only: [String]? = nil) {
+        let paths = only ?? selectedRows.map { $0.p }
         guard !paths.isEmpty, !albums.isEmpty else { show("Nothing selected"); return }
         show("Immich: sending \(paths.count)...")
         Task { @MainActor in

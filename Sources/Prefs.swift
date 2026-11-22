@@ -230,6 +230,7 @@ enum OrderList: String, CaseIterable, Identifiable {
             return [("promptInfo", "Prompt info"), ("labels", "Labels and quick tags"), ("poseList", "Add to pose list"),
                     ("queueLater", "Queue for later"),
                     ("share", "Share image"), ("save", "Save to Photos"), ("copyPC", "Copy to PC"),
+                    ("immich", "Add to Immich album"),
                     ("copyImage", "Copy image"),
                     ("copy", "Copy (name, path, hash)"), ("cref", "Register as char ref"),
                     ("vibe", "Register as vibe"), ("slideshowSpeed", "Slideshow speed"),
@@ -256,7 +257,8 @@ enum OrderList: String, CaseIterable, Identifiable {
                     ("female", "F (female box)"), ("male", "M (male box)"),
                     ("name", "Filename"), ("path", "Path")]
         case .gridMenu:
-            return [("select", "Select"), ("copyImage", "Copy image"), ("copyName", "Copy filename"), ("copyPath", "Copy path"),
+            return [("select", "Select"), ("copyImage", "Copy image"), ("immich", "Add to Immich album"),
+                    ("copyName", "Copy filename"), ("copyPath", "Copy path"),
                     ("copyMix", "Copy mix id"), ("copyPrompt", "Copy prompt id"), ("copyHash", "Copy hash"),
                     ("fav", "Favorite"), ("rate5", "Rate 5 stars"), ("regen", "Regen"), ("i2i", "i2i"),
                     ("gen", "Generate with options"), ("addLabel", "Add label"), ("queueLater", "Queue for later"),
@@ -282,6 +284,7 @@ enum OrderList: String, CaseIterable, Identifiable {
         case "queueJob", "queueLater": return "tray.and.arrow.down"
         case "save": return "square.and.arrow.down"
         case "slideshow": return "play.rectangle"
+        case "immich": return "photo.on.rectangle.angled"
         default: return "circle"
         }
     }

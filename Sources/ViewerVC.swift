@@ -1264,6 +1264,19 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         }
     }
 
+    /// #94: Immich album picker (same sheet as the selection bar's) for the image on screen
+    private func showImmichPicker() {
+        guard let r = currentRow else { return }
+        let sheet = AlbumPickerSheet { [weak self] albums in
+            guard !albums.isEmpty else { return }
+            self?.run("Immich") {
+                try await API.postJSON("/immich_add_paths", ["paths": [r.p], "albums": albums], timeout: 180)
+                return "Added to " + albums.joined(separator: ", ")
+            }
+        }
+        presentSheet(UIHostingController(rootView: sheet), large: true)
+    }
+
     private func run(_ label: String, _ op: @escaping () async throws -> String) {
         toast(label + "...")
         Task { @MainActor in
@@ -1352,6 +1365,11 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                     if let r = self?.currentRow { Clip.copy(r.h ?? ""); self?.toast((r.h ?? "").isEmpty ? "No hash" : "Copied hash") }
                 }
                 elements.append(UIMenu(title: "Copy", image: UIImage(systemName: "doc.on.doc"), children: [name, path, hash]))
+            case "immich":
+                // #94: pick an Immich album (or type a new one) for this image
+                elements.append(UIAction(title: "Add to Immich album", image: UIImage(systemName: "photo.on.rectangle.angled")) { [weak self] _ in
+                    self?.showImmichPicker()
+                })
             case "cref":
                 elements.append(UIAction(title: "Register as char ref", image: UIImage(systemName: "person.crop.square")) { [weak self] _ in self?.perform(.registerCref) })
             case "vibe":
