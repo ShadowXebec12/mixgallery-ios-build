@@ -55,12 +55,36 @@ struct GenOptions: Equatable, Codable {
     var extraTarget = "main"      // main | female | male
     var count = 1                 // N gens of this image (char gen's own repeat)
 
+    init() {}
+
+    /// Tolerant decode: a save from an older build (missing a field added later) still loads, with
+    /// defaults for the missing fields. The synthesized decoder threw on any missing key, so the
+    /// last settings silently never prefilled and "Use last settings" never showed.
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        func v<T: Decodable>(_ k: CodingKeys, _ dflt: T) -> T { ((try? c.decodeIfPresent(T.self, forKey: k)) ?? nil) ?? dflt }
+        let z = GenOptions()
+        preset = v(.preset, z.preset); char = v(.char, z.char); charVerbatim = v(.charVerbatim, z.charVerbatim)
+        chars = v(.chars, z.chars); mixId = v(.mixId, z.mixId); strength = v(.strength, z.strength)
+        sameSeed = v(.sameSeed, z.sameSeed); cref = v(.cref, z.cref); crefMode = v(.crefMode, z.crefMode)
+        crefStrength = v(.crefStrength, z.crefStrength); crefFidelity = v(.crefFidelity, z.crefFidelity)
+        model = v(.model, z.model); vibe = v(.vibe, z.vibe); vibeStrength = v(.vibeStrength, z.vibeStrength)
+        minimal = v(.minimal, z.minimal); extraUC = v(.extraUC, z.extraUC); extraTags = v(.extraTags, z.extraTags)
+        extraTarget = v(.extraTarget, z.extraTarget); count = v(.count, z.count)
+    }
+
     private func f2(_ v: Double) -> String { String(format: "%.2f", v) }
 
     /// The options of the last gen started from the Generate sheet (issue #14: "generate again").
     static var last: GenOptions? {
         guard let d = UserDefaults.standard.data(forKey: "lastGenOptions") else { return nil }
         return try? JSONDecoder().decode(GenOptions.self, from: d)
+    }
+    /// The last options for this version: a mode it lacks (e.g. Regen actual in V3) falls back to Regen
+    static func last(v3: Bool) -> GenOptions? {
+        guard var o = last else { return nil }
+        if !Preset.available(v3: v3).contains(o.preset) { o.preset = .regen }
+        return o
     }
     static func saveLast(_ o: GenOptions) {
         if let d = try? JSONEncoder().encode(o) { UserDefaults.standard.set(d, forKey: "lastGenOptions") }
@@ -256,14 +280,22 @@ struct GenSheet: View {
 
     private var genRows: [Row] { useQueued ? queue.paths.map { Row(path: $0) } : rows }
     @Environment(\.dismiss) private var dismiss
+    /// The viewer shows this sheet in a UIKit host, where SwiftUI's dismiss() does nothing, so the
+    /// sheet stayed open after Start there. The viewer passes its own close; the grid's .sheet uses dismiss.
+    var onClose: (() -> Void)? = nil
+
+    private func close() {
+        if let c = onClose { c() } else { dismiss() }
+    }
 
     /// #90: the sheet opens with the last gen's options (character, mix, settings) already filled in
-    init(rows: [Row], pose: String, v3: Bool, onDone: @escaping (String) -> Void) {
+    init(rows: [Row], pose: String, v3: Bool, onClose: (() -> Void)? = nil, onDone: @escaping (String) -> Void) {
         self.rows = rows
         self.pose = pose
         self.v3 = v3
+        self.onClose = onClose
         self.onDone = onDone
-        if let last = GenOptions.last, GenOptions.Preset.available(v3: v3).contains(last.preset) {
+        if let last = GenOptions.last(v3: v3) {          // last settings always prefill
             _opts = State(initialValue: last)
             _typedChar = State(initialValue: last.charVerbatim ? last.char : "")
         }
@@ -289,7 +321,7 @@ struct GenSheet: View {
             .navigationTitle("Generate")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(lastResult.isEmpty ? "Cancel" : "Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(lastResult.isEmpty ? "Cancel" : "Done") { close() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(sending ? "Sending..." : "Start") { start() }
                         .disabled(sending || (opts.preset == .perChar && opts.chars.isEmpty))
@@ -309,7 +341,7 @@ struct GenSheet: View {
                     // #90: the sheet closes; the result comes as a toast
                     let done = onDone
                     Task { @MainActor in done(await GenService.sendPresetBatch(paths: paths, preset: name)) }
-                    dismiss()
+                    close()
                 }
             }
         }
@@ -486,6 +518,6 @@ struct GenSheet: View {
         let rs = genRows, p = pose, done = onDone
         done(o.preset.title + ": sending \(rs.count)...")
         Task { @MainActor in done(await GenService.send(rows: rs, pose: p, opts: o)) }
-        dismiss()
+        close()
     }
 }

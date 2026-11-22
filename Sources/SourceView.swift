@@ -1364,9 +1364,11 @@ struct GridScreen: View {
         Button("Regen") { remember("gen", "regen"); batchGen(.regen) }
         if !source.v3 { Button("Regen actual") { remember("gen", "actual"); batchGen(.actual) } }
         Button("i2i " + String(format: "%.2f", GenDefaults.i2iStrength)) { remember("gen", "i2i"); batchGen(.i2i) }
-        // #90: the last Generate sheet options, in one tap
-        if let last = GenOptions.last, GenOptions.Preset.available(v3: source.v3).contains(last.preset) {
-            Button("Again: " + last.summary) { batchGenOpts(last) }
+        // #90: the last Generate sheet options, in one tap (always listed; says so when none saved yet)
+        if let last = GenOptions.last(v3: source.v3) {
+            Button { batchGenOpts(last) } label: { Label("Use last settings: " + last.summary, systemImage: "clock.arrow.circlepath") }
+        } else {
+            Button("Use last settings (none yet: Start one from Generate with options)") { show("No last settings yet") }
         }
         Button("Use Discord preset...") { remember("gen", "preset"); showPresetPicker = true }
         Button("Generate with options...") { if selected.isEmpty { show("Nothing selected") } else { showGen = true } }

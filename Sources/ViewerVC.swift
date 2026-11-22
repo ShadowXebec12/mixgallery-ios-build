@@ -1472,11 +1472,14 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
 
     private func showGenSheet() {
         guard let r = currentRow else { return }
-        let sheet = GenSheet(rows: [r], pose: pose, v3: isV3) { [weak self] msg in
+        weak var hostRef: UIViewController?
+        let sheet = GenSheet(rows: [r], pose: pose, v3: isV3, onClose: { hostRef?.dismiss(animated: true) }) { [weak self] msg in
             self?.toast(msg)
             self?.moreButton.menu = self?.buildMenu()   // shows the "Again" item right away
         }
-        presentSheet(UIHostingController(rootView: sheet), large: true)
+        let host = UIHostingController(rootView: sheet)
+        hostRef = host
+        presentSheet(host, large: true)
     }
 
     /// Shares the original file under its real filename (a bare UIImage saved as IMG_xxxx, #78).
