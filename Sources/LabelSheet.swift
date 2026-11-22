@@ -84,6 +84,16 @@ enum LabelHistory {
         return out
     }
 
+    /// The n most recently used single labels, newest first (a combo counts as its labels).
+    static func lastUsed(_ n: Int) -> [String] {
+        var out: [String] = []
+        for e in entries.reversed() {
+            for l in e.labels where out.count < n && !out.contains(l) { out.append(l) }
+            if out.count >= n { break }
+        }
+        return out
+    }
+
     /// Send the three lists to the PC for the DOpus button (fire and forget).
     static func sync() {
         let body: [String: Any] = [
@@ -666,11 +676,14 @@ struct TabbedLabelSheet: View {
         let _ = pinTick
         let pins = LabelHistory.pins
         let combos = LabelHistory.rows(combos: true).filter { !pins.contains($0.labels) }
-        let singles = LabelHistory.rows(combos: false).filter { !pins.contains($0.labels) }
+        let lastUsed = LabelHistory.lastUsed(2)
+        let singles = LabelHistory.rows(combos: false).filter { !pins.contains($0.labels) && !lastUsed.contains($0.labels[0]) }
         return VStack(alignment: .leading, spacing: 4) {
-            if pins.isEmpty && combos.isEmpty && singles.isEmpty {
+            if pins.isEmpty && combos.isEmpty && singles.isEmpty && lastUsed.isEmpty {
                 Text("Labels you add show up here.").font(.footnote).foregroundColor(.secondary).padding(12)
             }
+            if !lastUsed.isEmpty { header("Last used") }
+            ForEach(lastUsed, id: \.self) { l in recentRow([l], nil) }
             if !pins.isEmpty { header("Pinned") }
             ForEach(pins, id: \.self) { p in recentRow(p, nil) }
             if !combos.isEmpty { header("Recent combos") }
