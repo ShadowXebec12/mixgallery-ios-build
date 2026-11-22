@@ -8,6 +8,21 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-22 - #95 char ref + vibe picker, auto-suggest ref, Seed same/new/random, random i2i strength (branch fix/93-96, app e365446, IPA e365446)
+Plain summary:
+- Generate page, Basic tab: Char ref picker with thumbnails (the refs from the char gen settings page). Tap = use it on this gen, tap again = none, Refresh button reloads the list.
+- Typing or picking a character that has refs shows "<name> has N char refs  Use". The match ignores word order, so "hinata hyuuga" finds "hyuuga hinata".
+- Vibe picker lists the registered vibes next to "Use this image as vibe". None are registered yet, so it shows a hint.
+- New Seed control in every mode: Same / New / Random (random = coin flip per image).
+- i2i strength: Randomize toggle with From / To sliders, sent as "lo-hi" and re-rolled per image.
+
+Details:
+- New file `Sources\GenRefs.swift`. `Sources\Gen.swift`: GenOptions gets seedMode, randStrength, strengthLo/Hi, crefPath, vibePath. The picked ref is added to every gen body as cref=1 + cref_path.
+- Commit e365446 on branch fix/93-96 (ShadowXebec12/mixgallery-ios). IPA `ios apps\MixGallery\MixGallery.ipa` = e365446 (CI run 44988290296, build only). Previous IPA moved to `past versions\MixGallery 0.9 c86a148.ipa`. Build repo set private again.
+- Server side: gallery a7abc41 LIVE on 8899 (see FABLE_HANDOFF 2026-11-22). Char gen side: commit 3fb87b8 (see CONTEXT_nai_char_gen.md 2026-11-22).
+- Verified: 37 isolated tests pass (both strength parsers, seed mapping, coin about 50%, /gen_refs build, /regen argument building with char gen stubbed). Live: /gen_refs 332 refs, thumb 200, arbitrary path 404.
+- NOT checked on a phone. NO real gen was run, so the ref / vibe / seed path inside an actual gen is not proven.
+
 ## 2026-11-21 - #93, #94, #96 + Generate close/last settings (branch fix/93-96, IPA c86a148)
 Plain summary:
 - #96: the two big jump buttons are now ONE small arrow at the bottom right (matched to the HashPhotos recording): shows only after about a screen of scrolling or a fling, points the way you scroll (down = to end, up = to top), fades 1.5 s after. A touch that stops a moving grid never jumps; sideways range select needs a clearly sideways drag (2.5x) and never starts while the grid is still moving.
