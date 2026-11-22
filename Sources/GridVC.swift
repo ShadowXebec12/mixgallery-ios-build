@@ -310,10 +310,12 @@ final class ThumbCell: UICollectionViewCell {
 
     /// caption height follows its text: 1 to 3 rows at the bottom of the tile
     private func layoutCaption() {
+        stars.frame.origin.y = contentView.bounds.height - 24
         guard !caption.isHidden else { return }
         let w = contentView.bounds.width
         let h = min(caption.sizeThatFits(CGSize(width: w, height: 60)).height + 2, 40)
         caption.frame = CGRect(x: 0, y: captionTop ? 0 : contentView.bounds.height - h, width: w, height: h)
+        if !captionTop { stars.frame.origin.y = contentView.bounds.height - h - 20 }   // #99: star sits above a bottom caption
         if captionTop && !badge.isHidden { badge.frame.origin.y = h + 2 }   // badge sits under a top caption
     }
 

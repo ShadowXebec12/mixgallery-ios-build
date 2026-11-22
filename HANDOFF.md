@@ -8,6 +8,16 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-22 - #99 stars in every grid, #97 Chars filter never empty in pose drawer (branch fix/93-96)
+Plain summary:
+- #99: grids only drew stars in Unlabeled albums, now every grid does (above the label caption). The server also finds a rating saved in an XMP sidecar on another hardlink of the same file (NTFS file id).
+- #97: 5 of 301 pose drawer views had images missing from the search index, so Chars was empty. Those views now count from the drawer's own rows (`/facets?source=posetag&base=1`).
+
+Details:
+- `Sources\SourceView.swift` (starBadges), `Sources\GridVC.swift` (star position), `Sources\Source.swift` (fetchFacets fallback). Server: see FABLE_HANDOFF 2026-11-22.
+- Verified on live read-only routes: Ushiwakamaru image now 5 stars, all 301 views have Chars, slowest facets 2.46 s (first cold load), drawer pages 0.01-0.04 s warm. No /rate calls were made.
+- Known edge: clearing a star on a non-Unlabeled path does not clear a sidecar rating on another hardlink, so the star can come back.
+
 ## 2026-11-22 - Label sheet: last 2 labels above Pinned (branch fix/93-96, app 737232c, NOT in an IPA yet)
 Plain summary:
 - Recent tab now opens with a "Last used" section above Pinned: the 2 newest labels, newest first. A combo counts as its separate labels. Those 2 no longer repeat under Recent labels.

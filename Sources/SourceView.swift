@@ -902,7 +902,7 @@ struct GridScreen: View {
                               restoreIndex: SessionState.anchorIndex(for: source),
                               groupByAlbum: (source.isIdSearch && source.filter.sort.isEmpty)
                                   || labelSortKey(source.filter.sort) != nil || searchGrouped(source),
-                              starBadges: source.kind == .xalbum,
+                              starBadges: true,      // #99: rated images show their stars in every grid
                               groupList: poseGroupKey(source).flatMap { PoseGroupStore.shared.get($0) },
                               onMenuAction: { id, i in gridMenuAction(id, i) },
                               revealPath: revealPath,

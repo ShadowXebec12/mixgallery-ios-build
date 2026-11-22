@@ -398,6 +398,25 @@ func fetchFacets(_ s: Source) async throws -> FacetsResponse {
             for (k, n) in r.chunks { out.chunks[k, default: 0] += n }
             for (k, n) in r.styles { out.styles[k, default: 0] += n }
         }
+        // #97: some drawer images are not in the search index, so Chars came back empty. Count those
+        // views from the drawer's own rows.
+        if out.chars.isEmpty {
+            var items: [(String, String)] = [("source", "posetag"), ("scope", s.scope ?? "v45"),
+                                             ("mode", s.filter.labelOr ? "any" : "all")]
+            tags.forEach { items.append(("tag", $0)) }
+            if s.poseBase == true {
+                items.append(("base", "1"))
+                if let sb = s.sub, !sb.isEmpty { items.append(("sub", sb)) }
+            }
+            let ptKeys: Set<String> = ["exclude", "char", "mix", "pid", "fav", "qt", "qt_exclude"]
+            items += s.filter.items().filter { ptKeys.contains($0.0) }
+            if let r = try? await API.get(FacetsResponse.self, "/facets", items: items) {
+                out.chars = r.chars
+                out.series = r.series
+                if out.labels.isEmpty { out.labels = r.labels }
+                if out.total == 0 { out.total = r.total }
+            }
+        }
         return out
     }
     var items: [(String, String)] = []
