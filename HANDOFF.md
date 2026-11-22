@@ -8,7 +8,7 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
-## 2026-11-22 - #99 stars in every grid, #97 Chars filter never empty in pose drawer (branch fix/93-96)
+## 2026-11-22 - #99 stars in every grid, #97 Chars filter never empty in pose drawer (branch fix/93-96, app + IPA 2d7a44a, CI run 45056627337, gallery 41657ec LIVE, build only, NOT phone-tested; includes last 2 labels above Pinned; old IPA `past versions\MixGallery 0.9 e365446.ipa`; Immich IPA on hold by request)
 Plain summary:
 - #99: grids only drew stars in Unlabeled albums, now every grid does (above the label caption). The server also finds a rating saved in an XMP sidecar on another hardlink of the same file (NTFS file id).
 - #97: 5 of 301 pose drawer views had images missing from the search index, so Chars was empty. Those views now count from the drawer's own rows (`/facets?source=posetag&base=1`).
