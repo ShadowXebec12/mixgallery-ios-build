@@ -54,6 +54,13 @@ struct GenOptions: Equatable, Codable {
     var extraTags = ""
     var extraTarget = "main"      // main | female | male
     var count = 1                 // N gens of this image (char gen's own repeat)
+    // #95 (same controls as the Discord bot)
+    var seedMode = "new"          // same = the source's seed | new = fresh | random = coin flip per image
+    var randStrength = false      // i2i strength = random between strengthLo and strengthHi, per image
+    var strengthLo: Double = 0.55
+    var strengthHi: Double = 0.80
+    var crefPath = ""             // char ref picked from the char gen's ref library ("" = none)
+    var vibePath = ""             // registered vibe picked ("" = none; `vibe` = this image)
 
     init() {}
 
@@ -71,6 +78,15 @@ struct GenOptions: Equatable, Codable {
         model = v(.model, z.model); vibe = v(.vibe, z.vibe); vibeStrength = v(.vibeStrength, z.vibeStrength)
         minimal = v(.minimal, z.minimal); extraUC = v(.extraUC, z.extraUC); extraTags = v(.extraTags, z.extraTags)
         extraTarget = v(.extraTarget, z.extraTarget); count = v(.count, z.count)
+        seedMode = v(.seedMode, sameSeed ? "same" : "new")       // older saves: from the old toggle
+        randStrength = v(.randStrength, z.randStrength)
+        strengthLo = v(.strengthLo, z.strengthLo); strengthHi = v(.strengthHi, z.strengthHi)
+        crefPath = v(.crefPath, z.crefPath); vibePath = v(.vibePath, z.vibePath)
+    }
+
+    /// i2i strength as sent: one value, or "lo-hi" (char gen re-rolls it per image)
+    var strengthValue: String {
+        randStrength ? f2(min(strengthLo, strengthHi)) + "-" + f2(max(strengthLo, strengthHi)) : f2(strength)
     }
 
     private func f2(_ v: Double) -> String { String(format: "%.2f", v) }
@@ -95,16 +111,36 @@ struct GenOptions: Equatable, Codable {
         var parts = [preset.title]
         if preset == .perChar { parts.append("\(chars.count) chars") } else if !char.isEmpty && preset != .i2i { parts.append(char) }
         if !mixId.isEmpty && preset != .i2i { parts.append("mix " + mixId) }
-        if preset == .i2i || preset == .i2iRef { parts.append(f2(strength)) }
+        if preset == .i2i || preset == .i2iRef { parts.append(strengthValue) }
+        if seedMode != "new" { parts.append("seed " + seedMode) }
+        if !crefPath.isEmpty { parts.append("ref") }
+        if !vibePath.isEmpty || vibe { parts.append("vibe") }
         return parts.joined(separator: ", ")
     }
 
     /// One request body per gen for this image.
     func bodies(path: String, pose: String) -> [[String: Any]] {
+        // #95: a char ref picked from the library goes on every gen (any mode), like Discord's cref
+        rawBodies(path: path, pose: pose).map { b in
+            guard !crefPath.isEmpty else { return b }
+            var o = b
+            o["cref"] = 1
+            o["cref_path"] = crefPath
+            o["cref_mode"] = crefMode
+            o["cref_strength"] = f2(crefStrength)
+            o["cref_fidelity"] = f2(crefFidelity)
+            return o
+        }
+    }
+
+    private func rawBodies(path: String, pose: String) -> [[String: Any]] {
         var base: [String: Any] = ["p": path, "pose": pose]
         if !mixId.isEmpty { base["mix_id"] = mixId }
         if model != "source" { base["model"] = model }
-        if vibe { base["vibe"] = 1; base["vibe_strength"] = f2(vibeStrength) }
+        base["seed_mode"] = seedMode            // #95: same | new | random, every mode
+        if !vibePath.isEmpty {
+            base["vibe"] = 1; base["vibe_path"] = vibePath; base["vibe_strength"] = f2(vibeStrength)
+        } else if vibe { base["vibe"] = 1; base["vibe_strength"] = f2(vibeStrength) }
         if minimal { base["minimal"] = 1 }
         if !extraUC.trimmingCharacters(in: .whitespaces).isEmpty { base["uc"] = extraUC }
         if !extraTags.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -124,7 +160,6 @@ struct GenOptions: Equatable, Codable {
         case .regen:
             var b = withChar(base)
             b["mode"] = "full"
-            if sameSeed && !char.isEmpty { b["same_seed"] = 1 }
             return [b]
         case .actual:
             var b = withChar(base)
@@ -133,7 +168,7 @@ struct GenOptions: Equatable, Codable {
         case .i2i:
             var b = base
             b["mode"] = "i2i"
-            b["strength"] = f2(strength)
+            b["strength"] = strengthValue
             return [b]
         case .charRef:
             var b = withChar(base)
@@ -147,7 +182,7 @@ struct GenOptions: Equatable, Codable {
         case .i2iRef:
             var b = withChar(base)
             b["mode"] = "i2i"
-            b["strength"] = f2(strength)
+            b["strength"] = strengthValue
             if cref {
                 b["cref"] = 1
                 b["cref_mode"] = crefMode
@@ -277,6 +312,9 @@ struct GenSheet: View {
     @State private var useQueued = false
     @ObservedObject private var queue = JobQueue.shared
     @StateObject private var mixStore = MixStore.shared
+    @ObservedObject private var refStore = GenRefStore.shared
+    /// #95 auto-suggest: the character the "use its char ref" hint was dismissed for
+    @State private var suggestDismissed = ""
 
     private var genRows: [Row] { useQueued ? queue.paths.map { Row(path: $0) } : rows }
     @Environment(\.dismiss) private var dismiss
@@ -347,6 +385,7 @@ struct GenSheet: View {
         }
         .task {
             await mixStore.load()
+            await refStore.load()
             var names: [String] = []
             if let c = try? await API.get(CrefsResponse.self, "/crefs") { names += c.chars.map { $0.name } }
             if let g = try? await API.get(GenCharsResponse.self, "/genchars") {
@@ -425,9 +464,7 @@ struct GenSheet: View {
                                 if !t.isEmpty { opts.char = t; opts.charVerbatim = true }
                             }
                         }
-                        if opts.preset == .regen && !opts.char.isEmpty {
-                            Toggle("Keep the same seed", isOn: $opts.sameSeed)
-                        }
+                        refSuggestion
                     }
                 }
 
@@ -444,10 +481,41 @@ struct GenSheet: View {
                     }
                 }
 
+                // #95: seed like the Discord bot (same_seed on / off / random), every mode
+                Section {
+                    Picker("Seed", selection: $opts.seedMode) {
+                        Text("Same").tag("same")
+                        Text("New").tag("new")
+                        Text("Random").tag("random")
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("gen-seed")
+                } header: {
+                    Text("Seed")
+                } footer: {
+                    Text(opts.seedMode == "same" ? "The source image's own seed." :
+                         opts.seedMode == "random" ? "Coin flip per image: its own seed or a fresh one." : "A fresh random seed.")
+                }
+
                 if opts.preset == .i2i || opts.preset == .i2iRef {
-                    Section("i2i strength: " + String(format: "%.2f", opts.strength)) {
-                        Slider(value: $opts.strength, in: 0.05...0.99, step: 0.01)
-                            .accessibilityIdentifier("gen-strength")
+                    Section {
+                        Toggle("Randomize strength", isOn: $opts.randStrength)
+                            .accessibilityIdentifier("gen-randstrength")
+                        if opts.randStrength {
+                            VStack(alignment: .leading) {
+                                Text("From " + String(format: "%.2f", opts.strengthLo)).font(.footnote)
+                                Slider(value: $opts.strengthLo, in: 0.05...0.99, step: 0.01)
+                                Text("To " + String(format: "%.2f", opts.strengthHi)).font(.footnote)
+                                Slider(value: $opts.strengthHi, in: 0.05...0.99, step: 0.01)
+                            }
+                        } else {
+                            Slider(value: $opts.strength, in: 0.05...0.99, step: 0.01)
+                                .accessibilityIdentifier("gen-strength")
+                        }
+                    } header: {
+                        Text("i2i strength: " + opts.strengthValue)
+                    } footer: {
+                        Text(opts.randStrength ? "A new random strength in this range for every image." : "")
                     }
                 }
 
@@ -458,8 +526,10 @@ struct GenSheet: View {
                             Toggle("Use the base image as character reference", isOn: $opts.cref)
                         }
                         if !v3 {
-                            Toggle("Use this image as vibe", isOn: $opts.vibe)
-                            if opts.vibe {
+                            Toggle("Use this image as vibe", isOn: Binding(
+                                get: { opts.vibe && opts.vibePath.isEmpty },
+                                set: { on in opts.vibe = on; if on { opts.vibePath = "" } }))
+                            if opts.vibe || !opts.vibePath.isEmpty {
                                 VStack(alignment: .leading) {
                                     Text("Vibe strength " + String(format: "%.2f", opts.vibeStrength)).font(.footnote)
                                     Slider(value: $opts.vibeStrength, in: 0...1, step: 0.05)
@@ -491,7 +561,42 @@ struct GenSheet: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                if opts.preset == .charRef || (opts.preset == .i2iRef && opts.cref) {
+                // #95: char ref picker with the char gen's ref images (same list as its settings page)
+                if !v3 {
+                    Section {
+                        if !refStore.loaded && refStore.error == nil {
+                            ProgressView()
+                        } else if refStore.refs.isEmpty {
+                            Text(refStore.error ?? "No char ref images").font(.footnote).foregroundColor(.secondary)
+                        } else {
+                            GenRefGrid(items: refStore.refs, picked: $opts.crefPath)
+                        }
+                    } header: {
+                        HStack {
+                            Text("Char ref" + (opts.crefPath.isEmpty ? ": none" : ": " + refName(opts.crefPath)))
+                            Spacer()
+                            if !opts.crefPath.isEmpty { Button("None") { opts.crefPath = "" }.font(.caption) }
+                            Button { Task { await refStore.load(force: true) } } label: { Image(systemName: "arrow.clockwise") }
+                                .font(.caption)
+                        }
+                    } footer: {
+                        Text("Tap a ref to use it on this gen, tap it again for none. v4.5 only.")
+                    }
+                    Section {
+                        if refStore.vibes.isEmpty {
+                            Text("No registered vibes yet (Discord !vibe with an image adds one).")
+                                .font(.footnote).foregroundColor(.secondary)
+                        } else {
+                            GenRefGrid(items: refStore.vibes, picked: Binding(
+                                get: { opts.vibePath },
+                                set: { p in opts.vibePath = p; if !p.isEmpty { opts.vibe = false } }),
+                                       filterPrompt: "Filter vibes")
+                        }
+                    } header: {
+                        Text("Vibe" + (opts.vibePath.isEmpty ? (opts.vibe ? ": this image" : ": none") : ": registered"))
+                    }
+                }
+                if opts.preset == .charRef || (opts.preset == .i2iRef && opts.cref) || !opts.crefPath.isEmpty {
                     Section("Reference settings") {
                         Picker("Mode", selection: $opts.crefMode) {
                             ForEach(GenDefaults.crefModes, id: \.self) { Text($0).tag($0) }
@@ -507,6 +612,27 @@ struct GenSheet: View {
                     }
                 }
             }
+    }
+
+    private func refName(_ path: String) -> String {
+        refStore.refs.first { $0.path == path }?.name ?? "picked"
+    }
+
+    /// #95: typing / picking a character that has char ref images offers its first ref
+    @ViewBuilder private var refSuggestion: some View {
+        let who = (opts.char.isEmpty ? typedChar : opts.char).trimmingCharacters(in: .whitespaces)
+        let hits = v3 ? [] : refStore.refs(for: who)
+        if !hits.isEmpty && opts.crefPath.isEmpty && suggestDismissed != who.lowercased() {
+            HStack(spacing: 8) {
+                GenRefThumb(path: hits[0].path).frame(width: 34)
+                Text("\(hits[0].name) has \(hits.count) char ref\(hits.count == 1 ? "" : "s")").font(.footnote)
+                Spacer()
+                Button("Use") { opts.crefPath = hits[0].path }
+                    .accessibilityIdentifier("gen-ref-suggest-use")
+                Button { suggestDismissed = who.lowercased() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.plain).foregroundColor(.secondary)
+            }
+        }
     }
 
     private func start() {
