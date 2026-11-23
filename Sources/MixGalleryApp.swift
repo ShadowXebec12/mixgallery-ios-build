@@ -110,8 +110,25 @@ extension RootView {
         .padding(.horizontal, 2)
         .background(.bar, ignoresSafeAreaEdges: .bottom)
         .overlay(alignment: .top) { Divider() }
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { TabBarTop.shared.set(g.frame(in: .global).minY) }
+                .onChange(of: g.frame(in: .global).minY) { y in TabBarTop.shared.set(y) }
+        })
+        .onDisappear { TabBarTop.shared.set(.infinity) }     // keyboard up: no bar to stay above
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tabbar")
+    }
+}
+
+/// Where the custom tab bar starts on screen, so the grid's bottom controls can stay above it.
+@MainActor
+final class TabBarTop: ObservableObject {
+    static let shared = TabBarTop()
+    @Published private(set) var top: CGFloat = .infinity
+
+    func set(_ y: CGFloat) {
+        if top != y { top = y }
     }
 }
 

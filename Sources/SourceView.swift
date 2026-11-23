@@ -833,6 +833,8 @@ struct GridScreen: View {
     @ObservedObject private var undo = LabelUndo.shared
     @ObservedObject private var groups = LabelGroups.shared
     @AppStorage("selectionBarStyle") private var barStyle = "pill"
+    @ObservedObject private var tabBarTop = TabBarTop.shared
+    @State private var gridBottom: CGFloat = 0
     @State private var showPresetPicker = false
     @ObservedObject private var retry = LabelRetry.shared
     @ObservedObject private var hiddenCounts = HiddenCounts.shared
@@ -923,6 +925,11 @@ struct GridScreen: View {
                 }
             }
         }
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { gridBottom = g.frame(in: .global).maxY }
+                .onChange(of: g.frame(in: .global).maxY) { y in gridBottom = y }
+        })
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
                 if showCount && model.total > 0 && !selecting {
@@ -935,7 +942,7 @@ struct GridScreen: View {
                 }
                 if selecting { if barStyle == "classic" { batchBar } else { pillBar } }
             }
-            .padding(.bottom, 8)
+            .padding(.bottom, 8 + max(0, gridBottom - tabBarTop.top))   // never under the tab bar
         }
         .overlay(alignment: .bottomLeading) {
             // "Labeled N · Undo" for 10 s after a label change; orange pill while label changes wait to retry
