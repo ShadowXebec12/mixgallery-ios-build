@@ -277,6 +277,11 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     private var chipCache: [String: (labels: [String], chars: [String])] = [:]
     private var chipAsked = Set<String>()
     private var syncObserver: NSObjectProtocol?
+    // char refs of website gens: max 2 thumbs above the stars, the rest behind +N
+    private let refStack = UIStackView()
+    private var refCache: [String: [WebRef]] = [:]
+    private var refTask: Task<Void, Never>?
+    private var refShown: [String] = []
     private let quickKeys = Prefs.viewerQuickTags ? Prefs.quickTagKeys : []
     private let labelButtons = Prefs.viewerQuickTags ? Prefs.labelButtons : []
 
@@ -461,6 +466,17 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             starStack.bottomAnchor.constraint(equalTo: quickFlow.topAnchor, constant: -4),
         ])
 
+        refStack.axis = .horizontal
+        refStack.spacing = 4
+        refStack.alignment = .center
+        refStack.accessibilityIdentifier = "viewer-refs"
+        refStack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(refStack)
+        NSLayoutConstraint.activate([
+            refStack.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -8),
+            refStack.bottomAnchor.constraint(equalTo: starStack.topAnchor, constant: -4),
+        ])
+
         // toast
         toastLabel.textColor = .white
         toastLabel.backgroundColor = UIColor(white: 0.1, alpha: 0.92)
@@ -482,7 +498,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
 
         installGestures()
         chrome = [close, labelAddButton, nameLabel, selectButton, playButton, favButton, moreButton, selLabel,
-                  film, starStack, chipFlow, labelFlow, quickFlow, clearSelButton, infoButton]
+                  film, starStack, refStack, chipFlow, labelFlow, quickFlow, clearSelButton, infoButton]
 
         statusObserver = NotificationCenter.default.addObserver(forName: .genStatus, object: nil, queue: .main) { [weak self] n in
             if let t = n.userInfo?["text"] as? String { self?.toast(t) }
@@ -584,7 +600,96 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         if metaPath != r.p {
             metaPath = r.p
             loadMeta()
+            loadRefs()
         }
+    }
+
+    // MARK: char refs of website gens
+
+    private func loadRefs() {
+        refTask?.cancel()
+        guard let r = currentRow else { return }
+        renderRefs()
+        if refCache[r.p] != nil { return }
+        let p = r.p, h = r.h ?? ""
+        refTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled,
+                  let info = try? await API.get(WebRefInfo.self, "/web_ref_info", ["p": p, "h": h]),
+                  !Task.isCancelled, let self = self else { return }
+            if self.refCache.count > 300 { self.refCache = [:] }
+            self.refCache[p] = info.refs
+            if self.currentRow?.p == p { self.renderMeta() }
+        }
+    }
+
+    private func renderRefs() {
+        let refs = currentRow.flatMap { refCache[$0.p] } ?? []
+        let key = refs.map(\.hash)
+        if key == refShown { return }
+        refShown = key
+        for v in refStack.arrangedSubviews { v.removeFromSuperview() }
+        for ref in refs.prefix(2) { refStack.addArrangedSubview(refThumb(ref)) }
+        if refs.count > 2 {
+            let more = UIButton(type: .system)
+            more.setTitle("+\(refs.count - 2)", for: .normal)
+            more.tintColor = .white
+            more.backgroundColor = UIColor(white: 0.2, alpha: 0.9)
+            more.layer.cornerRadius = 6
+            more.accessibilityIdentifier = "viewer-ref-more"
+            more.widthAnchor.constraint(equalToConstant: 32).isActive = true
+            more.heightAnchor.constraint(equalToConstant: 52).isActive = true
+            more.menu = UIMenu(children: refs.dropFirst(2).map { ref in
+                UIAction(title: "Ref \(ref.id) (\(ref.count))") { [weak self] _ in self?.showRefGroup(ref.id) }
+            })
+            more.showsMenuAsPrimaryAction = true
+            refStack.addArrangedSubview(more)
+        }
+    }
+
+    private func refThumb(_ ref: WebRef) -> UIButton {
+        let b = UIButton(type: .custom)
+        b.imageView?.contentMode = .scaleAspectFill
+        b.contentHorizontalAlignment = .fill
+        b.contentVerticalAlignment = .fill
+        b.clipsToBounds = true
+        b.layer.cornerRadius = 6
+        b.layer.borderWidth = 1
+        b.layer.borderColor = UIColor(white: 1, alpha: 0.55).cgColor
+        b.backgroundColor = UIColor(white: 0.25, alpha: 0.9)
+        b.accessibilityIdentifier = "viewer-ref-" + ref.id
+        b.accessibilityLabel = "Char ref " + ref.char
+        b.widthAnchor.constraint(equalToConstant: 40).isActive = true
+        b.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        guard !ref.path.isEmpty else {
+            b.isEnabled = false      // this ref has no file on the PC
+            return b
+        }
+        if let u = API.url("/web_ref_thumb", ["h": ref.hash]) {
+            ImageLoader.shared.load(u) { [weak b] i in b?.setImage(i, for: .normal) }
+        }
+        b.addAction(UIAction { [weak self] _ in
+            self?.openRefRows([Row(path: ref.path)], 0)
+        }, for: .touchUpInside)
+        return b
+    }
+
+    private func showRefGroup(_ id: String) {
+        let sheet = RefGroupSheet(groupID: id) { [weak self] rows, i in self?.openRefRows(rows, i) }
+        presentSheet(UIHostingController(rootView: sheet), large: true)
+    }
+
+    private func openRefRows(_ newRows: [Row], _ i: Int) {
+        if playing { setPlaying(false) }
+        let vc = ViewerVC()
+        vc.rows = newRows
+        vc.index = i
+        vc.onClose = { [weak vc] in vc?.dismiss(animated: true) }
+        vc.onFilter = { [weak self] f in
+            self?.dismiss(animated: true) { self?.onFilter?(f) }
+        }
+        vc.modalPresentationStyle = .fullScreen
+        (presentedViewController ?? self).present(vc, animated: true)
     }
 
     // MARK: auto-hide (controls fade out after a while, like a photo viewer)
@@ -888,6 +993,12 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             }, menu: menu))
         }
         if !m.fz.isEmpty { chip("Prompt " + m.fz + " ›", "viewer-chip-prompt", .prompt(m.fz), on: true) }
+        let webRefs = refCache[r.p] ?? []
+        for ref in webRefs.prefix(2) {
+            chips.append(FlowView.Item(title: "Ref " + ref.id + " ›", id: "viewer-chip-ref-" + ref.id,
+                                       tint: UIColor.systemTeal, bg: UIColor.systemTeal.withAlphaComponent(0.55),
+                                       action: { [weak self] in self?.showRefGroup(ref.id) }))
+        }
         let catalog = LabelCatalog.shared
         if (Prefs.chipPose || allLabels) && catalogReady {
             // label_groups.txt order: Pose, Secondary pose, Framing, Model, Request type, Cross model gen
@@ -909,6 +1020,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         }
         chipFlow.set(chips)
         chipFlow.isHidden = chips.isEmpty
+        renderRefs()
 
         let shorts = Self.shortLabels(labelButtons)
         labelFlow.set(labelButtons.map { l in
