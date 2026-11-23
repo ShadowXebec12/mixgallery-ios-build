@@ -8,6 +8,13 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-23 - char ref thumbs, Ref groups, selection bar above tabs (branch fix/93-96, IPA 7e5ac80, CI run 45258573610, NOT phone-tested; old IPA `past versions\MixGallery 0.9 2d7a44a.ipa`)
+Plain summary:
+- Website gens show up to 2 char ref thumbs above the stars, with the rest behind +N. Tap opens the ref. `Ref R...` chips open every gen with that ref + character, with All / Only this ref / + other ref filters.
+- The selection bar now measures the tab bar's position and stays above it.
+Details: `Sources\RefGroups.swift`, `Sources\ViewerVC.swift`, `Sources\SourceView.swift`, `Sources\MixGalleryApp.swift`. Server routes: see FABLE_HANDOFF 2026-11-23.
+Verified: CI compile and live routes. NOT checked on a phone. Older gens need the separate screenshot ref matching (not started).
+
 ## 2026-11-22 - #99 stars in every grid, #97 Chars filter never empty in pose drawer (branch fix/93-96, app + IPA 2d7a44a, CI run 45056627337, gallery 41657ec LIVE, build only, NOT phone-tested; includes last 2 labels above Pinned; old IPA `past versions\MixGallery 0.9 e365446.ipa`; Immich IPA on hold by request)
 Plain summary:
 - #99: grids only drew stars in Unlabeled albums, now every grid does (above the label caption). The server also finds a rating saved in an XMP sidecar on another hardlink of the same file (NTFS file id).
