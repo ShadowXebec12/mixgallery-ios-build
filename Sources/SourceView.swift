@@ -833,8 +833,7 @@ struct GridScreen: View {
     @ObservedObject private var undo = LabelUndo.shared
     @ObservedObject private var groups = LabelGroups.shared
     @AppStorage("selectionBarStyle") private var barStyle = "pill"
-    @ObservedObject private var tabBarTop = TabBarTop.shared
-    @State private var gridBottom: CGFloat = 0
+    @Environment(\.tabTag) private var tabTag
     @State private var showPresetPicker = false
     @ObservedObject private var retry = LabelRetry.shared
     @ObservedObject private var hiddenCounts = HiddenCounts.shared
@@ -925,11 +924,6 @@ struct GridScreen: View {
                 }
             }
         }
-        .background(GeometryReader { g in
-            Color.clear
-                .onAppear { gridBottom = g.frame(in: .global).maxY }
-                .onChange(of: g.frame(in: .global).maxY) { y in gridBottom = y }
-        })
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
                 if showCount && model.total > 0 && !selecting {
@@ -942,7 +936,7 @@ struct GridScreen: View {
                 }
                 if selecting { if barStyle == "classic" { batchBar } else { pillBar } }
             }
-            .padding(.bottom, 8 + max(0, gridBottom - tabBarTop.top))   // never under the tab bar
+            .padding(.bottom, 8)
         }
         .overlay(alignment: .bottomLeading) {
             // "Labeled N · Undo" for 10 s after a label change; orange pill while label changes wait to retry
@@ -1023,7 +1017,10 @@ struct GridScreen: View {
             captionTick += 1
         }
         // the shared version flag follows the view on screen (fetches no longer set it)
-        .onAppear { API.v5 = source.v5 == true }
+        .onAppear {
+            API.v5 = source.v5 == true
+            if tabTag >= 0 { TabGridVersion.byTab[tabTag] = API.v5 }   // restored on a switch back to this tab
+        }
         .onChange(of: selecting) { on in if !on { selected = []; hadSelection = false } }
         // #79: once a selection is cleared (after labeling, Clear, the X) the "0 selected" bar is
         // pointless, so select mode ends; opening select mode with nothing picked keeps it

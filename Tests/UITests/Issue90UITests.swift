@@ -147,6 +147,29 @@ final class Issue90UITests: XCTestCase {
         app.buttons["No groups"].tap()
     }
 
+    /// The selection pill sits fully above the tab bar (it went under the bar after #90), and a
+    /// grid cell at the bottom is not hidden under it either.
+    func test90h_SelectionBarAboveTabBar() {
+        launch()
+        searchTab()
+        let field = el("search-field")
+        field.tap()
+        field.typeText("yae")
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "yae miko")).firstMatch
+        need(row, "character suggestion")
+        row.tap()
+        need(grid.cells.firstMatch, "results")
+        el("toolbar-select").tap()
+        grid.cells.element(boundBy: 0).tap()
+        need(el("batch-bar"), "selection bar")
+        need(el("tabbar"), "tab bar")
+        let bar = el("batch-bar").frame, tabs = el("tabbar").frame
+        shot("h selection bar vs tab bar")
+        XCTAssertLessThanOrEqual(bar.maxY, tabs.minY + 0.5, "selection bar bottom \(bar.maxY) is under the tab bar top \(tabs.minY)")
+        XCTAssertLessThanOrEqual(grid.frame.maxY, tabs.minY + 0.5, "grid bottom \(grid.frame.maxY) runs under the tab bar top \(tabs.minY)")
+        el("pill-exit").tap()
+    }
+
     /// Six tabs fit in the bar; Mixes opens the mix cards.
     func test90e_SixTabs() {
         launch()

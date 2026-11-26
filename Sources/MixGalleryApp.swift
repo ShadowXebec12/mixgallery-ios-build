@@ -44,22 +44,33 @@ struct RootView: View {
     static let barHeight: CGFloat = 46
 
     var body: some View {
-        ZStack {
-            ForEach(Self.tabs) { t in
-                if visited.contains(t.tag) || router.tab == t.tag {
-                    let on = router.tab == t.tag
-                    tabView(t.tag)
-                        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: keyboard ? 0 : Self.barHeight) }
-                        .opacity(on ? 1 : 0)
-                        .allowsHitTesting(on)
-                        .accessibilityHidden(!on)
-                        .zIndex(on ? 1 : 0)
+        // The tabs end where the bar starts (like the system TabView did): the bar is laid out under
+        // them, not drawn over them, so no grid / selection bar / pill can sit under it. (#90 drew it
+        // as an overlay with a safe-area spacer, which the UIKit grid ignored: the pill went under the bar.)
+        VStack(spacing: 0) {
+            ZStack {
+                ForEach(Self.tabs) { t in
+                    if visited.contains(t.tag) || router.tab == t.tag {
+                        let on = router.tab == t.tag
+                        tabView(t.tag)
+                            .environment(\.tabTag, t.tag)
+                            .opacity(on ? 1 : 0)
+                            .allowsHitTesting(on)
+                            .accessibilityHidden(!on)
+                            .zIndex(on ? 1 : 0)
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !keyboard { tabBar }
         }
-        .overlay(alignment: .bottom) { if !keyboard { tabBar } }
         .onAppear { visited.insert(router.tab) }
-        .onChange(of: router.tab) { t in visited.insert(t) }
+        .onChange(of: router.tab) { t in
+            visited.insert(t)
+            // hidden tabs stay mounted, so a grid's onAppear no longer runs on a tab switch: put back
+            // the version flag of the grid last shown in the tab you switch to
+            if let v = TabGridVersion.byTab[t] { API.v5 = v }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
         .onOpenURL { router.handle($0) }
@@ -110,26 +121,26 @@ extension RootView {
         .padding(.horizontal, 2)
         .background(.bar, ignoresSafeAreaEdges: .bottom)
         .overlay(alignment: .top) { Divider() }
-        .background(GeometryReader { g in
-            Color.clear
-                .onAppear { TabBarTop.shared.set(g.frame(in: .global).minY) }
-                .onChange(of: g.frame(in: .global).minY) { y in TabBarTop.shared.set(y) }
-        })
-        .onDisappear { TabBarTop.shared.set(.infinity) }     // keyboard up: no bar to stay above
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tabbar")
     }
 }
 
-/// Where the custom tab bar starts on screen, so the grid's bottom controls can stay above it.
-@MainActor
-final class TabBarTop: ObservableObject {
-    static let shared = TabBarTop()
-    @Published private(set) var top: CGFloat = .infinity
+/// Which bottom tab a view lives in (-1 = not in a tab, e.g. a sheet)
+private struct TabTagKey: EnvironmentKey {
+    static let defaultValue = -1
+}
 
-    func set(_ y: CGFloat) {
-        if top != y { top = y }
+extension EnvironmentValues {
+    var tabTag: Int {
+        get { self[TabTagKey.self] }
+        set { self[TabTagKey.self] = newValue }
     }
+}
+
+/// The V5 flag of the grid last shown in each tab (API.v5 follows the grid on screen)
+enum TabGridVersion {
+    static var byTab: [Int: Bool] = [:]
 }
 
 /// #90: the mix cards on their own tab (still also in the Albums sidebar)
