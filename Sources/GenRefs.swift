@@ -64,16 +64,19 @@ struct GenRefThumb: View {
     @State private var img: UIImage?
 
     var body: some View {
-        ZStack {
-            Color.white.opacity(0.08)
-            if let img = img {
-                Image(uiImage: img).resizable().scaledToFill()
-            } else {
-                Image(systemName: "person.crop.square").foregroundColor(.secondary)
+        // #100: the fill image sits in an overlay of a fixed 3:4 tile and is clipped there. In a ZStack
+        // the scaledToFill image set the tile's size, so wide refs spilled over their neighbours.
+        Color.white.opacity(0.08)
+            .aspectRatio(3.0 / 4.0, contentMode: .fit)
+            .overlay {
+                if let img = img {
+                    Image(uiImage: img).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "person.crop.square").foregroundColor(.secondary)
+                }
             }
-        }
-        .aspectRatio(3.0 / 4.0, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
             .stroke(selected ? Color.accentColor : .clear, lineWidth: 3))
         .onAppear { load() }
@@ -86,12 +89,14 @@ struct GenRefThumb: View {
 }
 
 /// Thumbnail grid of refs: tap picks, tap the picked one again clears. Filter by character.
+/// #100: hold a ref = copy it to the PC clipboard, or copy + paste + Alt+C there.
 struct GenRefGrid: View {
     let items: [GenRef]
     @Binding var picked: String
     var filterPrompt = "Filter by character"
     @State private var query = ""
     @State private var showAll = false
+    @State private var status = ""
     private let cols = [GridItem(.adaptive(minimum: 64), spacing: 6)]
 
     private var shown: [GenRef] {
@@ -120,10 +125,32 @@ struct GenRefGrid: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("genref-" + r.name)
+                    .contextMenu {
+                        Button { pc(r, keys: nil) } label: { Label("Copy to PC clip", systemImage: "desktopcomputer") }
+                        Button { pc(r, keys: "c") } label: { Label("Copy to PC + paste + Alt+C", systemImage: "keyboard") }
+                    }
                 }
             }
             if !showAll && query.isEmpty && items.count > 24 {
                 Button("Show all \(items.count)") { showAll = true }.font(.footnote)
+            }
+            if !status.isEmpty {
+                Text(status).font(.caption).foregroundColor(.secondary).accessibilityIdentifier("genref-status")
+            }
+        }
+    }
+
+    /// Same route as the viewer's Copy to PC menu (keys "c" = paste, then Alt+C on the PC)
+    private func pc(_ r: GenRef, keys: String?) {
+        status = "Sending \(r.name) to the PC..."
+        Task { @MainActor in
+            do {
+                var body: [String: Any] = ["path": r.path]
+                if let k = keys { body["keys"] = k }
+                try await API.postJSON("/copyimage", body)
+                status = keys == nil ? "\(r.name): copied on the PC" : "\(r.name): copied, pasted + Alt+C on the PC"
+            } catch {
+                status = "Copy to PC failed: " + error.localizedDescription
             }
         }
     }

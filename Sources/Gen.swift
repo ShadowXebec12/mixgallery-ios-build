@@ -343,12 +343,14 @@ struct GenSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("Tab", selection: $tab) {
-                    ForEach(["Basic", "UC / Negs", "Template", "Cards", "Count"], id: \.self) { Text($0).tag($0) }
+                    // #100: char refs + vibes have their own tab (v4.5 / v5 only, V3 has none)
+                    ForEach((v3 ? ["Basic"] : ["Basic", "Refs"]) + ["UC / Negs", "Template", "Cards", "Count"], id: \.self) { Text($0).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .accessibilityIdentifier("gen-tabs")
                 switch tab {
+                case "Refs": refsForm
                 case "UC / Negs": GenUCTab()
                 case "Template": GenTemplateTab()
                 case "Cards": GenCardsTab()
@@ -561,57 +563,88 @@ struct GenSheet: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                // #95: char ref picker with the char gen's ref images (same list as its settings page)
+                // #100: the ref / vibe pickers moved to the Refs tab; here only what is picked
                 if !v3 {
                     Section {
-                        if !refStore.loaded && refStore.error == nil {
-                            ProgressView()
-                        } else if refStore.refs.isEmpty {
-                            Text(refStore.error ?? "No char ref images").font(.footnote).foregroundColor(.secondary)
-                        } else {
-                            GenRefGrid(items: refStore.refs, picked: $opts.crefPath)
-                        }
-                    } header: {
                         HStack {
-                            Text("Char ref" + (opts.crefPath.isEmpty ? ": none" : ": " + refName(opts.crefPath)))
+                            Text("Char ref: " + (opts.crefPath.isEmpty ? "none" : refName(opts.crefPath)))
+                                .foregroundColor(opts.crefPath.isEmpty ? .secondary : .primary)
                             Spacer()
-                            if !opts.crefPath.isEmpty { Button("None") { opts.crefPath = "" }.font(.caption) }
-                            Button { Task { await refStore.load(force: true) } } label: { Image(systemName: "arrow.clockwise") }
-                                .font(.caption)
+                            if !opts.crefPath.isEmpty { Button("None") { opts.crefPath = "" } }
+                            Button("Pick...") { tab = "Refs" }
+                                .accessibilityIdentifier("gen-open-refs")
                         }
-                    } footer: {
-                        Text("Tap a ref to use it on this gen, tap it again for none. v4.5 only.")
-                    }
-                    Section {
-                        if refStore.vibes.isEmpty {
-                            Text("No registered vibes yet (Discord !vibe with an image adds one).")
-                                .font(.footnote).foregroundColor(.secondary)
-                        } else {
-                            GenRefGrid(items: refStore.vibes, picked: Binding(
-                                get: { opts.vibePath },
-                                set: { p in opts.vibePath = p; if !p.isEmpty { opts.vibe = false } }),
-                                       filterPrompt: "Filter vibes")
+                        .buttonStyle(.borderless)
+                        HStack {
+                            Text("Vibe: " + (opts.vibePath.isEmpty ? (opts.vibe ? "this image" : "none") : "registered"))
+                                .foregroundColor(opts.vibePath.isEmpty && !opts.vibe ? .secondary : .primary)
+                            Spacer()
+                            if !opts.vibePath.isEmpty { Button("None") { opts.vibePath = "" } }
                         }
+                        .buttonStyle(.borderless)
                     } header: {
-                        Text("Vibe" + (opts.vibePath.isEmpty ? (opts.vibe ? ": this image" : ": none") : ": registered"))
+                        Text("Char ref and vibe (Refs tab)")
                     }
                 }
                 if opts.preset == .charRef || (opts.preset == .i2iRef && opts.cref) || !opts.crefPath.isEmpty {
-                    Section("Reference settings") {
-                        Picker("Mode", selection: $opts.crefMode) {
-                            ForEach(GenDefaults.crefModes, id: \.self) { Text($0).tag($0) }
-                        }
-                        VStack(alignment: .leading) {
-                            Text("Strength " + String(format: "%.2f", opts.crefStrength)).font(.footnote)
-                            Slider(value: $opts.crefStrength, in: 0...1, step: 0.05)
-                        }
-                        VStack(alignment: .leading) {
-                            Text("Fidelity " + String(format: "%.2f", opts.crefFidelity)).font(.footnote)
-                            Slider(value: $opts.crefFidelity, in: 0...1, step: 0.05)
-                        }
-                    }
+                    refSettings
                 }
             }
+    }
+
+    /// #100: the Refs tab, the char gen's ref images and the registered vibes (was at the end of Basic)
+    private var refsForm: some View {
+        Form {
+            Section {
+                if !refStore.loaded && refStore.error == nil {
+                    ProgressView()
+                } else if refStore.refs.isEmpty {
+                    Text(refStore.error ?? "No char ref images").font(.footnote).foregroundColor(.secondary)
+                } else {
+                    GenRefGrid(items: refStore.refs, picked: $opts.crefPath)
+                }
+            } header: {
+                HStack {
+                    Text("Char ref" + (opts.crefPath.isEmpty ? ": none" : ": " + refName(opts.crefPath)))
+                    Spacer()
+                    if !opts.crefPath.isEmpty { Button("None") { opts.crefPath = "" }.font(.caption) }
+                    Button { Task { await refStore.load(force: true) } } label: { Image(systemName: "arrow.clockwise") }
+                        .font(.caption)
+                }
+            } footer: {
+                Text("Tap a ref to use it on this gen, tap it again for none. Hold a ref to send it to the PC. v4.5 only.")
+            }
+            if !opts.crefPath.isEmpty { refSettings }
+            Section {
+                if refStore.vibes.isEmpty {
+                    Text("No registered vibes yet (Discord !vibe with an image adds one).")
+                        .font(.footnote).foregroundColor(.secondary)
+                } else {
+                    GenRefGrid(items: refStore.vibes, picked: Binding(
+                        get: { opts.vibePath },
+                        set: { p in opts.vibePath = p; if !p.isEmpty { opts.vibe = false } }),
+                               filterPrompt: "Filter vibes")
+                }
+            } header: {
+                Text("Vibe" + (opts.vibePath.isEmpty ? (opts.vibe ? ": this image" : ": none") : ": registered"))
+            }
+        }
+    }
+
+    private var refSettings: some View {
+        Section("Reference settings") {
+            Picker("Mode", selection: $opts.crefMode) {
+                ForEach(GenDefaults.crefModes, id: \.self) { Text($0).tag($0) }
+            }
+            VStack(alignment: .leading) {
+                Text("Strength " + String(format: "%.2f", opts.crefStrength)).font(.footnote)
+                Slider(value: $opts.crefStrength, in: 0...1, step: 0.05)
+            }
+            VStack(alignment: .leading) {
+                Text("Fidelity " + String(format: "%.2f", opts.crefFidelity)).font(.footnote)
+                Slider(value: $opts.crefFidelity, in: 0...1, step: 0.05)
+            }
+        }
     }
 
     private func refName(_ path: String) -> String {
