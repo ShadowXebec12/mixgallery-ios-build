@@ -7,6 +7,7 @@ private struct PromptBlock: Identifiable {
     let title: String
     var text: String
     var sub: String? = nil
+    var perLine = false     // Male: one Copy per subgroup line
 }
 
 struct PromptSheet: View {
@@ -52,6 +53,15 @@ struct PromptSheet: View {
                     }
                     ForEach(blocks(info)) { b in
                         Section(b.title) {
+                            if b.perLine {
+                                ForEach(Array(b.text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.enumerated()), id: \.offset) { _, line in
+                                    HStack(alignment: .top) {
+                                        SelectableText(text: line)
+                                        Spacer()
+                                        Button("Copy") { Clip.copy(line) }.buttonStyle(.borderless)
+                                    }
+                                }
+                            } else {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     Spacer()
@@ -61,6 +71,7 @@ struct PromptSheet: View {
                                 if let s = b.sub, !s.isEmpty {
                                     Text(s).font(.caption2).foregroundColor(.secondary)
                                 }
+                            }
                             }
                         }
                     }
@@ -119,7 +130,7 @@ struct PromptSheet: View {
             let title = OrderList.promptSections.name(key)
             guard let v = secs[key] else { continue }
             let (text, sub) = render(v)
-            if !text.isEmpty { out.append(PromptBlock(title: title, text: text, sub: sub)) }
+            if !text.isEmpty { out.append(PromptBlock(title: title, text: text, sub: sub, perLine: key == "male")) }
         }
 
         // character boxes: one block per box, with its gender
