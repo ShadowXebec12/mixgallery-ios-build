@@ -8,6 +8,9 @@ Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
 
 
+## 2026-11-26 - Prompt sheet Male: one Copy per subgroup line (branch fix/93-96, IPA 44d2858, CI run 45852322398, NOT phone-tested; old IPA `past versions\MixGallery 0.9 7e5ac80.ipa`)
+- PromptSheet.swift: the Male section shows each line (subgroup) with its own Copy. Server (gallery LIVE 8899) now sends one male section: male char boxes + base male tags, one line per subgroup. Girl box tags go into body/clothes/face/etc, one block per box.
+
 ## 2026-11-23 - char ref thumbs, Ref groups, selection bar above tabs (branch fix/93-96, IPA 7e5ac80, CI run 45258573610, NOT phone-tested; old IPA `past versions\MixGallery 0.9 2d7a44a.ipa`)
 Plain summary:
 - Website gens show up to 2 char ref thumbs above the stars, with the rest behind +N. Tap opens the ref. `Ref R...` chips open every gen with that ref + character, with All / Only this ref / + other ref filters.
