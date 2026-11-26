@@ -105,6 +105,20 @@ final class MixCardsStore: ObservableObject {
         }
     }
 
+    /// #101: the last list of each version is kept on disk, so the cards show at once on the next
+    /// open while the fresh list loads (then it replaces them)
+    private static func diskFile(_ version: String) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("mixcards_" + version + ".json")
+    }
+
+    private static func decode(_ data: Data) async throws -> MixCardsFile {
+        // several MB of JSON: decode off the main thread
+        try await Task.detached(priority: .userInitiated) {
+            try JSONDecoder().decode(MixCardsFile.self, from: data)
+        }.value
+    }
+
     func load(_ version: String) async {
         want = version
         if let hit = cache[version] {
@@ -113,21 +127,29 @@ final class MixCardsStore: ObservableObject {
             return
         }
         guard let u = API.url(Self.file(version)) else { error = "Set the server address in Settings"; return }
-        loading = true
         error = nil
+        let disk = Self.diskFile(version)
+        var shownOld = false
+        if let old = try? Data(contentsOf: disk), let parsed = try? await Self.decode(old) {
+            guard want == version else { return }
+            mixes = parsed.mixes
+            families = parsed.families ?? []
+            shownOld = true
+        }
+        loading = !shownOld
         defer { loading = false }
         do {
-            let (data, _) = try await URLSession.shared.data(from: u)
-            // several MB of JSON: decode off the main thread
-            let parsed = try await Task.detached(priority: .userInitiated) {
-                try JSONDecoder().decode(MixCardsFile.self, from: data)
-            }.value
+            let (data, resp) = try await URLSession.shared.data(from: u)
+            if let h = resp as? HTTPURLResponse, h.statusCode != 200 { throw URLError(.badServerResponse) }
+            let parsed = try await Self.decode(data)
             guard want == version else { return }   // picker moved on: don't show this version's mixes
             cache = [version: parsed]      // keep only the version on screen in memory
             mixes = parsed.mixes
             families = parsed.families ?? []
+            try? data.write(to: disk, options: .atomic)
         } catch {
             guard want == version else { return }
+            if shownOld { return }         // keep the saved list on screen
             self.error = error.localizedDescription
             mixes = []
             families = []
@@ -360,8 +382,10 @@ struct MixCardsScreen: View {
             family = ""
             selected = []
             store.resetCovers()
-            await store.load(version)
-            await store.loadExtras(version)
+            // #101: the card list and the cover order load side by side (covers waited for the list)
+            async let list: Void = store.load(version)
+            async let extras: Void = store.loadExtras(version)
+            _ = await (list, extras)
             await ratings.refresh()
             await catalog.load(v3: false)
             await groups.loadFile()
