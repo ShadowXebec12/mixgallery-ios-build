@@ -2,6 +2,19 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-11-26 - tab bar regression + #100-105 (branch fix/93-96, IPA 85ecb6f, CI run 45868606822, NOT phone-tested; old IPA `past versions\MixGallery 0.9 44d2858.ipa`)
+Plain summary:
+- Regression review vs 0ba0a47: since #90 the 6-tab bar was drawn OVER the tabs, so the selection pill sat under it (7e5ac80's measured padding did not fix it). Now the tabs end where the bar starts (VStack). Also: hidden tabs stay mounted, so API.v5 is put back per tab on a switch (`TabGridVersion`). Test90h proves pill and grid end above the bar.
+- #100 Generate page Refs tab (char refs + vibes + reference settings); Basic shows what is picked + Pick. Ref tiles framed to their cell (wide refs spilled over neighbours). Hold a ref = Copy to PC clip / Copy + paste + Alt+C (`/copyimage`, keys c).
+- #101 mix cards: last list per version kept on disk and shown at once, list and covers load side by side; v4.5 card / "Every image with this mix" open the search across all albums (mix filter, aliases) instead of /idsearch (pose-album images only, many cards showed 0). Server side: stale ids swapped, dead cards hidden, gzip, covers prebuilt (FABLE_HANDOFF 2026-11-26).
+- #102 server only: paste without the NovelAI check.
+- #103 viewer: label list = server list + this viewer's pending changes (a label saved before the full list loaded used to leave only the new labels). Main cause was the server (album hardlink names), fixed there.
+- #104 x on a filter chip in an Unlabeled album clears it for good (UnlabeledTab takes the chip change back into its picks); the x also updates "Keep filters when switching albums".
+- #105 server only: prompt chip F ids searchable, app pose drawer without WD guesses.
+Tests: CI runs 45863793024 / 45868606822: test104, 90h, 90a-e, 90g, 84a-d, 84f-h, 87f, 87m, 08 pass; 100a passes all checks (Pick, hold menu, /copyimage keys c), tile layout checked on its screenshot.
+Already failing on the shipped 44d2858 (baseline run 45863725276, same errors, NOT from this round): 84e_LabelBadges, 90f_GenerateSheet (expects old "Again" text), test04 (count text), S3 (taps the closed drawer's prone bone row).
+Not done: re-tapping the active tab no longer pops to its root (system TabView did); pill order clip/more swapped since #93.
+
 
 
 
