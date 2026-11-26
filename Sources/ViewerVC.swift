@@ -808,6 +808,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                 var m = self.meta(for: r)
                 m.labels = m.labels.filter { !removes.contains($0) } + adds.filter { !m.labels.contains($0) }
                 self.store(r.p, m)
+                self.noteLabelDelta(r.p, adds: adds, removes: removes)
             }
             RecentLabels.push(adds)
             self.renderMeta()
@@ -946,12 +947,36 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     private func applySync(_ changes: [String: [String: [String]]]) {
         var hit = false
         for r in rows {
-            guard let all = LabelSync.match(r.n, changes)?["l"] else { continue }
+            guard let synced = LabelSync.match(r.n, changes)?["l"] else { continue }
+            let all = withLabelDelta(r.p, synced)
             if var m = metaCache[r.p] { m.labels = all; metaCache[r.p] = m }
             chipCache[r.p] = (all, chipCache[r.p]?.chars ?? [])
             if r.p == currentRow?.p { hit = true }
         }
         if hit { renderMeta() }
+    }
+
+    /// #103: label changes made in this viewer, per image, until the server's list shows them.
+    private var labelDelta: [String: (adds: Set<String>, removes: Set<String>)] = [:]
+
+    private func noteLabelDelta(_ p: String, adds: [String], removes: [String]) {
+        guard !adds.isEmpty || !removes.isEmpty else { return }
+        if labelDelta.count > 300 { labelDelta.removeAll() }
+        var d = labelDelta[p] ?? (adds: Set<String>(), removes: Set<String>())
+        for l in adds { d.adds.insert(l); d.removes.remove(l) }
+        for l in removes { d.removes.insert(l); d.adds.remove(l) }
+        labelDelta[p] = d
+    }
+
+    /// The server's labels with this viewer's pending changes applied; a change the server already
+    /// shows is forgotten.
+    private func withLabelDelta(_ p: String, _ server: [String]) -> [String] {
+        guard let d = labelDelta[p] else { return server }
+        if d.adds.isSubset(of: Set(server)) && d.removes.isDisjoint(with: server) {
+            labelDelta[p] = nil
+            return server
+        }
+        return server.filter { !d.removes.contains($0) } + d.adds.sorted().filter { !server.contains($0) }
     }
 
     private func store(_ p: String, _ m: Meta) {
@@ -1093,10 +1118,15 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                 }
                 if m.fz.isEmpty, let f = (d["fz"] as? String) ?? (d["pid3"] as? String) { m.fz = f }
             }
-            // a button tapped while this was loading already changed the stored copy: keep that part
+            // a button tapped while this was loading already changed the stored copy: keep that part.
+            // #103: labels = the server's full list plus this viewer's own changes on top; the stored
+            // copy could hold only the labels just added (it was made before the full list arrived)
+            let serverLabels = (labelsAny as? [String: Any])?["labels"] as? [String]
             if let now = self.metaCache[p] {
                 m.quick = now.quick
-                m.labels = now.labels
+                m.labels = serverLabels.map { self.withLabelDelta(p, $0) } ?? now.labels
+            } else if let s = serverLabels {
+                m.labels = self.withLabelDelta(p, s)
             }
             m.loaded = true
             self.store(p, m)
@@ -1131,7 +1161,8 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             do {
                 let d = try await API.postJSON("/label", ["path": r.p, "label": label, "op": on ? "add" : "remove"])
                 var m = self.meta(for: r)
-                if let now = d["labels"] as? [String] { m.labels = now }
+                self.noteLabelDelta(r.p, adds: on ? [label] : [], removes: on ? [] : [label])
+                if let now = d["labels"] as? [String] { m.labels = self.withLabelDelta(r.p, now) }
                 else if on { m.labels.append(label) }
                 else { m.labels.removeAll { $0 == label } }
                 self.store(r.p, m)
