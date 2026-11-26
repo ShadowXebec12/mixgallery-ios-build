@@ -70,6 +70,15 @@ final class MixCardsStore: ObservableObject {
 
     func resetCovers() { coversReady = false }
 
+    /// #101: every v4.5 image with this mix id: the search index across all albums (the mix chip's
+    /// Everywhere view), which also takes the ids a stale card's images carry now. /idsearch read only
+    /// hash_db's pose-album images, so many cards opened with 0 images.
+    static func everyImage(_ id: String) -> Source {
+        var f = FilterState()
+        f.mixes = [id]
+        return Source(kind: .global, name: "", filter: f)
+    }
+
     func loadExtras(_ version: String) async {
         if let c = try? await API.get([String: [Int]].self, "/mix_covers", ["v": version]) { covers = c }
         coversReady = true
@@ -679,14 +688,14 @@ struct MixPager: View {
         _index = State(initialValue: min(max(0, start), max(0, mixes.count - 1)))
     }
 
-    /// v4.5 cards: every image of the mix (/idsearch mix:<id>). V3 and V5 ids are not in that
-    /// index (it answered 0 images, the empty V5 cards), so those show the card's sample images,
-    /// the same set the web gallery opens.
+    /// v4.5 cards: every image of the mix. V3 and V5 ids are not in that index (it answered 0
+    /// images, the empty V5 cards), so those show the card's sample images, the same set the web
+    /// gallery opens.
     private func source(_ m: MixCard) -> Source {
         let imgs = MixCardsStore.shared.ordered(m)       // bad / average folders last (#86)
         if isV5 { return Source(kind: .paths, name: "#\(m.rank) samples", v3: true, v5: true, paths: imgs) }
         return m.id.isEmpty || isV3 ? Source(kind: .paths, name: "#\(m.rank) samples", v3: isV3, paths: imgs)
-                                    : Source(kind: .mix, name: m.id, v3: isV3)
+                                    : MixCardsStore.everyImage(m.id)
     }
 
     private func step(_ by: Int) {
@@ -854,8 +863,8 @@ struct MixDetailSheet: View {
                         Label("Sample images (\(mix.images.count))", systemImage: "photo.on.rectangle")
                     }
                     .accessibilityIdentifier("mix-samples")
-                    if !mix.id.isEmpty && !isV3 && !isV5 {      // /idsearch only knows v4.5 mix ids
-                        Button { onOpen(Source(kind: .mix, name: mix.id)) } label: {
+                    if !mix.id.isEmpty && !isV3 && !isV5 {      // v4.5 mix ids only
+                        Button { onOpen(MixCardsStore.everyImage(mix.id)) } label: {
                             Label("Every image with this mix", systemImage: "square.grid.3x3")
                         }
                     }

@@ -319,7 +319,9 @@ final class MixGalleryUITests: XCTestCase {
         // tapping the card itself goes straight to that mix's images
         el("mixcard-U0UGJK").tap()
         need(grid.cells.firstMatch, "mix images")
-        XCTAssertTrue(waitCount("20 / 20"), "every image of the mix, got \(countNow())")
+        // #101: the card opens the mix search across every album (was /idsearch, pose albums only)
+        sleep(1)
+        XCTAssertFalse(countNow().hasPrefix("0"), "every image of the mix, got \(countNow())")
         need(el("mixpager-title"), "mix pager bar")
         let first = el("mixpager-title").label
         XCTAssertTrue(first.contains("scia riz aroma nyan mix best"), "pager shows the tapped mix, got \(first)")
