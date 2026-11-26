@@ -77,9 +77,15 @@ final class Issue100UITests: XCTestCase {
         need(opts, "Generate with options")
         opts.tap()
         need(el("gen-tabs"), "Generate tabs")
-        need(el("gen-open-refs"), "Basic: char ref row with Pick")
-        el("gen-tabs").buttons["Refs"].tap()
+        // the Basic form is long: its char ref row is near the end
+        var n = 0
+        while !el("gen-open-refs").exists && n < 8 { app.swipeUp(); n += 1 }
+        need(el("gen-open-refs"), "Basic: char ref row with Pick", timeout: 3)
+        el("gen-open-refs").tap()          // Pick... opens the Refs tab
         let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "genref-"))
+        need(tiles.firstMatch, "Pick opened the Refs tab")
+        el("gen-tabs").buttons["Basic"].tap()
+        el("gen-tabs").buttons["Refs"].tap()
         need(tiles.firstMatch, "ref tiles on the Refs tab")
         sleep(2)        // thumbs in
         shot("a refs tab")
@@ -135,8 +141,11 @@ final class Issue100UITests: XCTestCase {
         need(search, "search box in pose sheet")
         search.tap()
         search.typeText("prone")
-        let prone = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'prone bone'")).firstMatch
-        need(prone, "prone bone")
+        // the album's closed pose drawer also holds a "prone bone" row (off screen): tap the sheet's one
+        let hits = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'prone bone'"))
+        need(hits.firstMatch, "prone bone")
+        sleep(1)
+        let prone = (0..<hits.count).map { hits.element(boundBy: $0) }.first { $0.isHittable } ?? hits.firstMatch
         prone.tap()
         sleep(2)
         let q3 = mock("/_lastxalbum")
