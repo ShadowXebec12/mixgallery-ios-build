@@ -62,6 +62,8 @@ struct UnlabeledTab: View {
     @State private var showPosePicker = false
     @State private var showFilters = false
     @State private var xfilter = FilterState()   // Filters sheet picks for this album (chars, labels, fav, ...)
+    /// #104: the filter rebuild() last made; any other change (a chip's x) is taken back into the picks
+    @State private var lastBuilt: FilterState?
     @State private var path: [Source] = []
     @State private var showAlbum = false
     // pose labels drawer (layout B) for this album: sidebar button or left-edge swipe, filters in place
@@ -86,6 +88,14 @@ struct UnlabeledTab: View {
         .onChange(of: tag) { _ in rebuild() }
         .onChange(of: xchar) { _ in rebuild() }
         .onChange(of: xlabel) { _ in rebuild() }
+        // #104: the x on a filter chip edits the view's filter directly; without this the next rebuild
+        // put the chip back from xfilter / Album options / the drawer
+        .onChange(of: source.filter) { f in
+            guard let b = lastBuilt, f != b else { return }
+            var g = f
+            g.labelOr = xfilter.labelOr        // rebuild() works the drawer's any/all out itself
+            applyFilters(g)
+        }
         .sheet(isPresented: $showOptions) { XAlbumOptionsSheet(chars: chars, xchar: $xchar, xlabel: $xlabel) }
         // here at the root like Album options: attached inside the pushed album screen it opened with
         // the lists as they were when the screen was pushed (empty: tags load after), so search found nothing
@@ -173,6 +183,7 @@ struct UnlabeledTab: View {
         s.filter.labelOr = xfilter.labelOr
             || (xfilter.include.isEmpty && !xpick.matchAll && xpick.sub == nil && xlabel.isEmpty && xpick.tags.count > 1)
         s.filter.sort = source.filter.sort
+        lastBuilt = s.filter
         source = s
     }
 

@@ -524,7 +524,14 @@ struct SourceView: View {
     var body: some View {
         VStack(spacing: 0) {
             if source.kind == .posetag && !PosePick.shared.tags.isEmpty { PosePickChips() }
-            if source.filter.isActive { FilterChips(filter: $source.filter) }
+            if source.filter.isActive {
+                // #104: a chip's x also updates "Keep filters when switching albums" (as the sheet's
+                // Apply does), or the removed filter came back on the next album
+                FilterChips(filter: Binding(get: { source.filter }, set: { f in
+                    source.filter = f
+                    if pinFilters && onFiltersTap == nil { PinnedFilters.save(f) }
+                }))
+            }
             GridScreen(source: source, shape: shape, columns: columns, tileButtons: tileButtons, showCount: showCount,
                        captions: tileCaptions,
                        selecting: $selecting, autoplay: $autoplay, onViewerFilter: applyViewerFilter,
