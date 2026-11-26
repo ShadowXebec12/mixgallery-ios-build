@@ -70,8 +70,13 @@ struct GenRefThumb: View {
             .aspectRatio(3.0 / 4.0, contentMode: .fit)
             .overlay {
                 if let img = img {
-                    // hidden from VoiceOver: its unclipped frame made the tile report a wider size
-                    Image(uiImage: img).resizable().scaledToFill().accessibilityHidden(true)
+                    // framed to the tile itself, so nothing (drawing or the reported frame) reaches past it
+                    GeometryReader { g in
+                        Image(uiImage: img).resizable().scaledToFill()
+                            .frame(width: g.size.width, height: g.size.height)
+                            .clipped()
+                    }
+                    .accessibilityHidden(true)
                 } else {
                     Image(systemName: "person.crop.square").foregroundColor(.secondary)
                 }
