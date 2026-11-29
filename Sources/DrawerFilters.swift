@@ -41,7 +41,7 @@ struct DrawerAllFilters: View {
     /// version (#79: the drawer was greyed out everywhere else; a pick now opens All albums with it).
     private var target: Source {
         if let s = current, s.supportsFilters { return s }
-        return Source(kind: .global, name: "", v3: current?.v3 ?? false, v5: current?.v5)
+        return Source(kind: .global, name: "", v3: current?.v3 ?? false, v5: current?.v5, col: current?.col)
     }
     private var f: FilterState { target.filter }
     private var expanded: Set<String> { Set(expandedRaw.split(separator: ",").map(String.init)) }

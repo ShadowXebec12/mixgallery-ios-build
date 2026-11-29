@@ -543,7 +543,9 @@ struct SidebarView: View {
     @State private var seg = 0
     @AppStorage("drawerAllFilters") private var drawerAll = false
     @State private var v3 = false
-    @State private var ver = 0      // 0 = 4.5, 1 = V5, 2 = V3
+    @State private var ver = 0      // 0 = 4.5, 1 = V5, 2 = V3, 3 = V4, 4 = v4.5 curated
+    /// col= of the v4 / v4.5 curated albums (nil = v4.5, V5, V3)
+    private var col: String? { ver == 3 ? "v4" : (ver == 4 ? "v45c" : nil) }
     @State private var albums: [SideItem] = []
     @State private var labels: [SideItem] = []
     @State private var mixes: [SideItem] = []
@@ -639,10 +641,13 @@ struct SidebarView: View {
             if seg == 0 {
                 Picker("Version", selection: $ver) {
                     Text("4.5").tag(0)
+                    Text("4.5c").tag(4)
+                    Text("V4").tag(3)
                     Text("V5").tag(1)
                     Text("V3").tag(2)
                 }
                 .pickerStyle(.segmented)
+                .controlSize(.small)
                 .padding(.horizontal, 14).padding(.top, 10)
                 .accessibilityIdentifier("side-version")
             }
@@ -685,10 +690,11 @@ struct SidebarView: View {
             } else {
                 List {
                     if seg == 0 {
-                        Button { onPick(Source(kind: .global, name: "", v3: v3, v5: ver == 1 ? true : nil)) } label: {
+                        Button { onPick(Source(kind: .global, name: "", v3: v3, v5: ver == 1 ? true : nil, col: col)) } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "globe").frame(width: 24)
-                                Text(ver == 1 ? "All V5 albums" : (v3 ? "All V3 albums" : "All albums"))
+                                Text(ver == 1 ? "All V5 albums" : (v3 ? "All V3 albums"
+                                     : (ver == 3 ? "All V4 albums" : (ver == 4 ? "All 4.5 curated albums" : "All albums"))))
                                 Spacer()
                             }.contentShape(Rectangle())
                         }
@@ -730,7 +736,7 @@ struct SidebarView: View {
             .padding(.horizontal, 14).padding(.vertical, 10)
         }
         .task { await load() }
-        .onChange(of: ver) { _ in v3 = ver != 0; Task { await load() } }
+        .onChange(of: ver) { _ in v3 = ver == 1 || ver == 2; Task { await load() } }
         .task(id: pick.scope) { await loadPoseTags() }
         .onChange(of: pick.scope) { _ in if !pick.tags.isEmpty { pick.apply() } }
         .onChange(of: pick.matchAll) { _ in if pick.tags.count > 1 { pick.apply() } }
@@ -810,11 +816,11 @@ struct SidebarView: View {
     private func source(for it: SideItem) -> Source {
         switch seg {
         case 0:
-            return Source(kind: .album, name: it.name, v3: v3, v5: ver == 1 ? true : nil)
+            return Source(kind: .album, name: it.name, v3: v3, v5: ver == 1 ? true : nil, col: col)
         case 1:
             // a tag picked while an album of the same version is open is scoped to that album
-            let pose = (current?.v3 == v3 && (current?.v5 == true) == (ver == 1)) ? current?.albumName : nil
-            return Source(kind: .label, name: it.name, pose: pose, v3: v3, v5: ver == 1 ? true : nil)
+            let pose = (current?.v3 == v3 && (current?.v5 == true) == (ver == 1) && current?.col == col) ? current?.albumName : nil
+            return Source(kind: .label, name: it.name, pose: pose, v3: v3, v5: ver == 1 ? true : nil, col: col)
         default:
             return Source(kind: .mix, name: it.name)
         }
@@ -823,7 +829,7 @@ struct SidebarView: View {
     private func isCurrent(_ it: SideItem) -> Bool {
         guard let c = current else { return false }
         switch (seg, c.kind) {
-        case (0, .album): return c.name == it.name && c.v3 == v3 && (c.v5 == true) == (ver == 1)
+        case (0, .album): return c.name == it.name && c.v3 == v3 && (c.v5 == true) == (ver == 1) && c.col == col
         case (1, .label): return c.name == it.name
         case (2, .mix): return c.name == it.name
         default: return false
@@ -835,7 +841,7 @@ struct SidebarView: View {
         API.v5 = ver == 1
         await catalog.load(v3: v3)
         do {
-            let poses = try await API.get([Pose].self, v3 ? "/v3poses" : "/poses")
+            let poses = try await API.get([Pose].self, v3 ? "/v3poses" : "/poses", col.map { ["col": $0] } ?? [:])
             albums = poses.map { SideItem(name: $0.pose, count: $0.count) }
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         } catch { err = error.localizedDescription }

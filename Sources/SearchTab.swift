@@ -390,6 +390,7 @@ struct SearchTab: View {
     @State private var query = ""
     @State private var v3 = false
     @State private var v5 = false
+    @State private var col: String? = nil      // "v4" / "v45c": the V4 / v4.5 curated albums
     @State private var fav = false
     /// #89: "" = all images, "pose" = pose dir images only, "nopose" = images in no pose dir
     @AppStorage("search_scope") private var scope = ""
@@ -563,10 +564,12 @@ struct SearchTab: View {
     private var facetRow: some View {
         WrapLayout(spacing: 6) {
             Menu {
-                Button("4.5") { v5 = false; v3 = false }
-                Button("V5") { v5 = true; v3 = true }
-                Button("V3") { v5 = false; v3 = true }
-            } label: { facet(v5 ? "V5 ▾" : (v3 ? "V3 ▾" : "4.5 ▾"), on: true) }
+                Button("4.5") { v5 = false; v3 = false; col = nil }
+                Button("4.5 curated") { v5 = false; v3 = false; col = "v45c" }
+                Button("V4") { v5 = false; v3 = false; col = "v4" }
+                Button("V5") { v5 = true; v3 = true; col = nil }
+                Button("V3") { v5 = false; v3 = true; col = nil }
+            } label: { facet(v5 ? "V5 ▾" : (v3 ? "V3 ▾" : (col == "v4" ? "V4 ▾" : (col == "v45c" ? "4.5c ▾" : "4.5 ▾"))), on: true) }
             // #89: which images the search covers (default every NAI gens image but the excluded folders)
             Menu {
                 pick("All images", scope == "") { scope = "" }
@@ -820,7 +823,7 @@ struct SearchTab: View {
         let albums = top(catalog.albums, 4)
         if !albums.isEmpty {
             Section("Open album") {
-                ForEach(albums) { a in sugRow("rectangle.stack", a.name, a.count.formatted()) { open(Source(kind: .album, name: a.name, v3: v3, v5: v5 ? true : nil)) } }
+                ForEach(albums) { a in sugRow("rectangle.stack", a.name, a.count.formatted()) { open(Source(kind: .album, name: a.name, v3: v3, v5: v5 ? true : nil, col: col)) } }
             }
         }
         Section("Other searches") {
@@ -874,7 +877,7 @@ struct SearchTab: View {
     @ViewBuilder
     private var emptyState: some View {
         Section {
-            Button { open(Source(kind: .global, name: "", v3: v3, v5: v5 ? true : nil)) } label: {
+            Button { open(Source(kind: .global, name: "", v3: v3, v5: v5 ? true : nil, col: col)) } label: {
                 Label(v3 ? "Browse all V3 albums" : "Browse all albums", systemImage: "globe")
             }
             // #106: images by note (free text, not labels)
@@ -1042,7 +1045,7 @@ struct SearchTab: View {
         f.exprText = all.isEmpty ? nil : SearchTerm.text(all)
         f.searchScope = scope.isEmpty ? nil : scope
         f.groupBy = groupBy.isEmpty ? nil : groupBy
-        let s = Source(kind: .global, name: "", v3: v3, v5: v5 ? true : nil, filter: f)
+        let s = Source(kind: .global, name: "", v3: v3, v5: v5 ? true : nil, col: col, filter: f)
         if s != live {
             live = s
             if (!terms.isEmpty || fav) && !provisional { recents.add(s) }
@@ -1053,6 +1056,7 @@ struct SearchTab: View {
         terms = s.terms
         v3 = s.v3
         v5 = s.v5 ?? false
+        col = s.col
         fav = s.fav
         scope = s.scope ?? ""
         groupBy = s.groupBy ?? ""
@@ -1064,7 +1068,7 @@ struct SearchTab: View {
         var f = FilterState()
         f.searchScope = scope.isEmpty ? nil : scope
         edit(&f)
-        return Source(kind: .global, name: "", v3: v3, v5: v5 ? true : nil, filter: f)
+        return Source(kind: .global, name: "", v3: v3, v5: v5 ? true : nil, col: col, filter: f)
     }
 
     private func open(_ s: Source) {

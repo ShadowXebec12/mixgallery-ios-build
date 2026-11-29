@@ -73,10 +73,10 @@ final class MixCardsStore: ObservableObject {
     /// #101: every v4.5 image with this mix id: the search index across all albums (the mix chip's
     /// Everywhere view), which also takes the ids a stale card's images carry now. /idsearch read only
     /// hash_db's pose-album images, so many cards opened with 0 images.
-    static func everyImage(_ id: String) -> Source {
+    static func everyImage(_ id: String, col: String? = nil) -> Source {
         var f = FilterState()
         f.mixes = [id]
-        return Source(kind: .global, name: "", filter: f)
+        return Source(kind: .global, name: "", col: col, filter: f)
     }
 
     func loadExtras(_ version: String) async {
@@ -110,6 +110,8 @@ final class MixCardsStore: ObservableObject {
         switch version {
         case "v3": return "/mixes_v3.json"
         case "v5": return "/mixes_v5.json"
+        case "v4": return "/mixes_v4.json"
+        case "v45c": return "/mixes_v45c.json"
         default: return "/mixes.json"
         }
     }
@@ -230,6 +232,8 @@ struct MixCardsScreen: View {
     @ObservedObject private var ratings = RatingsStore.shared
 
     private var isV3: Bool { version == "v3" }
+    /// v4 / v4.5 curated cards open their images through the v4.5 routes with col=
+    private var col: String? { version == "v4" || version == "v45c" ? version : nil }
     /// /mix_tags keys say v4.5 where the card picker says v45
     private var noteVer: String { version == "v45" ? "v4.5" : version }
 
@@ -285,10 +289,13 @@ struct MixCardsScreen: View {
         VStack(alignment: .leading, spacing: 8) {
             Picker("Version", selection: $version) {
                 Text("v4.5").tag("v45")
-                Text("v3").tag("v3")
+                Text("4.5c").tag("v45c")
+                Text("v4").tag("v4")
                 Text("v5").tag("v5")
+                Text("v3").tag("v3")
             }
             .pickerStyle(.segmented)
+            .controlSize(.small)
             .accessibilityIdentifier("mixcards-version")
 
             HStack(spacing: 6) {
@@ -410,13 +417,13 @@ struct MixCardsScreen: View {
             }
         }
         .sheet(item: $detail) { m in
-            MixDetailSheet(mix: m, isV3: isV3, isV5: version == "v5", note: store.note(noteVer, m.name)) { s in
+            MixDetailSheet(mix: m, isV3: isV3, isV5: version == "v5", col: col, note: store.note(noteVer, m.name)) { s in
                 detail = nil
                 onOpen(s)
             }
         }
         .navigationDestination(isPresented: $showPager) {
-            MixPager(mixes: pagerMixes, start: pagerStart, isV3: isV3, isV5: version == "v5")
+            MixPager(mixes: pagerMixes, start: pagerStart, isV3: isV3, isV5: version == "v5", col: col)
         }
     }
 
@@ -583,7 +590,7 @@ struct MixCardsScreen: View {
     private func batchReplace() {
         let ms = selectedMixes
         guard !ms.isEmpty else { note = "Select mixes first"; return }
-        guard version != "v3" else { note = "Mix replace is v4.5 / v5 only"; return }
+        guard version == "v45" || version == "v5" else { note = "Mix replace is v4.5 / v5 only"; return }
         let account = version == "v5" ? "v5" : "default"
         Task { @MainActor in
             var ok = 0
@@ -681,7 +688,10 @@ struct MixPager: View {
     var isV5 = false
     @State private var index: Int
 
-    init(mixes: [MixCard], start: Int, isV3: Bool, isV5: Bool = false) {
+    var col: String? = nil
+
+    init(mixes: [MixCard], start: Int, isV3: Bool, isV5: Bool = false, col: String? = nil) {
+        self.col = col
         self.mixes = mixes
         self.isV3 = isV3
         self.isV5 = isV5
@@ -695,7 +705,7 @@ struct MixPager: View {
         let imgs = MixCardsStore.shared.ordered(m)       // bad / average folders last (#86)
         if isV5 { return Source(kind: .paths, name: "#\(m.rank) samples", v3: true, v5: true, paths: imgs) }
         return m.id.isEmpty || isV3 ? Source(kind: .paths, name: "#\(m.rank) samples", v3: isV3, paths: imgs)
-                                    : MixCardsStore.everyImage(m.id)
+                                    : MixCardsStore.everyImage(m.id, col: col)
     }
 
     private func step(_ by: Int) {
@@ -831,6 +841,7 @@ struct MixDetailSheet: View {
     let mix: MixCard
     let isV3: Bool
     var isV5 = false
+    var col: String? = nil
     var note: MixNote? = nil
     let onOpen: (Source) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -864,7 +875,7 @@ struct MixDetailSheet: View {
                     }
                     .accessibilityIdentifier("mix-samples")
                     if !mix.id.isEmpty && !isV3 && !isV5 {      // v4.5 mix ids only
-                        Button { onOpen(MixCardsStore.everyImage(mix.id)) } label: {
+                        Button { onOpen(MixCardsStore.everyImage(mix.id, col: col)) } label: {
                             Label("Every image with this mix", systemImage: "square.grid.3x3")
                         }
                     }

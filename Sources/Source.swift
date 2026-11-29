@@ -117,6 +117,7 @@ struct Source: Hashable, Codable {
     var pose: String? = nil      // label scoped to one album
     var v3 = false
     var v5: Bool? = nil          // V5 poses (v3 routes + ver=5); v3 is true too
+    var col: String? = nil       // v4.5 routes + col=: "v4" = V4 albums, "v45c" = v4.5 curated (nil = v4.5)
     var filter = FilterState()
     var paths: [String] = []     // kind == .paths: an explicit list of images (mix samples, wiki tag samples)
     var rated: String? = nil     // kind == .xalbum: unrated | rated | 5 | all (pose = the pose tag filter)
@@ -135,19 +136,22 @@ struct Source: Hashable, Codable {
 
     var title: String {
         switch kind {
-        case .album: return (v5 == true ? "V5 " : (v3 ? "V3 " : "")) + name
+        case .album: return (v5 == true ? "V5 " : (v3 ? "V3 " : colPrefix)) + name
         case .label: return "# " + name + (pose.map { " in " + $0 } ?? "")
         case .mix: return "mix " + name
         case .query: return name
         case .global:
             let s = filter.summary
-            return s.isEmpty ? (v5 == true ? "All V5 albums" : (v3 ? "All V3 albums" : "All albums")) : s
+            return s.isEmpty ? (v5 == true ? "All V5 albums" : (v3 ? "All V3 albums" : "All \(colPrefix)albums")) : s
         case .paths: return name
         case .unlabeled: return "Unlabeled: " + name
         case .xalbum: return name
         case .posetag: return "Poses: " + name
         }
     }
+
+    /// "V4 " / "4.5c " title prefix of the v4 and v4.5 curated albums
+    var colPrefix: String { col == "v4" ? "V4 " : (col == "v45c" ? "4.5c " : "") }
 
     var albumName: String? {
         switch kind {
@@ -200,7 +204,9 @@ final class HiddenCounts: ObservableObject {
 }
 
 func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
-    try await API.$v5Scope.withValue(s.v5 == true) { try await fetchPageScoped(s, page) }
+    try await API.$colScope.withValue(s.v3 ? "" : (s.col ?? "")) {
+        try await API.$v5Scope.withValue(s.v5 == true) { try await fetchPageScoped(s, page) }
+    }
 }
 
 /// Route + query of the views whose server list is one plain filtered + sorted list (album, label,
@@ -268,8 +274,10 @@ struct PathsResponse: Decodable {
 func fetchPaths(_ s: Source) async throws -> [String] {
     let req: (String, [(String, String)])? = s.kind == .global ? ("/search", searchItems(s, 0)) : listRequest(s, 0)
     guard let (route, items) = req else { return [] }
-    return try await API.$v5Scope.withValue(s.v5 == true) {
-        try await API.get(PathsResponse.self, route, items: items + [("paths", "1")]).paths ?? []
+    return try await API.$colScope.withValue(s.v3 ? "" : (s.col ?? "")) {
+        try await API.$v5Scope.withValue(s.v5 == true) {
+            try await API.get(PathsResponse.self, route, items: items + [("paths", "1")]).paths ?? []
+        }
     }
 }
 
@@ -361,6 +369,10 @@ struct FacetsResponse: Decodable {
 }
 
 func fetchFacets(_ s: Source) async throws -> FacetsResponse {
+    try await API.$colScope.withValue(s.v3 ? "" : (s.col ?? "")) { try await fetchFacetsScoped(s) }
+}
+
+private func fetchFacetsScoped(_ s: Source) async throws -> FacetsResponse {
     // #88: an album's facets from the search index (one indexed query, ~0.1-0.2 s) instead of the
     // /facets scan of every row (1-1.6 s, again after every label change). Hide-posed has no index
     // form, so that view keeps /facets; so does the first minute after a server start.

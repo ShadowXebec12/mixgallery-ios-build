@@ -165,6 +165,8 @@ enum API {
     /// Set around one grid fetch (fetchPage), so that fetch uses its own source's version and neither
     /// reads nor overwrites the shared flag above (a Search fetch used to flip it under an open V5 view).
     @TaskLocal static var v5Scope: Bool?
+    /// v4 / v4.5 curated albums: set around one view's fetches, adds col= to its v4.5 routes ("" = v4.5)
+    @TaskLocal static var colScope: String?
 
     static func urlItems(_ path: String, _ items: [(String, String)]) -> URL? {
         let b = base
@@ -173,6 +175,9 @@ enum API {
         if (v5Scope ?? v5) && path.hasPrefix("/v3") {
             if path == "/v3prompt" { path = "/prompt" }
             else if !items.contains(where: { $0.0 == "ver" }) { items.append(("ver", "5")) }
+        }
+        if let col = colScope, !col.isEmpty, !path.hasPrefix("/v3"), !items.contains(where: { $0.0 == "col" }) {
+            items.append(("col", col))
         }
         c.path = path
         if !items.isEmpty {

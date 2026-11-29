@@ -613,7 +613,7 @@ struct SourceView: View {
     private func applyViewerFilter(_ f: ViewerFilter) {
         if case .everywhere(let inner) = f {
             // chip > Everywhere: the same pick across every album of this version
-            var g = Source(kind: .global, name: "", v3: source.v3, v5: source.v5)
+            var g = Source(kind: .global, name: "", v3: source.v3, v5: source.v5, col: source.col)
             switch inner {
             case .mix(let id): g.filter.mixes = [id]
             case .char(let c): g.filter.chars = [c]
@@ -626,7 +626,7 @@ struct SourceView: View {
         }
         var s = source
         if case .label(let l) = f, s.kind == .label, s.pose == nil {
-            s = Source(kind: .label, name: l, v3: source.v3, v5: source.v5)     // a label view not tied to an album shows one label
+            s = Source(kind: .label, name: l, v3: source.v3, v5: source.v5, col: source.col)     // a label view not tied to an album shows one label
         } else if case .label(let l) = f, s.kind == .posetag {
             var t = s.tags ?? []
             if !t.contains(l) { t.append(l) }
@@ -634,7 +634,7 @@ struct SourceView: View {
             s.filter.labelOr = false                                             // pose tag AND the tapped label
         } else {
             if !s.supportsFilters && s.kind != .posetag && s.kind != .xalbum {
-                s = Source(kind: .global, name: "", v3: source.v3, v5: source.v5)
+                s = Source(kind: .global, name: "", v3: source.v3, v5: source.v5, col: source.col)
             }
             switch f {
             case .mix(let id):
