@@ -2,6 +2,24 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-11-29 - round 106 (branch fix/106-round, app e885b60 + peer 8543c77 merged, gallery 2293453 LIVE 8899; CI run 46280383006; NOT phone-tested)
+Plain summary:
+- Wrong thumbs after a sort change: tiles the grid had prepared just off screen kept the old order's image. GridVC refills every tile in willDisplay (b2a976c).
+- Holding a ref in Generate > Refs previewed the whole ref grid (Form row). Now a preview of just that ref (`GenRefPreview`).
+- Dates (Filters + drawer filters): calendar pickers with presets, no typing (`DateRangeSection`, `CompactDateField` in Round106.swift).
+- Back arrow hold: pushed grids get their own back Menu (views opened from it + Recent views from AlbumHistory); root back menu also lists Recent views. Swipe back kept by `SwipeBackEnabler`.
+- Double tap = Zoom in/out (Settings > Gestures, existing action) now zooms where the finger tapped.
+- #84: grid long press = big preview (`BigPreviewVC`, thumb then full image) + a compact label row on top (repeat last label + the first 4 Long press labels). Viewer: hold a filmstrip thumb and drag = select that run.
+- File info: NAI gens source path (by signed_hash), other hardlinks, notes; Copy NAI gens path.
+- Selection More: Note (sheet: search / add notes, remove from these images) and Move on PC (F-key AHK folders, source file only, confirm + Undo). Both start in More (migration `mig106_pill` for customised pill bars); order in Settings > Order > Selection pill buttons.
+- Settings > Order > Fix menu labels / Body menu labels: drag order + hide (`MenuOrder`, phone only).
+- Filters: Hide moved chip (server hidemoved=1). Search tab: Notes list + "Note contains" row.
+- Wiki: version chips (v4.5 / V5 / V3); album = its pose labels with Framing / Secondary sublabels (expand / collapse); each label (or label + sublabel) has its own page: tags per section counted over that label's images, tap = images, copy icon = copy, Open all. Old album page kept as "Whole album page" (`WikiPoses.swift`).
+- Label sheet: typing `#album` lists albums, then every Pose / Framing / Secondary combo used in that album (with counts) + its single pose labels; v4.5 / V5 / V3 switch.
+Server (gallery 2293453, new `mg106.py`): /notes_all /notes_for /notes_set /note_paths (notes.sqlite, key = signed_hash or NTFS file id), /mg_fileinfo, /gallery_move + /gallery_move_undo (source only via hash db + moved_sources.json), hidemoved filter, /wiki_tree /wiki_label_tags /wiki_label_paths, /pose_combos /pose_combo_albums. Mock server has all of them.
+Verified: server routes on a test copy and live 8899 (read-only; Move only as dry run, notes only on a scratchpad db). Swift: CI only.
+Not done (#84 leftovers): mix chip view actions (open mix card / edit note / fav), stale label purge, refresh crash (no repro). Immich fork notes: waiting on scope.
+
 ## 2026-11-26 - tab bar regression + #100-105 (branch fix/93-96, IPA 85ecb6f, CI run 45868606822, NOT phone-tested; old IPA `past versions\MixGallery 0.9 44d2858.ipa`)
 Plain summary:
 - Regression review vs 0ba0a47: since #90 the 6-tab bar was drawn OVER the tabs, so the selection pill sat under it (7e5ac80's measured padding did not fix it). Now the tabs end where the bar starts (VStack). Also: hidden tabs stay mounted, so API.v5 is put back per tab on a switch (`TabGridVersion`). Test90h proves pill and grid end above the bar.
