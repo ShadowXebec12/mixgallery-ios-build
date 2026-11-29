@@ -1056,7 +1056,7 @@ struct SearchTab: View {
         terms = s.terms
         v3 = s.v3
         v5 = s.v5 ?? false
-        col = s.col
+        col = nil
         fav = s.fav
         scope = s.scope ?? ""
         groupBy = s.groupBy ?? ""
