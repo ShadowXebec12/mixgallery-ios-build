@@ -55,6 +55,7 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
             if let vc = vc { onCloseAt?(vc.index) }
             onClose()
         }
+        vc.onPeekGrid = { [weak vc] in if let vc = vc { onCloseAt?(vc.index) } }
         return vc
     }
 
@@ -68,6 +69,7 @@ struct ViewerRepresentable: UIViewControllerRepresentable {
             if let vc = vc { onCloseAt?(vc.index) }
             onClose()
         }
+        vc.onPeekGrid = { [weak vc] in if let vc = vc { onCloseAt?(vc.index) } }
     }
 }
 
@@ -223,6 +225,10 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     var selected: Set<Int> = []
     var onSelectionChanged: ((Set<Int>) -> Void)?
     var onClose: (() -> Void)?
+    /// A swipe-to-close started: line the grid up behind the viewer now, so it is already in place
+    /// when it shows through (Photos does this; no jump after the viewer is gone).
+    var onPeekGrid: (() -> Void)?
+    private var peeked = false
     var onFilter: ((ViewerFilter) -> Void)?
     /// Asks the grid behind for its next page when the viewer nears the last loaded image (#78).
     var onNearEnd: (() -> Void)?
@@ -1841,8 +1847,10 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         case .began:
             // a vertical swipe owns the gesture: the pager must not also slide to the next image
             pagerScroll?.isScrollEnabled = false
+            peeked = false
         case .changed:
             if t.y >= 0 || upCloses {
+                if !peeked && abs(t.y) > 12 { peeked = true; onPeekGrid?() }
                 // HashPhotos-style: the image follows the finger and shrinks, the black fades so the
                 // grid behind shows through (fullScreenCover has a clear background)
                 let d = abs(t.y)

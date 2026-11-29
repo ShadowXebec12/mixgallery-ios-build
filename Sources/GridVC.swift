@@ -1053,13 +1053,29 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         return true
     }
 
-    /// Viewer closed on this image: always center its row (same as the web app closeModal).
+    /// Viewer closed on this image: Photos-style, move the grid as little as possible. Already fully on
+    /// screen = no scroll at all; above or below = scroll just enough to bring it to that edge.
     func reveal(path: String) {
         guard isViewLoaded, let i = rows.firstIndex(where: { $0.p == path }) else { return }
         cv.layoutIfNeeded()
         let target = ip(i)
-        guard target.section < cv.numberOfSections, target.item < cv.numberOfItems(inSection: target.section) else { return }
-        cv.scrollToItem(at: target, at: .centeredVertically, animated: false)
+        guard target.section < cv.numberOfSections, target.item < cv.numberOfItems(inSection: target.section),
+              let f = cv.layoutAttributesForItem(at: target)?.frame else { return }
+        let ins = cv.adjustedContentInset
+        let topGap: CGFloat = 8, bottomGap: CGFloat = 70     // the floating search bar covers the bottom
+        let visTop = cv.contentOffset.y + ins.top + topGap
+        let visBottom = cv.contentOffset.y + cv.bounds.height - ins.bottom - bottomGap
+        var y = cv.contentOffset.y
+        if f.minY < visTop {
+            y = f.minY - ins.top - topGap
+        } else if f.maxY > visBottom {
+            y = f.maxY - cv.bounds.height + ins.bottom + bottomGap
+        } else {
+            return                                            // already visible: leave the grid exactly where it is
+        }
+        let minY = -ins.top
+        let maxY = max(minY, cv.contentSize.height - cv.bounds.height + ins.bottom)
+        cv.setContentOffset(CGPoint(x: 0, y: min(maxY, max(minY, y))), animated: false)
         reportTop()
     }
 
