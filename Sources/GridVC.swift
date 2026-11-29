@@ -1185,6 +1185,13 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     private let keepAhead = 1000
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        // #106 wrong thumbs after a sort change: a re-sort refills only the tiles on screen, but tiles the
+        // grid had already prepared just off screen (prefetch) came in later still showing the old order.
+        // Refill every tile as it appears (configure() skips the reload when the path is unchanged).
+        if let c = cell as? ThumbCell {
+            let i = flat(indexPath)
+            if has(i) { fill(c, i) } else { fillBlank(c, i) }
+        }
         if !sparse && flat(indexPath) >= rows.count - keepAhead { onNearEnd?() }
     }
 

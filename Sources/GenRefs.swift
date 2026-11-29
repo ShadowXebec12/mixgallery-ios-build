@@ -94,6 +94,34 @@ struct GenRefThumb: View {
     }
 }
 
+/// #106: hold-a-ref preview: just that ref, large, with its name (fixed size, so the menu never
+/// previews the whole grid).
+struct GenRefPreview: View {
+    let path: String
+    let name: String
+    @State private var img: UIImage?
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Group {
+                if let img = img {
+                    Image(uiImage: img).resizable().scaledToFit()
+                } else {
+                    ProgressView()
+                }
+            }
+            .frame(width: 280, height: 373)
+            Text(name).font(.footnote).lineLimit(1)
+        }
+        .padding(8)
+        .background(Color(.secondarySystemBackground))
+        .onAppear {
+            guard img == nil, let u = API.urlItems("/gen_ref_thumb", [("p", path)]) else { return }
+            ImageLoader.shared.load(u) { i in img = i }
+        }
+    }
+}
+
 /// Thumbnail grid of refs: tap picks, tap the picked one again clears. Filter by character.
 /// #100: hold a ref = copy it to the PC clipboard, or copy + paste + Alt+C there.
 struct GenRefGrid: View {
@@ -131,9 +159,13 @@ struct GenRefGrid: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("genref-" + r.name)
+                    // #106: inside a Form row the default lift previewed the whole ref grid (tiny mosaic);
+                    // a preview of its own shows just this ref, large
                     .contextMenu {
                         Button { pc(r, keys: nil) } label: { Label("Copy to PC clip", systemImage: "desktopcomputer") }
                         Button { pc(r, keys: "c") } label: { Label("Copy to PC + paste + Alt+C", systemImage: "keyboard") }
+                    } preview: {
+                        GenRefPreview(path: r.path, name: r.name)
                     }
                 }
             }
