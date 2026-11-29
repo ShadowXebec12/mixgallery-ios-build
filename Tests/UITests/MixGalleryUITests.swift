@@ -381,6 +381,9 @@ final class MixGalleryUITests: XCTestCase {
         tab("Wiki")
         need(el("wiki-album-frontal pinup"), "wiki album list")
         el("wiki-album-frontal pinup").tap()
+        // #106: an album opens its pose labels; the old tag page is "Whole album page"
+        need(el("wiki-whole-album"), "whole album page link")
+        el("wiki-whole-album").tap()
         need(el("wiki-tag-aged up"), "face tags")
         el("wiki-pick-aged up").tap()
         el("wiki-pick-thick lips").tap()

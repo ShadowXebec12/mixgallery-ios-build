@@ -171,6 +171,11 @@ struct SettingsView: View {
                         NavigationLink(l.title) { OrderEditor(list: l) }
                             .accessibilityIdentifier("settings-order-" + l.rawValue)
                     }
+                    // #106: the labels inside the selection bar's Fix and Body menus
+                    ForEach(MenuOrder.allCases) { m in
+                        NavigationLink(m.title + " labels") { MenuOrderSettings(menu: m) }
+                            .accessibilityIdentifier("settings-menuorder-" + m.rawValue)
+                    }
                 } header: {
                     Text("Order (what shows first)")
                 } footer: {

@@ -376,7 +376,10 @@ struct TabbedLabelSheet: View {
                 }
                 ScrollView {
                     onThisFile
-                    if !query.isEmpty {
+                    if query.hasPrefix("#") {
+                        // #106: "#ass pinup" = every Pose / Framing / Secondary combo used in that album
+                        albumCombosSection
+                    } else if !query.isEmpty {
                         if tab == "Recent" { searchCombos }
                         // hits grouped under their column, each label once (first column wins)
                         let cols = groups.tabs.filter { tab == "Recent" || $0.0 == tab }
@@ -502,6 +505,91 @@ struct TabbedLabelSheet: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("labelsheet-undo")
         }
+    }
+
+    // MARK: #106 "#album" search: pose combos used in one album
+
+    @State private var comboVer = "45"
+    @State private var comboAlbums: [String] = []
+    @State private var albumCombos: [[String]] = []
+    @State private var albumComboCounts: [[String]: Int] = [:]
+    @State private var albumSingles: [String] = []
+    @State private var albumComboNote = ""
+
+    private var albumQuery: String { String(query.dropFirst()).trimmingCharacters(in: .whitespaces) }
+
+    private var albumMatch: String? {
+        let q = albumQuery.lowercased()
+        guard !q.isEmpty else { return nil }
+        return comboAlbums.first { $0.lowercased() == q }
+    }
+
+    @ViewBuilder
+    private var albumCombosSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Version", selection: $comboVer) {
+                Text("v4.5").tag("45"); Text("V5").tag("v5"); Text("V3").tag("v3")
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12)
+            if let a = albumMatch {
+                header("Pose combos in \(a) (\(albumCombos.count))")
+                if !albumComboNote.isEmpty {
+                    Text(albumComboNote).font(.caption).foregroundColor(.secondary).padding(.horizontal, 12)
+                }
+                ForEach(albumCombos, id: \.self) { ls in
+                    HStack(spacing: 0) {
+                        recentRow(ls, nil)
+                        Text((albumComboCounts[ls] ?? 0).formatted()).font(.caption).foregroundColor(.secondary)
+                            .padding(.trailing, 12)
+                    }
+                }
+                if !albumSingles.isEmpty {
+                    header("Pose labels in \(a)")
+                    chips(albumSingles)
+                }
+            } else {
+                // album suggestions while typing "#..."
+                let q = albumQuery.lowercased()
+                let hits = comboAlbums.filter { q.isEmpty || $0.lowercased().contains(q) }
+                header(hits.isEmpty ? "No album matches" : "Albums")
+                WrapLayout(spacing: 6) {
+                    ForEach(hits, id: \.self) { a in
+                        Button("#" + a) { query = "#" + a }
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 11).padding(.vertical, 6)
+                            .background(Color.white.opacity(0.12), in: Capsule())
+                            .foregroundColor(.white)
+                            .accessibilityIdentifier("labelsheet-album-" + a)
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
+        }
+        .task(id: comboVer) {
+            guard let d = try? await API.getAny("/pose_combo_albums", ["ver": comboVer]) as? [String: Any] else { return }
+            comboAlbums = d["albums"] as? [String] ?? []
+        }
+        .task(id: (albumMatch ?? "") + "|" + comboVer) { await loadAlbumCombos() }
+    }
+
+    private func loadAlbumCombos() async {
+        guard let a = albumMatch else { albumCombos = []; albumSingles = []; return }
+        do {
+            let any = try await API.getAny("/pose_combos", ["ver": comboVer, "album": a])
+            let d = any as? [String: Any] ?? [:]
+            var list: [[String]] = [], counts: [[String]: Int] = [:]
+            for c in d["combos"] as? [[String: Any]] ?? [] {
+                let ls = c["labels"] as? [String] ?? []
+                if ls.isEmpty { continue }
+                list.append(ls)
+                counts[ls] = c["count"] as? Int ?? 0
+            }
+            albumCombos = list
+            albumComboCounts = counts
+            albumSingles = (d["labels"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
+            albumComboNote = list.isEmpty ? "No image in this album has two or more pose labels." : ""
+        } catch { albumComboNote = error.localizedDescription }
     }
 
     /// Search: saved combos, pins and recent combos whose name or labels match, under a Combos header.

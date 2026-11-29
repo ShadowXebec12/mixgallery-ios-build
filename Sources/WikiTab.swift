@@ -75,6 +75,12 @@ private func sectionTitle(_ s: String) -> String {
 
 struct WikiTab: View {
     @State private var albums: [Pose] = []
+    @State private var otherNames: [String] = []       // #106: V5 / V3 album names
+    @AppStorage("wikiVer") private var ver = "45"
+
+    private var albumNames: [(name: String, count: Int?)] {
+        ver == "45" ? albums.map { (name: $0.pose, count: Optional($0.count)) } : otherNames.map { (name: $0, count: nil) }
+    }
     @State private var query = ""
     @State private var path = NavigationPath()
     @State private var err = ""
@@ -89,40 +95,55 @@ struct WikiTab: View {
                     }
                     .accessibilityIdentifier("wiki-all")
                 }
+                // #106: an album opens its pose labels (sublabels nested), each label has its own page
+                Section {
+                    WikiVerPicker(ver: $ver)
+                }
                 Section("Albums") {
                     if !err.isEmpty { Text(err).font(.footnote).foregroundColor(.secondary) }
-                    ForEach(albums.filter { query.isEmpty || $0.pose.localizedCaseInsensitiveContains(query) }) { a in
-                        NavigationLink(value: WikiAlbumRef(name: a.pose)) {
+                    ForEach(albumNames.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }, id: \.name) { a in
+                        NavigationLink(value: WikiPoseAlbumRef(name: a.name, ver: ver)) {
                             HStack {
-                                Text(a.pose)
+                                Text(a.name)
                                 Spacer()
-                                Text(a.count.formatted()).font(.footnote).foregroundColor(.secondary)
+                                if let c = a.count { Text(c.formatted()).font(.footnote).foregroundColor(.secondary) }
                             }
                         }
-                        .accessibilityIdentifier("wiki-album-" + a.pose)
+                        .accessibilityIdentifier("wiki-album-" + a.name)
                     }
                 }
             }
             .searchable(text: $query, prompt: "Filter albums")
             .navigationTitle("Wiki")
             .navigationDestination(for: WikiAlbumRef.self) { ref in AlbumWikiView(album: ref.name, labels: [], embedded: false) }
+            .navigationDestination(for: WikiPoseAlbumRef.self) { ref in WikiPoseAlbumView(album: ref.name, ver: ref.ver) }
+            .navigationDestination(for: WikiLabelRef.self) { ref in WikiLabelPage(ref: ref) }
+            .navigationDestination(for: WikiLabelTagRef.self) { ref in WikiLabelTagView(ref: ref) }
+            .navigationDestination(for: WikiOpen.self) { o in PushedSource(source: o.source) }
         }
-        .task {
+        .task(id: ver) {
             do {
-                albums = try await API.get([Pose].self, "/poses")
-                    .sorted { $0.pose.localizedStandardCompare($1.pose) == .orderedAscending }
+                if ver == "45" {
+                    albums = try await API.get([Pose].self, "/poses")
+                        .sorted { $0.pose.localizedStandardCompare($1.pose) == .orderedAscending }
+                    otherNames = []
+                } else {
+                    let d = try await API.getAny("/pose_combo_albums", ["ver": ver]) as? [String: Any]
+                    otherNames = d?["albums"] as? [String] ?? []
+                }
+                err = ""
             } catch { err = error.localizedDescription }
         }
         .onChange(of: router.wikiAlbum) { a in
             guard let a = a else { return }
             router.wikiAlbum = nil
             path = NavigationPath()
-            path.append(WikiAlbumRef(name: a))
+            path.append(WikiPoseAlbumRef(name: a, ver: ver))   // #106: the album's pose labels
         }
         .onAppear {
             if let a = router.wikiAlbum {
                 router.wikiAlbum = nil
-                path.append(WikiAlbumRef(name: a))
+                path.append(WikiPoseAlbumRef(name: a, ver: ver))   // #106: the album's pose labels
             }
         }
     }

@@ -129,6 +129,15 @@ final class ImagePageVC: UIViewController, UIScrollViewDelegate {
         scroll.setZoomScale(isZoomed ? 1 : 2.5, animated: true)
     }
 
+    /// #106 double tap: zoom 2.5x onto the spot that was tapped (`p` in this page's view), again = back to fit.
+    func toggleZoom(at p: CGPoint) {
+        if isZoomed { scroll.setZoomScale(1, animated: true); return }
+        let s: CGFloat = 2.5
+        let pt = view.convert(p, to: iv)
+        let w = scroll.bounds.width / s, h = scroll.bounds.height / s
+        scroll.zoom(to: CGRect(x: pt.x - w / 2, y: pt.y - h / 2, width: w, height: h), animated: true)
+    }
+
     deinit { task?.cancel() }
 }
 
@@ -414,6 +423,10 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         film.accessibilityIdentifier = "viewer-filmstrip"
         film.translatesAutoresizingMaskIntoConstraints = false
         film.isHidden = !Prefs.showFilmstrip
+        // #84 / #106: hold a filmstrip thumb, then drag along it = select that run (like the grid's drag)
+        let dragSel = UILongPressGestureRecognizer(target: self, action: #selector(filmDragSelect(_:)))
+        dragSel.minimumPressDuration = 0.3
+        film.addGestureRecognizer(dragSel)
         view.addSubview(film)
         NSLayoutConstraint.activate([
             film.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -1292,6 +1305,46 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         updateChrome()
     }
 
+    // #84 / #106: drag-select along the filmstrip. The run from the first thumb to the one under the
+    // finger is added to what was selected before (dragging back shrinks it again); near an edge the
+    // strip scrolls on its own.
+    private var dragStart = -1
+    private var dragBase: Set<Int> = []
+
+    @objc private func filmDragSelect(_ g: UILongPressGestureRecognizer) {
+        let p = g.location(in: film)
+        switch g.state {
+        case .began:
+            guard let ip = film.indexPathForItem(at: p) else { return }
+            dragStart = ip.item
+            dragBase = selected
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            applyDrag(ip.item)
+        case .changed:
+            guard dragStart >= 0 else { return }
+            let x = p.x - film.contentOffset.x
+            if x < 40 || x > film.bounds.width - 40 {
+                let dx: CGFloat = x < 40 ? -14 : 14
+                let maxX = max(0, film.contentSize.width - film.bounds.width)
+                film.contentOffset.x = min(maxX, max(0, film.contentOffset.x + dx))
+            }
+            if let ip = film.indexPathForItem(at: g.location(in: film)) { applyDrag(ip.item) }
+        default:
+            if dragStart >= 0 { toast("\(selected.count) selected") }
+            dragStart = -1
+        }
+    }
+
+    private func applyDrag(_ to: Int) {
+        let lo = min(dragStart, to), hi = max(dragStart, to)
+        let next = dragBase.union(lo...hi)
+        guard next != selected else { return }
+        selected = next
+        onSelectionChanged?(selected)
+        film.reloadData()
+        updateChrome()
+    }
+
     @objc private func starTapped(_ b: UIButton) {
         guard let r = currentRow else { return }
         let cur = RatingsStore.shared.star(r.p, fallback: r.stars)
@@ -1389,11 +1442,27 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
             f.timeStyle = .short
             date = f.string(from: Date(timeIntervalSince1970: d))
         }
-        let msg = "Name\n\(r.n)\n\nDate\n\(date)\n\nPath\n\(r.p)"
-        let a = UIAlertController(title: "File info", message: msg, preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: "Copy path", style: .default) { _ in Clip.copy(r.p) })
-        a.addAction(UIAlertAction(title: "OK", style: .cancel))
-        present(a, animated: true)
+        // #106: plus the NAI gens source file (found by signed_hash on the PC), other copies and notes
+        Task { @MainActor in
+            var src = "", others: [String] = [], notes: [String] = []
+            if let d = try? await API.getAny("/mg_fileinfo", ["p": r.p, "h": r.h ?? ""]) as? [String: Any] {
+                src = d["source"] as? String ?? ""
+                others = d["others"] as? [String] ?? []
+                notes = d["notes"] as? [String] ?? []
+            }
+            var msg = "Name\n\(r.n)\n\nDate\n\(date)\n\nThis album\n\(r.p)"
+            msg += "\n\nNAI gens (source)\n" + (src.isEmpty ? "not found" : src)
+            if !others.isEmpty { msg += "\n\nOther links (same file)\n" + others.joined(separator: "\n") }
+            if !notes.isEmpty { msg += "\n\nNotes\n" + notes.joined(separator: "\n") }
+            let a = UIAlertController(title: "File info", message: msg, preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "Copy path", style: .default) { _ in Clip.copy(r.p) })
+            if !src.isEmpty {
+                // Clip.copy also puts it on the PC clipboard (Settings: send to PC)
+                a.addAction(UIAlertAction(title: "Copy NAI gens path", style: .default) { _ in Clip.copy(src) })
+            }
+            a.addAction(UIAlertAction(title: "OK", style: .cancel))
+            self.present(a, animated: true)
+        }
     }
 
     /// Copy to PC > Paste + Alt keys: the PC copies the image, pastes it into NovelAI and presses the keys.
@@ -1739,7 +1808,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         pan.delegate = self
         view.addGestureRecognizer(pan)
 
-        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
+        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
         double.numberOfTapsRequired = 2
         double.delegate = self
         view.addGestureRecognizer(double)
@@ -1799,7 +1868,14 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         return x < w * 0.22 || x > w * 0.78
     }
 
-    @objc private func doubleTapped() { perform(ViewerGesture.doubleTap.action) }
+    @objc private func doubleTapped(_ g: UITapGestureRecognizer) {
+        let a = ViewerGesture.doubleTap.action
+        if a == .zoom, let page = currentPage {
+            page.toggleZoom(at: g.location(in: page.view))     // #106: zoom where the finger was
+        } else {
+            perform(a)
+        }
+    }
     @objc private func tripleTapped() { perform(ViewerGesture.tripleTap.action) }
     @objc private func twoFingerTapped() { perform(ViewerGesture.twoFingerTap.action) }
     @objc private func longPressed(_ g: UILongPressGestureRecognizer) {

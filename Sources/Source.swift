@@ -28,6 +28,8 @@ struct FilterState: Hashable, Codable {
     /// Hide images that already have a Pose / Framing / Secondary pose label (server hideposed=1).
     /// Optional so saved bookmarks / recents still decode.
     var hidePosed: Bool? = nil
+    /// #106 Hide images whose source file is in a Move folder (server hidemoved=1). Optional for old bookmarks.
+    var hideMoved: Bool? = nil
     /// #89 Search tab: which images a search covers: "pose" (pose album images), "nopose" (images no
     /// pose album holds), nil = all. Sent only to /search and /searchfacets (scope=).
     var searchScope: String? = nil
@@ -39,7 +41,7 @@ struct FilterState: Hashable, Codable {
         include.count + exclude.count + chars.count + series.count + styles.count + mixes.count
             + chunks.count + qt.count + qtExclude.count + pids.count
             + (nameq.isEmpty ? 0 : 1) + (hashq.isEmpty ? 0 : 1)
-            + (fav ? 1 : 0) + (untagged ? 1 : 0) + (hidePosed == true ? 1 : 0) + (dateFrom.isEmpty ? 0 : 1) + (dateTo.isEmpty ? 0 : 1)
+            + (fav ? 1 : 0) + (untagged ? 1 : 0) + (hidePosed == true ? 1 : 0) + (hideMoved == true ? 1 : 0) + (dateFrom.isEmpty ? 0 : 1) + (dateTo.isEmpty ? 0 : 1)
     }
 
     var isActive: Bool { activeCount > 0 || !sort.isEmpty || expr != nil }
@@ -62,6 +64,7 @@ struct FilterState: Hashable, Codable {
         if fav { o.append(("fav", "1")) }
         if untagged { o.append(("nolabel", "1")) }
         if hidePosed == true { o.append(("hideposed", "1")) }
+        if hideMoved == true { o.append(("hidemoved", "1")) }
         if !dateFrom.isEmpty { o.append(("date_from", dateFrom)) }
         if !dateTo.isEmpty { o.append(("date_to", dateTo)) }
         if !sort.isEmpty { o.append(("sort", sort)) }
@@ -89,6 +92,7 @@ struct FilterState: Hashable, Codable {
         if fav { parts.append("favs") }
         if untagged { parts.append("untagged") }
         if hidePosed == true { parts.append("no pose labels") }
+        if hideMoved == true { parts.append("not moved") }
         if !dateFrom.isEmpty || !dateTo.isEmpty { parts.append(dateFrom + ".." + dateTo) }
         if !sort.isEmpty { parts.append("sort " + sort) }
         return parts.joined(separator: " · ")

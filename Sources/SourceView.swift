@@ -791,6 +791,7 @@ struct FilterChips: View {
                 if filter.fav { chip("favorites", .gray) { filter.fav = false } }
                 if filter.untagged { chip("untagged only", .gray) { filter.untagged = false } }
                 if filter.hidePosed == true { chip("no pose labels", .gray) { filter.hidePosed = nil } }
+        if filter.hideMoved == true { chip("not moved", .gray) { filter.hideMoved = nil } }
                 if !filter.dateFrom.isEmpty || !filter.dateTo.isEmpty {
                     chip(filter.dateFrom + " .. " + filter.dateTo, .gray) { filter.dateFrom = ""; filter.dateTo = "" }
                 }
@@ -860,6 +861,8 @@ struct GridScreen: View {
     @State private var showSaveSlides = false
     @State private var slideName = ""
     @State private var showGen = false
+    @State private var noteRows: [Row]?      // #106 Note sheet open on these rows
+    @State private var moveRows: [Row]?      // #106 Move on PC sheet open on these rows
     @State private var pendingRemoval: Set<String> = []
     @State private var removedSinceBatch = 0
     @State private var sheetCurrent: Set<String>?   // real labels of the selection (Unlabeled albums)
@@ -1168,6 +1171,12 @@ struct GridScreen: View {
         .sheet(isPresented: $showGen) {
             GenSheet(rows: selectedRows, pose: source.albumName ?? "", v3: source.v3) { msg in show(msg) }
         }
+        .sheet(isPresented: Binding(get: { noteRows != nil }, set: { if !$0 { noteRows = nil } })) {
+            NoteSheet(rows: noteRows ?? []) { msg in show(msg) }
+        }
+        .sheet(isPresented: Binding(get: { moveRows != nil }, set: { if !$0 { moveRows = nil } })) {
+            MoveSheet(rows: moveRows ?? [], startVer: source.v5 == true ? "v5" : (source.v3 ? "v3" : "v4.5")) { msg in show(msg) }
+        }
     }
 
     // MARK: HashPhotos-style selection bar: "N selected" on top, one icon pill at the bottom.
@@ -1245,6 +1254,8 @@ struct GridScreen: View {
         case "queueJob": pillButton(id, "tray.and.arrow.down", "queue") { queueSelected() }
         case "immich": pillButton(id, "photo.on.rectangle.angled", "immich") { showAlbumPicker = true }
         case "save": pillButton(id, "square.and.arrow.down", "save") { batch("Save") { r in try await PhotoSaver.save(path: r.p) } }
+        case "note": pillButton(id, "note.text", "note") { openNote() }
+        case "move": pillButton(id, "folder", "move") { openMove() }
         default: EmptyView()
         }
     }
@@ -1337,13 +1348,15 @@ struct GridScreen: View {
     }
 
     @ViewBuilder private var fixMenu: some View {
-        ForEach(QuickTags.all.filter { ["bad", "average", "no_name", "cref", "i2i_only"].contains($0.key) }, id: \.key) { q in
-            Button(q.title) { remember("fix", "qt:" + q.key); batchQuickTag(q.key) }
+        // #106: order and visibility from Settings > Order > Fix menu (same items as before by default)
+        ForEach(MenuOrder.fix.visible(MenuOrder.defaults(.fix)), id: \.self) { id in
+            if id.hasPrefix("qt:") {
+                let k = String(id.dropFirst(3))
+                Button(QuickTags.all.first { $0.key == k }?.title ?? k) { remember("fix", id); batchQuickTag(k) }
+            } else {
+                labelButton("fix", String(id.dropFirst(6)))
+            }
         }
-        Divider()
-        let impaint = (groups.tabs.first { $0.0 == "Inpaint" }?.1 ?? [])
-            + LabelCatalog.shared.names.filter { $0.lowercased().contains("impainted") }
-        ForEach(Array(Set(impaint)).sorted(), id: \.self) { l in labelButton("fix", l) }
     }
 
     @ViewBuilder private var poseMenu: some View {
@@ -1359,7 +1372,10 @@ struct GridScreen: View {
 
     @ViewBuilder private var bodyMenu: some View {
         // real DOpus Body labels from /labels sections, never a made-up list (#74 item 15)
-        ForEach(groups.tabs.first { $0.0 == "Body" }?.1 ?? [], id: \.self) { l in labelButton("body", l) }
+        // #106: order and visibility from Settings > Order > Body menu
+        ForEach(MenuOrder.body.visible(MenuOrder.defaults(.body)), id: \.self) { id in
+            labelButton("body", String(id.dropFirst(6)))
+        }
     }
 
     private func repeatGen() {
@@ -1427,6 +1443,10 @@ struct GridScreen: View {
         case "queueJob": Button("Queue for job") { queueSelected() }
         case "immich": Button("Immich album...") { showAlbumPicker = true }
         case "save": Button("Save to Photos") { batch("Save") { r in try await PhotoSaver.save(path: r.p) } }
+        case "note": Button { openNote() } label: { Label("Note...", systemImage: "note.text") }
+            .accessibilityIdentifier("pill-note")
+        case "move": Button { openMove() } label: { Label("Move on PC...", systemImage: "folder") }
+            .accessibilityIdentifier("pill-move")
         default: EmptyView()
         }
     }
@@ -1941,6 +1961,27 @@ struct GridScreen: View {
             } else {
                 show("Copy failed: image did not load")
             }
+        }
+    }
+
+    /// #106: every selected row, pages not loaded yet fetched first (like PC clip)
+    private func filledSelection() async -> [Row] {
+        let want = selected
+        await model.fill(want)
+        return want.sorted().compactMap { i in i < model.rows.count && !model.rows[i].isBlank ? model.rows[i] : nil }
+    }
+
+    private func openNote() {
+        Task { @MainActor in
+            let rs = await filledSelection()
+            if rs.isEmpty { show("Nothing selected") } else { noteRows = rs }
+        }
+    }
+
+    private func openMove() {
+        Task { @MainActor in
+            let rs = await filledSelection()
+            if rs.isEmpty { show("Nothing selected") } else { moveRows = rs }
         }
     }
 

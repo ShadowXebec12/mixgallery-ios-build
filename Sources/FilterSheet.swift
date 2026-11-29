@@ -99,6 +99,9 @@ struct FilterSheet: View {
             // images with a Pose / Framing / Secondary pose label are left out (server side)
             pill("Hide posed", on: draft.hidePosed == true) { draft.hidePosed = draft.hidePosed == true ? nil : true }
                 .accessibilityIdentifier("filter-hide-posed")
+            // #106: images whose source file was moved into a Move folder (F-key AHK / app moves)
+            pill("Hide moved", on: draft.hideMoved == true) { draft.hideMoved = draft.hideMoved == true ? nil : true }
+                .accessibilityIdentifier("filter-hide-moved")
             // a setting, not a filter: on at once, in every view (images leave the grid once labeled)
             pill("Hide labeled", on: hideAfterLabel) { hideAfterLabel.toggle() }
                 .accessibilityIdentifier("filter-hide-after-label")
@@ -536,22 +539,9 @@ struct FilterSheet: View {
         }
     }
 
+    // #106: pick dates on a calendar (presets on top), no typing
     @ViewBuilder
     private var datesContent: some View {
-        Section("From (YYYY-MM-DD)") {
-            TextField("2026-01-01", text: $draft.dateFrom)
-                .keyboardType(.numbersAndPunctuation)
-                .autocorrectionDisabled(true)
-                .accessibilityIdentifier("filter-date-from")
-        }
-        Section("To (YYYY-MM-DD)") {
-            TextField("2026-12-31", text: $draft.dateTo)
-                .keyboardType(.numbersAndPunctuation)
-                .autocorrectionDisabled(true)
-                .accessibilityIdentifier("filter-date-to")
-        }
-        if !draft.dateFrom.isEmpty || !draft.dateTo.isEmpty {
-            Button("Clear dates") { draft.dateFrom = ""; draft.dateTo = "" }
-        }
+        DateRangeSection(from: $draft.dateFrom, to: $draft.dateTo)
     }
 }

@@ -165,7 +165,63 @@ enum AlbumsRoute: Hashable {
 /// A pushed grid that owns its own source (mix samples, a mix's images, ...).
 struct PushedSource: View {
     @State var source: Source
-    var body: some View { SourceView(source: $source) }
+    /// #106: views opened from this pushed grid's back menu (tap back = previous one, then the screen before)
+    @State private var trail: [Source] = []
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var history = AlbumHistory.shared
+
+    var body: some View {
+        SourceView(source: $source)
+            // #106: hold the back arrow = the views you came through + recent albums / searches, jump to one
+            .navigationBarBackButtonHidden(true)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Menu {
+                        if !trail.isEmpty {
+                            Section("Back in this screen") {
+                                ForEach(Array(trail.enumerated().reversed()), id: \.offset) { i, s in
+                                    Button(s.title) { source = s; trail.removeSubrange(i...) }
+                                }
+                            }
+                        }
+                        Section("Recent views") {
+                            ForEach(Array(history.items.filter { $0.source.identityIgnoringSort != source.identityIgnoringSort }.prefix(12))) { e in
+                                Button { trail.append(source); source = e.source } label: {
+                                    Label(e.source.title, systemImage: AlbumHistory.icon(e.source))
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                    } primaryAction: {
+                        if let t = trail.popLast() { source = t } else { dismiss() }
+                    }
+                    .accessibilityIdentifier("pushed-back")
+                }
+            }
+            .background(SwipeBackEnabler().frame(width: 0, height: 0))
+            .onAppear { history.add(source) }
+            .onChange(of: source) { s in history.add(s) }
+    }
+}
+
+/// #106: hiding the system back button also turns off the edge swipe back; this puts it back on
+/// for the screen it sits in (the holder is the pop gesture's delegate while the screen is shown).
+struct SwipeBackEnabler: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Holder { Holder() }
+    func updateUIViewController(_ vc: Holder, context: Context) {}
+
+    final class Holder: UIViewController, UIGestureRecognizerDelegate {
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            navigationController?.interactivePopGestureRecognizer?.isEnabled = true
+            navigationController?.interactivePopGestureRecognizer?.delegate = self
+        }
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            (navigationController?.viewControllers.count ?? 0) > 1
+        }
+    }
 }
 
 struct AlbumsTab: View {
@@ -219,6 +275,12 @@ struct AlbumsTab: View {
                                 Menu {
                                     ForEach(Array(backStack.enumerated().reversed().prefix(12)), id: \.offset) { i, s in
                                         Button(s.title) { goBack(to: i) }
+                                    }
+                                    // #106: also the recent albums / searches, like the pushed screens' back menu
+                                    Section("Recent views") {
+                                        ForEach(Array(history.items.filter { $0.source.identityIgnoringSort != source?.identityIgnoringSort }.prefix(10))) { e in
+                                            Button { goHistory(e.source) } label: { Label(e.source.title, systemImage: AlbumHistory.icon(e.source)) }
+                                        }
                                     }
                                 } label: {
                                     Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))

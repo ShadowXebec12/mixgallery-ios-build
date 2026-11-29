@@ -280,8 +280,11 @@ struct DrawerAllFilters: View {
 
     @ViewBuilder
     private var dateRows: some View {
-        field("From YYYY-MM-DD", $dateFrom) { v in edit { $0.dateFrom = v } }
-        field("To YYYY-MM-DD", $dateTo) { v in edit { $0.dateTo = v } }
+        // #106: calendar pickers, applied as soon as a day is picked
+        CompactDateField(title: "From", value: $dateFrom) { v in edit { $0.dateFrom = v } }
+            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+        CompactDateField(title: "To", value: $dateTo) { v in edit { $0.dateTo = v } }
+            .listRowBackground(Color.clear).listRowSeparator(.hidden)
     }
 
     private func field(_ ph: String, _ b: Binding<String>, _ commit: @escaping (String) -> Void) -> some View {

@@ -52,6 +52,7 @@ WIKI_TAGS = {
 LOG = []
 LOCK = threading.Lock()
 STARS = {}
+NOTES = {}      # #106: path -> set of notes
 FAVS = {"images": {}, "images_v3": {}, "mixes": {}, "mixes_v3": {}}
 LABEL_EDITS = {}      # path -> current labels (after /label edits)
 QUICK = {}            # path -> set of quick-tag lists
@@ -321,6 +322,45 @@ class H(BaseHTTPRequestHandler):
             labs = [{"label": g + " from side", "count": 3, "v45": 2, "v3": 0, "v5": 1},
                     {"label": g + " lower body", "count": 0, "v45": 0, "v3": 0, "v5": 0}] if g else []
             return self._send(200, {"group": g, "labels": labs})
+        # #106 routes (same shapes as gallery_server.py / mg106.py)
+        if route == "/wiki_tree":
+            labs = q.get("label", [])
+            return self._send(200, {"ver": q.get("ver", ["45"])[0], "labels": [
+                {"label": l, "count": 3 - i if i < 3 else 0,
+                 "subs": [{"label": "from side", "count": 2}] if i == 0 else []} for i, l in enumerate(labs)]})
+        if route == "/wiki_label_tags":
+            return self._send(200, {"label": q.get("label", [""])[0], "sub": "", "ver": "45", "total": 3, "read": 3,
+                                    "sections": {"face": [{"tag": "aged up", "count": 3}, {"tag": "smirk", "count": 1}],
+                                                 "clothes": [], "scene": [], "body": [{"tag": "huge ass", "count": 2}],
+                                                 "pose": [], "sex_acts": [], "male": []}})
+        if route == "/wiki_label_paths":
+            return self._send(200, {"paths": [r["p"] for r in everything[:3]]})
+        if route == "/pose_combo_albums":
+            return self._send(200, {"ver": q.get("ver", ["45"])[0], "albums": sorted(V45.keys())})
+        if route == "/pose_combos":
+            return self._send(200, {"album": q.get("album", [""])[0], "ver": "45", "images": 3,
+                                    "combos": [{"labels": ["frontal pinup", "from side"], "count": 2}],
+                                    "labels": [{"label": "frontal pinup", "count": 3}, {"label": "from side", "count": 2}]})
+        if route == "/notes_all":
+            with LOCK:
+                cnt = {}
+                for ns in NOTES.values():
+                    for n in ns:
+                        cnt[n] = cnt.get(n, 0) + 1
+            return self._send(200, {"notes": [{"note": k, "count": v} for k, v in sorted(cnt.items(), key=lambda z: -z[1])]})
+        if route == "/note_paths":
+            n = q.get("note", [""])[0].lower()
+            with LOCK:
+                return self._send(200, {"paths": [p for p, ns in NOTES.items() if any(n in x.lower() for x in ns)]})
+        if route == "/mg_fileinfo":
+            return self._send(200, {"source": "C:/mock/NAI gens/" + q.get("p", [""])[0].rsplit("/", 1)[-1],
+                                    "others": [], "notes": sorted(NOTES.get(q.get("p", [""])[0], set()))})
+        if route == "/immich_move_dests":
+            return self._send(200, {"groups": [
+                {"ver": "v4.5", "title": "Move (v4.5)", "dests": [{"i": 1, "name": "No name characters", "path": "x"},
+                                                                  {"i": 3, "name": "test styles", "path": "y"}]},
+                {"ver": "v3", "title": "Move (v3)", "dests": [{"i": 1, "name": "no name chars v3", "path": "z"}]},
+                {"ver": "v5", "title": "Move (v5)", "dests": [{"i": 1, "name": "no name v5", "path": "w"}]}]})
         if route == "/job_history":
             jobs = [{"file": "20261118_1%04d_job.json" % i, "id": "id%04d" % i,
                      "model": ["v4.5", "v4.5", "v5", "v3"][i % 4], "time": "2026-11-18 10:%02d:00" % (i % 60),
@@ -704,6 +744,25 @@ class H(BaseHTTPRequestHandler):
             body = json.loads(raw.decode("utf-8")) if raw and raw[:1] in (b"{", b"[") else None
         except Exception:
             body = None
+        if u.path in ("/notes_for", "/notes_set"):
+            items = [it.get("p", "") for it in (body or {}).get("items") or []]
+            with LOCK:
+                if u.path == "/notes_set":
+                    for p in items:
+                        s = NOTES.setdefault(p, set())
+                        s.update(x.strip() for x in (body or {}).get("add") or [] if x.strip())
+                        s.difference_update((body or {}).get("remove") or [])
+                    LOG.append({"route": u.path, "items": items, "add": (body or {}).get("add"), "remove": (body or {}).get("remove")})
+                    return self._send(200, {"ok": True, "changed": len(items), "skipped": 0})
+                return self._send(200, {"notes": {p: sorted(NOTES[p]) for p in items if NOTES.get(p)}})
+        if u.path in ("/gallery_move", "/gallery_move_undo"):
+            # never touches files: records the call, answers like the live route
+            with LOCK:
+                LOG.append({"route": u.path, "body": body})
+            if u.path == "/gallery_move_undo":
+                return self._send(200, {"ok": True, "undone": 1, "failed": []})
+            return self._send(200, {"ok": True, "moved": len((body or {}).get("items") or []), "folder": "mock",
+                                    "failed": [], "undo": "tok1"})
         if u.path == "/thumbs":
             # batch thumbs: per path a 4-byte big-endian length, then that PNG (same as the live server)
             out = bytearray()

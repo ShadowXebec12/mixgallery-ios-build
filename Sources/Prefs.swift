@@ -246,7 +246,8 @@ enum OrderList: String, CaseIterable, Identifiable {
                     ("gen", "Generate"), ("labels", "Labels"), ("clip", "PC clip"),
                     ("viewSelected", "View selected"), ("slideshow", "Play as slideshow"),
                     ("saveSlides", "Save as slideshow"), ("copy", "Copy names / paths / hashes"),
-                    ("queueJob", "Queue for job"), ("immich", "Immich album"), ("save", "Save to Photos")]
+                    ("queueJob", "Queue for job"), ("immich", "Immich album"), ("save", "Save to Photos"),
+                    ("note", "Note"), ("move", "Move on PC")]
         case .tagGroups:
             return [("pose", "Pose labels"), ("meta", "Meta labels"), ("style", "Styles")]
         case .tileButtons:
@@ -293,7 +294,18 @@ enum OrderList: String, CaseIterable, Identifiable {
     /// item and showing it again keeps its place in the list.
     private var hiddenKey: String { "hidden_" + rawValue }
 
-    var hidden: Set<String> { Set(UserDefaults.standard.stringArray(forKey: hiddenKey) ?? defaultHidden) }
+    var hidden: Set<String> {
+        let d = UserDefaults.standard
+        // #106: Note and Move start in More even when the pill bar was customised before they existed
+        if self == .pillBar && !d.bool(forKey: "mig106_pill") {
+            if var saved = d.stringArray(forKey: hiddenKey) {
+                saved += ["note", "move"].filter { !saved.contains($0) }
+                d.set(saved, forKey: hiddenKey)
+            }
+            d.set(true, forKey: "mig106_pill")
+        }
+        return Set(d.stringArray(forKey: hiddenKey) ?? defaultHidden)
+    }
 
     func setHidden(_ ids: Set<String>) { UserDefaults.standard.set(Array(ids), forKey: hiddenKey) }
 
@@ -303,7 +315,7 @@ enum OrderList: String, CaseIterable, Identifiable {
     private var defaultHidden: [String] {
         switch self {
         case .tileButtons: return ["prompt", "mix", "body", "bodyPose", "actual", "female", "male", "name", "path"]
-        case .pillBar: return ["viewSelected", "slideshow", "saveSlides", "copy", "queueJob", "immich", "save"]
+        case .pillBar: return ["viewSelected", "slideshow", "saveSlides", "copy", "queueJob", "immich", "save", "note", "move"]
         case .gridMenu: return ["copyHash", "fav", "rate5", "regen", "i2i", "gen", "addLabel", "pcClip", "queueJob", "save", "slideshow"]
         default: return []
         }

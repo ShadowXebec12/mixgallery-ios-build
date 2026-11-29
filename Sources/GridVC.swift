@@ -1361,10 +1361,20 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         let i = flat(indexPath)
         guard has(i) else { return nil }
         let r = rows[i]
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        // #84 / #106: a large preview of the image (was the small tile), full image loads into it
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: { BigPreviewVC(row: r) }) { [weak self] _ in
             // #84: up to 8 entries. Labels picked in Settings > Grid > Long press labels come first
             // (tap toggles the label on this image), then Settings > Order > Grid long press menu.
             var items: [UIAction] = []
+            // #106: compact label row on top: repeat the last label used, then the picked labels
+            var quick: [UIAction] = []
+            let haveQ = Set(r.labels.map { $0.lowercased() })
+            if let lastL = RecentLabels.list.first, !lastL.isEmpty {
+                let on = !r.wd && haveQ.contains(lastL.lowercased())
+                quick.append(UIAction(title: "↻ " + lastL, image: UIImage(systemName: on ? "checkmark" : "arrow.clockwise")) { _ in
+                    self?.onMenuAction?((on ? "unlabel:" : "label:") + lastL, i)
+                })
+            }
             // #87: with images selected, the first entry opens the viewer on just those
             if let self = self, self.selecting, !self.selected.isEmpty {
                 items.append(UIAction(title: "View selected (\(self.selected.count))", image: UIImage(systemName: "rectangle.stack")) { _ in
@@ -1374,9 +1384,11 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             let have = Set(r.labels.map { $0.lowercased() })
             for l in Prefs.gridMenuLabels.prefix(8) {
                 let on = !r.wd && have.contains(l.lowercased())
-                items.append(UIAction(title: l, image: UIImage(systemName: on ? "checkmark" : "tag")) { _ in
+                let a = UIAction(title: l, image: UIImage(systemName: on ? "checkmark" : "tag")) { _ in
                     self?.onMenuAction?((on ? "unlabel:" : "label:") + l, i)
-                })
+                }
+                // the first few labels sit in the compact row, the rest in the list as before
+                if quick.count < 4 { quick.append(a) } else { items.append(a) }
             }
             for id in OrderList.gridMenu.visible {
                 if items.count >= 8 { break }
@@ -1405,9 +1417,57 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
                     items.append(UIAction(title: name, image: UIImage(systemName: icon)) { _ in self?.onMenuAction?(id, i) })
                 }
             }
-            return UIMenu(children: items)
+            guard !quick.isEmpty else { return UIMenu(children: items) }
+            let row = UIMenu(title: "", options: .displayInline, children: quick)
+            row.preferredElementSize = .small
+            return UIMenu(children: [row] + items)
         }
     }
+}
+
+/// #84 / #106: hold a grid tile = this large preview (thumbnail at once, then the full image),
+/// about 85% of the screen width at the image's own shape.
+final class BigPreviewVC: UIViewController {
+    private let row: Row
+    private let iv = UIImageView()
+    private var task: URLSessionDataTask?
+
+    init(row: Row) {
+        self.row = row
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        iv.contentMode = .scaleAspectFit
+        iv.frame = view.bounds
+        iv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(iv)
+        if let t = API.url("/thumb", ["p": row.p]), let img = ImageLoader.shared.cached(t) { show(img) }
+        else { size(for: CGSize(width: 3, height: 4)) }
+        if let u = API.url("/img", ["p": row.p]) {
+            task = ImageLoader.shared.load(u) { [weak self] img in
+                if let img = img { self?.show(img) }
+            }
+        }
+    }
+
+    private func show(_ img: UIImage) {
+        iv.image = img
+        size(for: img.size)
+    }
+
+    private func size(for s: CGSize) {
+        let screen = UIScreen.main.bounds.size
+        let w = screen.width * 0.86
+        let h = min(screen.height * 0.62, w * max(0.5, s.height / max(1, s.width)))
+        preferredContentSize = CGSize(width: min(w, h * s.width / max(1, s.height)), height: h)
+    }
+
+    deinit { task?.cancel() }
 }
 
 extension GridVC: UIGestureRecognizerDelegate {

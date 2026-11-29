@@ -766,6 +766,12 @@ struct SearchTab: View {
         }.prefix(6))
     }
 
+    /// #106: the typed text without a leading "note:"
+    private var noteQuery: String {
+        let t = q
+        return t.lowercased().hasPrefix("note:") ? String(t.dropFirst(5)).trimmingCharacters(in: .whitespaces) : t
+    }
+
     private var looksLikeId: Bool {
         let t = q.uppercased()
         return t.count == 6 && t.allSatisfy { $0.isLetter || $0.isNumber } && t.contains(where: { $0.isNumber })
@@ -819,6 +825,14 @@ struct SearchTab: View {
         }
         Section("Other searches") {
             sugRow("number", "Hash contains " + q, "") { open(global { $0.hashq = q }) }
+            // #106: "note:" or any text = images whose note contains it
+            sugRow("note.text", "Note contains " + noteQuery, "") {
+                let nq = noteQuery
+                Task { @MainActor in
+                    let ps = (try? await NotesAPI.paths(nq, contains: true)) ?? []
+                    open(Source(kind: .paths, name: "Note: " + nq, paths: ps))
+                }
+            }
             if looksLikeId {
                 sugRow("number", "Prompt id " + q.uppercased(), "") { open(global { $0.pids = [q.uppercased()] }) }
                 sugRow("number", "Mix id " + q.uppercased(), "") { open(Source(kind: .mix, name: q.uppercased())) }
@@ -863,6 +877,9 @@ struct SearchTab: View {
             Button { open(Source(kind: .global, name: "", v3: v3, v5: v5 ? true : nil)) } label: {
                 Label(v3 ? "Browse all V3 albums" : "Browse all albums", systemImage: "globe")
             }
+            // #106: images by note (free text, not labels)
+            NavigationLink { NotesSearchList { s in open(s) } } label: { Label("Notes", systemImage: "note.text") }
+                .accessibilityIdentifier("search-notes")
         }
         if !saved.items.isEmpty {
             Section("Saved searches") {
