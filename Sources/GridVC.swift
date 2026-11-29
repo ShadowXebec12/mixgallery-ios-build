@@ -131,7 +131,7 @@ final class ThumbCell: UICollectionViewCell {
     private let caption = UILabel()
     private let badge = UILabel()
     private var token: ThumbToken?
-    private var key = ""
+    private(set) var key = ""     // path of the thumbnail this tile shows ("" = none)
     var onHeart: (() -> Void)?
     var onPick: (() -> Void)?
     /// Tapping one of the copy chips, with the chip's id ("prompt", "mix", "body", ...).
@@ -1204,9 +1204,13 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         // #106 wrong thumbs after a sort change: a re-sort refills only the tiles on screen, but tiles the
         // grid had already prepared just off screen (prefetch) came in later still showing the old order.
         // Refill every tile as it appears (configure() skips the reload when the path is unchanged).
+        // Only a tile that shows another image than its slot wants is refilled (no extra work while scrolling).
         if let c = cell as? ThumbCell {
             let i = flat(indexPath)
-            if has(i) { fill(c, i) } else { fillBlank(c, i) }
+            let want = has(i) ? rows[i].p : (thumbPathAt?(i) ?? "")
+            if c.key != want {
+                if has(i) { fill(c, i) } else { fillBlank(c, i) }
+            }
         }
         if !sparse && flat(indexPath) >= rows.count - keepAhead { onNearEnd?() }
     }

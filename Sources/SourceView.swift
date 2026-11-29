@@ -728,6 +728,8 @@ struct PromptRoute: Identifiable {
 
 struct PromptIdScreen: View {
     @State private var source: Source
+    @State private var trail: [Source] = []          // #106 back menu
+    @ObservedObject private var history = AlbumHistory.shared
     let onBack: () -> Void
 
     init(start: Source, onBack: @escaping () -> Void) {
@@ -740,8 +742,26 @@ struct PromptIdScreen: View {
             SourceView(source: $source)
                 .toolbar {
                     ToolbarItem(placement: .navigationBarLeading) {
-                        Button { onBack() } label: {
+                        // #106: tap = back (as before); hold = views opened from here + recent albums / searches
+                        Menu {
+                            if !trail.isEmpty {
+                                Section("Back in this screen") {
+                                    ForEach(Array(trail.enumerated().reversed()), id: \.offset) { i, s in
+                                        Button(s.title) { source = s; trail.removeSubrange(i...) }
+                                    }
+                                }
+                            }
+                            Section("Recent views") {
+                                ForEach(Array(history.items.filter { $0.source.identityIgnoringSort != source.identityIgnoringSort }.prefix(12))) { e in
+                                    Button { trail.append(source); source = e.source } label: {
+                                        Label(e.source.title, systemImage: AlbumHistory.icon(e.source))
+                                    }
+                                }
+                            }
+                        } label: {
                             Label("Back", systemImage: "chevron.backward")
+                        } primaryAction: {
+                            if let t = trail.popLast() { source = t } else { onBack() }
                         }
                         .accessibilityIdentifier("prompt-back")
                     }
@@ -1349,14 +1369,13 @@ struct GridScreen: View {
 
     @ViewBuilder private var fixMenu: some View {
         // #106: order and visibility from Settings > Order > Fix menu (same items as before by default)
-        ForEach(MenuOrder.fix.visible(MenuOrder.defaults(.fix)), id: \.self) { id in
-            if id.hasPrefix("qt:") {
-                let k = String(id.dropFirst(3))
-                Button(QuickTags.all.first { $0.key == k }?.title ?? k) { remember("fix", id); batchQuickTag(k) }
-            } else {
-                labelButton("fix", String(id.dropFirst(6)))
-            }
+        let ids = MenuOrder.fix.visible(MenuOrder.defaults(.fix))
+        ForEach(ids.filter { $0.hasPrefix("qt:") }, id: \.self) { id in
+            let k = String(id.dropFirst(3))
+            Button(QuickTags.all.first { $0.key == k }?.title ?? k) { remember("fix", id); batchQuickTag(k) }
         }
+        Divider()
+        ForEach(ids.filter { !$0.hasPrefix("qt:") }, id: \.self) { id in labelButton("fix", String(id.dropFirst(6))) }
     }
 
     @ViewBuilder private var poseMenu: some View {
