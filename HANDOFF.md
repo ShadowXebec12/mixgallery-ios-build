@@ -2,6 +2,12 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-11-29 - Filters sheet: style labels under "Not in this view" (branch fix/106-round, app only, NO IPA yet)
+Plain summary: style labels (plus char ref / Vibe transfer, flagged as styles by the server) now list under "In this view"; yamathegod style now shows in Ungrouped. Pose drawer views and albums.
+- Cause: `labelCounts` (FilterSheet, DrawerFilters) removed every `facets.styles` key, a leftover from the old separate Style tab. label_groups.txt has its own Style tab, so those labels counted as 0 there. Now removed only when label_groups has no Style tab.
+- Verified: old vs new grouping logic replayed against live 8899. Swift NOT compiled.
+- Still open: /pose_base_imgs ignores included labels (doggystyle + main styles still returns all 17,755); drawer counts come from the search index, not the grid's rows (V5 boy and girl frontal 808 vs 204); top row pills wrap mid-word.
+
 ## 2026-11-29 - round 106 (branch fix/106-round, app e885b60 + peer 8543c77 merged, gallery 2293453 LIVE 8899; CI run 46280383006; NOT phone-tested)
 Plain summary:
 - Wrong thumbs after a sort change: tiles the grid had prepared just off screen kept the old order's image. GridVC refills every tile in willDisplay (b2a976c).
