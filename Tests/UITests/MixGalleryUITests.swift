@@ -430,7 +430,7 @@ final class MixGalleryUITests: XCTestCase {
         need(el("charpick-fav-yae miko"), "favorites list")
         el("charpick-fav-yae miko").tap()
         el("charpick-fav-doll (one piece)").tap()
-        need(el("charpick-picked-yae miko"), "picked section")
+        need(el("charpick-tab-picked"), "picked tab")
         shot("15 char picker")
         el("charpick-done").tap()
         need(el("job-run"), "run button")

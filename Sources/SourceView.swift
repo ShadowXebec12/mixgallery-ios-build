@@ -943,6 +943,7 @@ struct GridScreen: View {
                               sparse: model.sparse,
                               thumbPathAt: { i in model.thumbPath(i) },
                               pathsVersion: model.pathsVersion,
+                              canPin: source.pinView != nil,
                               onSelectGroup: { r in selectGroup(r) })
             if model.rows.isEmpty {
                 if let e = model.error {
@@ -1110,8 +1111,9 @@ struct GridScreen: View {
                 if let a = n.userInfo?["adds"] as? [String], !a.isEmpty { model.updateLabels(paths: Set(ps), labels: a, add: true) }
                 if let r = n.userInfo?["removes"] as? [String], !r.isEmpty { model.updateLabels(paths: Set(ps), labels: r, add: false) }
             }
-            let anyAdd = (n.userInfo?["adds"] as? [String]).map { !$0.isEmpty } ?? true
-            guard (source.hidesLabeled && real) || (Prefs.hideAfterLabel && anyAdd),
+            // #106: only the label types picked in "Hide after labeling" hide the image
+            let hides = (n.userInfo?["adds"] as? [String]).map { HideTypes.hides($0) } ?? true
+            guard (source.hidesLabeled && real) || (Prefs.hideAfterLabel && hides),
                   let ps = n.userInfo?["paths"] as? [String] else { return }
             pendingRemoval.formUnion(ps)
             if opened == nil { flushRemovals() }      // while the viewer is open, wait until it closes
@@ -1276,6 +1278,7 @@ struct GridScreen: View {
         case "save": pillButton(id, "square.and.arrow.down", "save") { batch("Save") { r in try await PhotoSaver.save(path: r.p) } }
         case "note": pillButton(id, "note.text", "note") { openNote() }
         case "move": pillButton(id, "folder", "move") { openMove() }
+        case "pin": pillButton(id, selectionPinned ? "pin.slash" : "pin", "pin") { pinSelection() }
         default: EmptyView()
         }
     }
@@ -1466,6 +1469,13 @@ struct GridScreen: View {
             .accessibilityIdentifier("pill-note")
         case "move": Button { openMove() } label: { Label("Move on PC...", systemImage: "folder") }
             .accessibilityIdentifier("pill-move")
+        case "pin":
+            if source.pinView != nil {
+                Button { pinSelection() } label: {
+                    Label(selectionPinned ? "Unpin" : "Pin to top", systemImage: selectionPinned ? "pin.slash" : "pin")
+                }
+                .accessibilityIdentifier("pill-pin")
+            }
         default: EmptyView()
         }
     }
@@ -1638,6 +1648,37 @@ struct GridScreen: View {
         Task { @MainActor in await model.fill(idx) }
     }
 
+    /// #106: pin / unpin images at the top of this view (saved on the PC by hash or file id), then reload it.
+    private func setPins(_ rs: [Row], on: Bool) {
+        guard let view = source.pinView else { show("This view cannot pin images"); return }
+        guard !rs.isEmpty else { show("Nothing selected"); return }
+        let items = rs.map { ["p": $0.p, "h": $0.h ?? ""] }
+        let src = source
+        Task { @MainActor in
+            do {
+                try await API.postJSON("/grid_pins", ["view": view, "on": on, "items": items])
+                selected = []           // the rows move, so the picked positions would point at other images
+                show(on ? "Pinned \(rs.count) to the top" : "Unpinned \(rs.count)")
+                model.reload(fetch: { page in try await gridFetch(src, page) }, paths: { try await fetchPaths(src) },
+                             snapKey: PathSnapshots.key(src))
+            } catch {
+                show("Pin failed: " + error.localizedDescription)
+            }
+        }
+    }
+
+    /// Selection: everything already pinned = unpin, else pin.
+    private var selectionPinned: Bool { let rs = selectedRows; return !rs.isEmpty && rs.allSatisfy { $0.pin } }
+
+    private func pinSelection() {
+        let want = selected
+        Task { @MainActor in
+            await model.fill(want)
+            let rs = want.sorted().compactMap { $0 < model.rows.count && !model.rows[$0].isBlank ? model.rows[$0] : nil }
+            setPins(rs, on: !rs.allSatisfy { $0.pin })
+        }
+    }
+
     private func gridMenuAction(_ id: String, _ i: Int) {
         if id == "viewSelected" {          // before the guard: the tapped row may not be fetched yet
             let want = selected
@@ -1656,6 +1697,7 @@ struct GridScreen: View {
             slidePlay = SlidePlay(rows: Array(model.rows[i...].prefix(while: { !$0.isBlank })), v3: source.v3)
             return
         }
+        if id == "pin" { setPins([model.rows[i]], on: !model.rows[i].pin); return }
         let keep = selected
         selected = [i]
         if id.hasPrefix("label:") || id.hasPrefix("unlabel:") {
@@ -1902,7 +1944,7 @@ struct GridScreen: View {
             model.updateLabels(paths: Set(done), labels: labels, add: op == "add")
             removedSinceBatch = 0
             if op == "add" && !done.isEmpty {
-                NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": done, "real": real])
+                NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": done, "real": real, "adds": labels])
             }
             try? await Task.sleep(nanoseconds: 150_000_000)
             flushRemovals()
@@ -2247,7 +2289,7 @@ func gridFetch(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
         let ls = rows[i].wd ? rows[i].labels
             : rows[i].labels.filter { key == "metalabel" ? cat.isMeta($0) : lg.isPose($0) }
         // pose sort: same groups as the DOpus Pose Group column (server sends them as `pg`)
-        rows[i].album = (key == "poselabel" ? rows[i].pg : nil) ?? ls.first ?? "No label"
+        rows[i].album = rows[i].pin ? "Pinned" : ((key == "poselabel" ? rows[i].pg : nil) ?? ls.first ?? "No label")
     }
     return (rows, total)
 }

@@ -200,7 +200,7 @@ enum Prefs {
 // MARK: - User-ordered lists (Settings > Order): what shows first
 
 enum OrderList: String, CaseIterable, Identifiable {
-    case promptSections, viewerMenu, batchActions, pillBar, tagGroups, tileButtons, gridMenu, drawerGroups
+    case promptSections, viewerMenu, batchActions, pillBar, tagGroups, tileButtons, gridMenu, drawerGroups, charTabs
 
     var id: String { rawValue }
     private var key: String { "order_" + rawValue }
@@ -215,6 +215,7 @@ enum OrderList: String, CaseIterable, Identifiable {
         case .tileButtons: return "Buttons over each image"
         case .gridMenu: return "Grid long press menu (first 6)"
         case .drawerGroups: return "Drawer filter groups (All filters)"
+        case .charTabs: return "Character picker tabs"
         }
     }
 
@@ -247,7 +248,7 @@ enum OrderList: String, CaseIterable, Identifiable {
                     ("viewSelected", "View selected"), ("slideshow", "Play as slideshow"),
                     ("saveSlides", "Save as slideshow"), ("copy", "Copy names / paths / hashes"),
                     ("queueJob", "Queue for job"), ("immich", "Immich album"), ("save", "Save to Photos"),
-                    ("note", "Note"), ("move", "Move on PC")]
+                    ("note", "Note"), ("move", "Move on PC"), ("pin", "Pin to top")]
         case .tagGroups:
             return [("pose", "Pose labels"), ("meta", "Meta labels"), ("style", "Styles")]
         case .tileButtons:
@@ -270,6 +271,9 @@ enum OrderList: String, CaseIterable, Identifiable {
             return [("Chars", "Chars"), ("Series", "Series"), ("Mixes", "Mixes"), ("Pose", "Pose"), ("Meta", "Meta"),
                     ("Inpaint", "Inpaint"), ("Frame", "Frame"), ("Male", "Male"), ("Body", "Body"), ("Scene", "Scene"),
                     ("Style", "Style"), ("Chunks", "Chunks"), ("Quick", "Quick"), ("Text", "Text"), ("Dates", "Dates")]
+        case .charTabs:
+            return [("refs", "Refs"), ("favorites", "Favorites"), ("recent", "Recent"), ("genned", "Genned"),
+                    ("danbooru", "Danbooru"), ("database", "Database"), ("waifulist", "Waifulist"), ("clips", "Clips")]
         }
     }
 
@@ -304,6 +308,10 @@ enum OrderList: String, CaseIterable, Identifiable {
             }
             d.set(true, forKey: "mig106_pill")
         }
+        if self == .pillBar && !d.bool(forKey: "mig107_pill") {      // Pin starts in More too
+            if let saved = d.stringArray(forKey: hiddenKey), !saved.contains("pin") { d.set(saved + ["pin"], forKey: hiddenKey) }
+            d.set(true, forKey: "mig107_pill")
+        }
         return Set(d.stringArray(forKey: hiddenKey) ?? defaultHidden)
     }
 
@@ -315,7 +323,7 @@ enum OrderList: String, CaseIterable, Identifiable {
     private var defaultHidden: [String] {
         switch self {
         case .tileButtons: return ["prompt", "mix", "body", "bodyPose", "actual", "female", "male", "name", "path"]
-        case .pillBar: return ["viewSelected", "slideshow", "saveSlides", "copy", "queueJob", "immich", "save", "note", "move"]
+        case .pillBar: return ["viewSelected", "slideshow", "saveSlides", "copy", "queueJob", "immich", "save", "note", "move", "pin"]
         case .gridMenu: return ["copyHash", "fav", "rate5", "regen", "i2i", "gen", "addLabel", "pcClip", "queueJob", "save", "slideshow"]
         default: return []
         }

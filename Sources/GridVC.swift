@@ -66,6 +66,7 @@ struct GridRepresentable: UIViewControllerRepresentable {
     /// GridModel.thumbPath: the thumbnail of a slot whose row has not arrived yet (whole-album path list).
     var thumbPathAt: ((Int) -> String?)? = nil
     var pathsVersion: Int = 0
+    var canPin: Bool = false
     /// #90: the Select button on a group header: every image of that group (flat row indexes)
     var onSelectGroup: ((Range<Int>) -> Void)? = nil
 
@@ -101,6 +102,7 @@ struct GridRepresentable: UIViewControllerRepresentable {
         vc.isV3 = isV3
         vc.groupByAlbum = groupByAlbum
         vc.starBadges = starBadges
+        vc.canPin = canPin
         if vc.groupList != groupList { vc.groupList = groupList; vc.groupsDirty = true }
         vc.showCaptions = UserDefaults.standard.bool(forKey: "tileCaptions")
         vc.setMode(shape: shape, columns: columns, tileButtons: tileButtons, ratingsVersion: ratingsVersion,
@@ -131,6 +133,32 @@ final class ThumbCell: UICollectionViewCell {
     private let caption = UILabel()
     private let badge = UILabel()
     private var token: ThumbToken?
+    /// GridVC.decorStamp when this tile was last decorated
+    var stamp = -1
+    private lazy var pinIcon: UIImageView = {
+        let v = UIImageView(image: UIImage(systemName: "pin.fill"))
+        v.tintColor = .systemOrange
+        v.contentMode = .center
+        v.backgroundColor = UIColor(white: 0, alpha: 0.6)
+        v.layer.cornerRadius = 10
+        v.clipsToBounds = true
+        v.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 10, weight: .bold)
+        v.frame = CGRect(x: contentView.bounds.width - 24, y: contentView.bounds.height - 42, width: 20, height: 20)
+        v.autoresizingMask = [.flexibleLeftMargin, .flexibleTopMargin]
+        v.isAccessibilityElement = true
+        v.accessibilityIdentifier = "tile-pin"
+        contentView.addSubview(v)
+        return v
+    }()
+    private var pinned = false
+
+    /// #106: pinned to the top of this view
+    func setPin(_ on: Bool) {
+        guard on != pinned else { return }
+        pinned = on
+        pinIcon.isHidden = !on
+    }
+
     private(set) var key = ""     // path of the thumbnail this tile shows ("" = none)
     var onHeart: (() -> Void)?
     var onPick: (() -> Void)?
@@ -821,6 +849,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         let oldRows = rows
         let old = oldRows.count
         rows = new
+        decorStamp &+= 1
         rebuildSections()
         computeBands()
         guard isViewLoaded else { return }
@@ -870,6 +899,12 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
                     let y = min(maxY, max(-cv.adjustedContentInset.top, a.frame.minY - dy))
                     cv.setContentOffset(CGPoint(x: 0, y: y), animated: false)
                 }
+            }
+        } else {
+            // #107: same images, only their labels / stars changed. Grouped views (mix and prompt chips) had
+            // no redraw for that, so a label set in the single viewer never showed on their tiles.
+            for case let cell as ThumbCell in cv.visibleCells {
+                if let p = cv.indexPath(for: cell) { decorate(cell, flat(p)) }
             }
         }
         tryRestore()
@@ -935,9 +970,16 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         onNeedMoreForRestore?()
     }
 
+    /// Bumped on every change of the rows; a tile decorated before that is decorated again when it appears.
+    private var decorStamp = 0
+    /// #106: this view can pin images to its top
+    var canPin = false
+
     private func decorate(_ cell: ThumbCell, _ i: Int) {
         guard has(i) else { return }
         let r = rows[i]
+        cell.stamp = decorStamp
+        cell.setPin(r.pin)
         cell.chipOrder = tileOrder
         cell.decorate(selected: selected.contains(i),
                       buttons: tileButtons,
@@ -998,6 +1040,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             guard let info = try? await API.promptJSON(r.p, v3: v3) else {
                 self.onCopied?("Could not read the prompt"); return
             }
+            let info = (info["edited"] as? [String: Any]) ?? info      // an edited prompt is what gets copied
             let secs = (info["sections"] as? [String: Any]) ?? [:]
             func text(_ v: Any?) -> String {
                 if let s = v as? String { return s }
@@ -1165,6 +1208,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
     /// A slot whose row has not arrived: no buttons or labels yet, but already its thumbnail when the
     /// album's path list knows it (Immich-style: the image is there before its details).
     private func fillBlank(_ cell: ThumbCell, _ i: Int) {
+        cell.setPin(false)
         let p = thumbPathAt?(i)
         cell.blank(keep: p)
         if let p = p { cell.configure(path: p, fit: shape == .fit) }
@@ -1210,6 +1254,8 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             let want = has(i) ? rows[i].p : (thumbPathAt?(i) ?? "")
             if c.key != want {
                 if has(i) { fill(c, i) } else { fillBlank(c, i) }
+            } else if c.stamp != decorStamp {
+                decorate(c, i)      // #107: prepared off screen before the labels changed
             }
         }
         if !sparse && flat(indexPath) >= rows.count - keepAhead { onNearEnd?() }
@@ -1420,6 +1466,11 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
                     let icon = OrderList.gridMenuIcon(id)
                     items.append(UIAction(title: name, image: UIImage(systemName: icon)) { _ in self?.onMenuAction?(id, i) })
                 }
+            }
+            if self?.canPin == true {
+                items.append(UIAction(title: r.pin ? "Unpin" : "Pin to top", image: UIImage(systemName: r.pin ? "pin.slash" : "pin")) { _ in
+                    self?.onMenuAction?("pin", i)
+                })
             }
             guard !quick.isEmpty else { return UIMenu(children: items) }
             let row = UIMenu(title: "", options: .displayInline, children: quick)

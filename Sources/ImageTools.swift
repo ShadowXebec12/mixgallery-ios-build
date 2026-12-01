@@ -191,9 +191,10 @@ struct LabelsSheet: View {
                 else if op == "add" { if !labels.contains(label) { labels.append(label) } }
                 else { labels.removeAll { $0 == label } }
                 status = (op == "add" ? "Added " : "Removed ") + label
-                if op == "add" && !catalog.isMeta(label) {
-                    NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": [row.p]])
-                }
+                NotificationCenter.default.post(name: .imagesLabeled, object: nil,
+                                                userInfo: ["paths": [row.p], "real": op == "add" && !catalog.isMeta(label),
+                                                           "adds": op == "add" ? [label] : [String](),
+                                                           "removes": op == "add" ? [String]() : [label]])
             } catch {
                 status = "Failed: " + error.localizedDescription
             }

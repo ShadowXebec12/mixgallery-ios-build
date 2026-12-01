@@ -36,13 +36,15 @@ struct Row: Decodable, Identifiable, Hashable {
     /// #87: Unlabeled albums: every real label (style labels too) for the grid badges; `labels` there
     /// holds only pose labels or the WD guess
     var rl: [String]?
+    /// #106: pinned to the top of the view this row was fetched for
+    var pin = false
     /// Labels the grid badges look at.
     var badgeLabels: [String] { rl ?? labels }
     var id: String { p }
     /// A grid slot whose row has not been fetched yet (GridModel random access): empty path.
     var isBlank: Bool { p.isEmpty }
 
-    enum K: String, CodingKey { case p, n, s, h, pid, mid, stars, d, labels, fz, album, pid3, nopose, wd, pg, pgn, rl }
+    enum K: String, CodingKey { case p, n, s, h, pid, mid, stars, d, labels, fz, album, pid3, nopose, wd, pg, pgn, rl, pin }
 
     /// A bare image path (mix samples, wiki tag samples): the name is the last path component.
     init(path: String) {
@@ -70,6 +72,7 @@ struct Row: Decodable, Identifiable, Hashable {
         pg = try? c.decode(String.self, forKey: .pg)
         pgn = try? c.decode(Int.self, forKey: .pgn)
         rl = try? c.decode([String].self, forKey: .rl)
+        pin = ((try? c.decode(Int.self, forKey: .pin)) ?? 0) == 1
     }
 }
 

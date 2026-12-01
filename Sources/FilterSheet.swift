@@ -14,6 +14,7 @@ struct FilterSheet: View {
     @State private var loading = true
     @State private var err: String?
     @State private var showHide = false
+    @State private var showHideTypes = false
     @AppStorage("hideAfterLabel") private var hideAfterLabel = false
     @StateObject private var catalog = LabelCatalog.shared
     @StateObject private var mixStore = MixStore.shared
@@ -75,6 +76,12 @@ struct FilterSheet: View {
             }
             .presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: $showHideTypes) {
+            NavigationStack {
+                HideTypesView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showHideTypes = false } } }
+            }
+        }
         .task {
             // #88: the counts go out first and load side by side with the lists (they used to wait for all four)
             let src = source
@@ -97,14 +104,7 @@ struct FilterSheet: View {
             pill("Untagged", on: draft.untagged) { draft.untagged.toggle() }
                 .accessibilityIdentifier("filter-untagged")
             // images with a Pose / Framing / Secondary pose label are left out (server side)
-            pill("Hide posed", on: draft.hidePosed == true) { draft.hidePosed = draft.hidePosed == true ? nil : true }
-                .accessibilityIdentifier("filter-hide-posed")
-            // #106: images whose source file was moved into a Move folder (F-key AHK / app moves)
-            pill("Hide moved", on: draft.hideMoved == true) { draft.hideMoved = draft.hideMoved == true ? nil : true }
-                .accessibilityIdentifier("filter-hide-moved")
-            // a setting, not a filter: on at once, in every view (images leave the grid once labeled)
-            pill("Hide labeled", on: hideAfterLabel) { hideAfterLabel.toggle() }
-                .accessibilityIdentifier("filter-hide-after-label")
+            hideMenu
             Spacer()
             Picker("Match", selection: $draft.labelOr) {
                 Text("All").tag(false)
@@ -119,9 +119,38 @@ struct FilterSheet: View {
         .padding(.horizontal, 14)
     }
 
+    /// The Hide filters in one menu, so the row stays on one line. Number = how many are on.
+    private var hideMenu: some View {
+        let n = (draft.hidePosed == true ? 1 : 0) + (draft.hideMoved == true ? 1 : 0) + (hideAfterLabel ? 1 : 0)
+        return Menu {
+            // images with a Pose / Framing / Secondary pose label are left out (server side)
+            Toggle("Posed", isOn: Binding(get: { draft.hidePosed == true }, set: { draft.hidePosed = $0 ? true : nil }))
+                .accessibilityIdentifier("filter-hide-posed")
+            // #106: images whose source file was moved into a Move folder (F-key AHK / app moves)
+            Toggle("Moved", isOn: Binding(get: { draft.hideMoved == true }, set: { draft.hideMoved = $0 ? true : nil }))
+                .accessibilityIdentifier("filter-hide-moved")
+            // a setting, not a filter: on at once, in every view (images leave the grid once labeled)
+            Toggle("After labeling", isOn: $hideAfterLabel)
+                .accessibilityIdentifier("filter-hide-after-label")
+            Divider()
+            Button { showHideTypes = true } label: { Label("Which label types...", systemImage: "tag") }
+                .accessibilityIdentifier("filter-hide-types")
+        } label: {
+            HStack(spacing: 4) {
+                Text(n > 0 ? "Hide \(n)" : "Hide")
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+            }
+            .font(.footnote.weight(.semibold)).lineLimit(1).fixedSize()
+            .padding(.horizontal, 11).padding(.vertical, 6)
+            .background(n > 0 ? Color.accentColor : Color.white.opacity(0.1), in: Capsule())
+            .foregroundColor(n > 0 ? .white : .primary)
+        }
+        .accessibilityIdentifier("filter-hide-menu")
+    }
+
     private func pill(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.footnote.weight(.semibold))
+            Text(title).font(.footnote.weight(.semibold)).lineLimit(1).fixedSize()
                 .padding(.horizontal, 11).padding(.vertical, 6)
                 .background(on ? Color.accentColor : Color.white.opacity(0.1), in: Capsule())
                 .foregroundColor(on ? .white : .primary)
@@ -214,7 +243,7 @@ struct FilterSheet: View {
                 draft = FilterState()
                 draft.sort = sort
             } label: {
-                Text("Clear").frame(maxWidth: .infinity).padding(.vertical, 12)
+                Text("Clear").frame(width: 110).padding(.vertical, 12)
                     .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.plain)
@@ -231,7 +260,6 @@ struct FilterSheet: View {
                     .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.plain)
-            .layoutPriority(1)
             .accessibilityIdentifier("filter-apply")
         }
         .padding(.horizontal, 14).padding(.vertical, 8)

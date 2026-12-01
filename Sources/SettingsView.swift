@@ -94,6 +94,8 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-tilebuttons")
                     Toggle("Show image count", isOn: $showCount)
                     Toggle("Keep filters when switching albums", isOn: $pinFilters)
+                    NavigationLink("Hide after labeling: label types") { HideTypesView() }
+                        .accessibilityIdentifier("settings-hidetypes")
                     Toggle("Clear selection after labeling", isOn: $clearSelAfterLabel)
                         .accessibilityIdentifier("settings-clearselafterlabel")
                     NavigationLink("Always excluded labels (\(Prefs.splitList(permaExclude, "\n").count))") {

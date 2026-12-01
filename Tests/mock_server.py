@@ -651,6 +651,14 @@ class H(BaseHTTPRequestHandler):
 
         if route == "/immich_albums_phone":
             return self._send(200, {"all": ["+ New album", "Immich Favorites", "test styles"]})
+        if route == "/charlist":
+            src = (q.get("src") or [""])[0]
+            items = {"favorites": [["yae miko", "genshin impact", 0, ""], ["doll (one piece)", "one piece", 0, ""]],
+                     "refs": [["yae miko", "genshin impact", 1, ""]],
+                     "aliases": [["jjk", "jujutsu kaisen"]]}.get(src, [["kugisaki nobara", "jujutsu kaisen", 5, ""]])
+            if (q.get("v") or [""])[0] == "1":
+                return self._send(200, {"v": "1", "same": True})
+            return self._send(200, {"v": "1", "items": items})
         if route == "/crefs":
             return self._send(200, {"chars": [{"name": "yae miko", "mode": None, "count": 1},
                                               {"name": "tsukumo yuki", "mode": "character&style", "count": 1}]})

@@ -804,42 +804,77 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
         let paths = targets.map { $0.p }
         let batch = UUID().uuidString       // one Save = one undo step
         Task { @MainActor in
-            var bad = 0
+            // #107: what the server refused never shows as applied. `ok` = (op, label) -> images it took
+            // (or that wait in the retry queue).
+            var refused: [String: Int] = [:]        // label -> images
+            var queued = 0
+            var ok: [(op: String, label: String, paths: [String])] = []
             for (list, op) in [(adds, "add"), (removes, "remove")] where !list.isEmpty {
+                var took: [String: [String]] = [:]
                 var i = 0
                 while i < paths.count {
                     let chunk = Array(paths[i..<min(i + 100, paths.count)])
-                    do {
-                        let d = try await API.postJSON("/label_batch", ["paths": chunk, "labels": list, "op": op], timeout: 180)
-                        var changed: [String: [String]] = [:]
-                        for pair in (d["changes"] as? [[String]]) ?? [] where pair.count == 2 {
-                            changed[pair[1], default: []].append(pair[0])
-                        }
-                        for (l, ps) in changed { LabelUndo.shared.record(paths: ps, labels: [l], op: op, batch: batch) }
-                    } catch {
-                        bad += chunk.count
-                        LabelRetry.shared.enqueue(paths: chunk, labels: list, op: op, error: error)
-                    }
                     i += 100
+                    var tries = [list]
+                    while !tries.isEmpty {
+                        let labels = tries.removeFirst()
+                        do {
+                            let d = try await API.postJSONLoose("/label_batch", ["paths": chunk, "labels": labels, "op": op], timeout: 180)
+                            let res = (d["results"] as? [String: Any]) ?? [:]
+                            let good = chunk.filter { (res[$0] as? Bool) ?? ((d["ok"] as? Bool) ?? true) }
+                            for l in labels {
+                                took[l, default: []] += good
+                                if good.count < chunk.count { refused[l, default: 0] += chunk.count - good.count }
+                            }
+                            var changed: [String: [String]] = [:]
+                            for pair in (d["changes"] as? [[String]]) ?? [] where pair.count == 2 {
+                                changed[pair[1], default: []].append(pair[0])
+                            }
+                            for (l, ps) in changed { LabelUndo.shared.record(paths: ps, labels: [l], op: op, batch: batch) }
+                        } catch {
+                            if LabelRetry.isPermanent(error) {
+                                // one unknown label used to drop the good ones sent with it: try them one by one
+                                if labels.count > 1 { tries += labels.map { [$0] } }
+                                else { for l in labels { refused[l, default: 0] += chunk.count } }
+                            } else {
+                                LabelRetry.shared.enqueue(paths: chunk, labels: labels, op: op, error: error)
+                                queued += chunk.count
+                                for l in labels { took[l, default: []] += chunk }
+                            }
+                        }
+                    }
+                }
+                for l in list { if let ps = took[l], !ps.isEmpty { ok.append((op: op, label: l, paths: ps)) } }
+            }
+            for o in ok {
+                for p in o.paths {
+                    guard let r = targets.first(where: { $0.p == p }) else { continue }
+                    var m = self.meta(for: r)
+                    m.labels.removeAll { $0 == o.label }
+                    if o.op == "add" { m.labels.append(o.label) }
+                    self.store(p, m)
+                    self.noteLabelDelta(p, adds: o.op == "add" ? [o.label] : [], removes: o.op == "add" ? [] : [o.label])
                 }
             }
-            for r in targets {
-                var m = self.meta(for: r)
-                m.labels = m.labels.filter { !removes.contains($0) } + adds.filter { !m.labels.contains($0) }
-                self.store(r.p, m)
-                self.noteLabelDelta(r.p, adds: adds, removes: removes)
-            }
-            RecentLabels.push(adds)
+            RecentLabels.push(ok.filter { $0.op == "add" }.map { $0.label })
             self.renderMeta()
             let n = targets.count == 1 ? "" : " on \(targets.count) images"
-            self.toast(bad == 0 ? "Labels saved" + n : "\(bad) image(s) queued to retry")
+            let bad = refused.count + queued
+            if !refused.isEmpty {
+                self.toast("Refused: " + refused.keys.sorted().joined(separator: ", "))
+            } else {
+                self.toast(queued == 0 ? "Labels saved" + n : "\(queued) image(s) queued to retry")
+            }
             // #84: always tell the grid (captions update, Hide after labeling applies to meta labels
-            // too); "real" says whether a non-meta label was added (Unlabeled views drop only those)
-            let real = adds.filter { !LabelCatalog.shared.isMeta($0) }
-            if !adds.isEmpty || !removes.isEmpty {
+            // too); "real" says whether a non-meta label was added (Unlabeled views drop only those).
+            // One message per set of images, so labels the server took for all of them go together.
+            for ps in Set(ok.map { $0.paths }) {
+                let mine = ok.filter { $0.paths == ps }
+                let a = mine.filter { $0.op == "add" }.map { $0.label }
+                let rm = mine.filter { $0.op == "remove" }.map { $0.label }
                 NotificationCenter.default.post(name: .imagesLabeled, object: nil,
-                                                userInfo: ["paths": paths, "real": !real.isEmpty,
-                                                           "adds": adds, "removes": Array(removes)])
+                                                userInfo: ["paths": ps, "real": a.contains { !LabelCatalog.shared.isMeta($0) },
+                                                           "adds": a, "removes": rm])
             }
             if targets.count > 1 && bad == 0 && Prefs.clearSelAfterLabel {
                 self.selected.removeAll()
@@ -1192,9 +1227,10 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
                     LabelUndo.shared.record(paths: [r.p], labels: [label], op: on ? "add" : "remove")
                 }
                 if on && Prefs.advanceLabel { self.advance(from: r.p) }
-                if on && !LabelCatalog.shared.isMeta(label) {
-                    NotificationCenter.default.post(name: .imagesLabeled, object: nil, userInfo: ["paths": [r.p]])
-                }
+                // #107: always tell the grid which label changed (removals and meta labels too), like the label sheet
+                NotificationCenter.default.post(name: .imagesLabeled, object: nil,
+                                                userInfo: ["paths": [r.p], "real": on && !LabelCatalog.shared.isMeta(label),
+                                                           "adds": on ? [label] : [String](), "removes": on ? [String]() : [label]])
             } catch {
                 LabelRetry.shared.enqueue(paths: [r.p], labels: [label], op: on ? "add" : "remove", error: error)
                 self.toast("Label failed, will retry: " + error.localizedDescription)

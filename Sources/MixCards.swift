@@ -130,6 +130,25 @@ final class MixCardsStore: ObservableObject {
         }.value
     }
 
+    /// #107 Prompt info > Mix card: the card with this mix id, without touching what the Mixes tab shows.
+    /// `versions` in order; the list in memory, then the saved one, then the server.
+    func find(_ id: String, versions: [String]) async -> (MixCard, String)? {
+        for v in versions {
+            if let hit = cache[v]?.mixes.first(where: { $0.id == id }) { return (hit, v) }
+        }
+        for v in versions where cache[v] == nil {
+            if let old = try? Data(contentsOf: Self.diskFile(v)), let f = try? await Self.decode(old),
+               let hit = f.mixes.first(where: { $0.id == id }) { return (hit, v) }
+        }
+        for v in versions where cache[v] == nil {
+            guard let u = API.url(Self.file(v)), let (data, resp) = try? await URLSession.shared.data(from: u),
+                  (resp as? HTTPURLResponse)?.statusCode == 200, let f = try? await Self.decode(data) else { continue }
+            try? data.write(to: Self.diskFile(v), options: .atomic)
+            if let hit = f.mixes.first(where: { $0.id == id }) { return (hit, v) }
+        }
+        return nil
+    }
+
     func load(_ version: String) async {
         want = version
         if let hit = cache[version] {

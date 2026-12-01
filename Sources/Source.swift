@@ -161,6 +161,21 @@ struct Source: Hashable, Codable {
         }
     }
 
+    /// #106: which view's pins this grid shows (album, pose label view, Unlabeled album); nil = cannot pin.
+    /// Filters, sort and chips are not part of it: a pin stays whatever narrows the view.
+    var pinView: String? {
+        let ver = v5 == true ? "v5" : (v3 ? "v3" : (col ?? "v45"))
+        switch kind {
+        case .album: return "album|\(ver)|\(name)"
+        case .label: return "label|\(ver)|\(pose ?? "")|\(name)"
+        case .xalbum: return "xalbum|\(name)"
+        case .posetag:
+            let t = (tags ?? []).sorted().joined(separator: "+")
+            return t.isEmpty ? nil : "pose|\(scope ?? "v45")|\(t)|\(sub ?? "")"
+        default: return nil
+        }
+    }
+
     var supportsFilters: Bool { kind == .album || kind == .label || kind == .global }
     /// Every-album search for a prompt id, mix id or character (chips, Everywhere): shown with a pose
     /// album header above each album's images, sorted inside each album, like the web gallery.
@@ -212,6 +227,11 @@ func fetchPage(_ s: Source, _ page: Int) async throws -> ([Row], Int) {
 /// Route + query of the views whose server list is one plain filtered + sorted list (album, label,
 /// Unlabeled group, Poses drawer, Unlabeled folder). Shared by the page fetch and `fetchPaths`.
 private func listRequest(_ s: Source, _ page: Int) -> (String, [(String, String)])? {
+    guard let (route, items) = plainListRequest(s, page) else { return nil }
+    return (route, items + (s.pinView.map { [("pin", $0)] } ?? []))
+}
+
+private func plainListRequest(_ s: Source, _ page: Int) -> (String, [(String, String)])? {
     switch s.kind {
     case .album:
         var items: [(String, String)] = [("name", s.name), ("page", String(page)), ("per", "200")]
