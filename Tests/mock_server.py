@@ -67,6 +67,8 @@ THUMBHITS = [0]       # thumbnails served (POST /thumbs paths + GET /thumb)
 LASTXALBUM = {}       # query of the latest /xalbum page request
 SEARCHQ = []          # #89: every /search page query
 NONPOSE = "not in pose dir"
+PEDITS = {}           # round 107: edited prompts
+PINS = {}             # round 107: view -> pinned paths
 
 
 def rows_for(slug, n):
@@ -305,6 +307,7 @@ class H(BaseHTTPRequestHandler):
                 LABEL_EDITS.clear()
                 QUICK.clear()
                 POSELISTS.clear()
+                PINS.clear()
                 for k in FAVS:
                     FAVS[k].clear()
             return self._send(200, {"ok": True})
@@ -438,6 +441,9 @@ class H(BaseHTTPRequestHandler):
             if data is None:
                 return self._send(404, {"error": "unknown pose"})
             rows = apply_filters(data, q)
+            mine = PINS.get(q.get("pin", [""])[0]) or []
+            if mine:
+                rows = [dict(r, pin=1) for r in rows if r["p"] in mine] + [r for r in rows if r["p"] not in mine]
             grouped = (q.get("sort", [""])[0] or "").startswith("poselabel") and q.get("pggroup", [""])[0] == "count"
             if grouped:
                 rows = pg_groups([live(r) for r in rows])      # same order for pages and the path list
@@ -609,8 +615,11 @@ class H(BaseHTTPRequestHandler):
                                     "hits": [{"type": "chunk", "label": "milf,aged up", "text": "2.05::milf, aged up::, " + qs}]})
 
         if route in ("/prompt", "/v3prompt"):
-            return self._send(200, {
+            out = {
                 "prompt": "nsfw, 1girl, 1.5::doll (one piece)::, 0.7::artist:nyantcha::",
+                "editable": {"base": "nsfw, 1girl, 1.5::doll (one piece)::, 0.7::artist:nyantcha::",
+                             "boxes": ["girl, nude matte lips, extreme smoky eye"], "neg": "lowres, bad anatomy"},
+                "section_random": {"face": {"actual": "sexy and beautiful face", "random": "||sexy and beautiful face|smug||"}},
                 "seed": "2463427800", "model": "", "request_type": "PromptGenerateRequest",
                 "signed_hash": "abc", "mix_id": "U0UGJK", "character": "doll (one piece)",
                 "prompt_id": "PHXXC0", "prompt_id_t1": "C4ZFNK", "prompt_id_t3": "Q7SCN4",
@@ -630,7 +639,11 @@ class H(BaseHTTPRequestHandler):
                     "chunks_used": [{"label": "milf", "group": "faces", "id": "x"}],
                     "params": {"sampler": "k_euler_ancestral", "steps": 26},
                 },
-            })
+            }
+            e = PEDITS.get(q.get("p", [""])[0])
+            if e:
+                out["edited"] = dict(out, prompt=e["base"], editable=e)
+            return self._send(200, out)
 
         if route == "/fav":
             return self._send(200, {"images": FAVS["images"], "mixes": FAVS["mixes"], "images_v3": FAVS["images_v3"],
@@ -651,6 +664,14 @@ class H(BaseHTTPRequestHandler):
 
         if route == "/immich_albums_phone":
             return self._send(200, {"all": ["+ New album", "Immich Favorites", "test styles"]})
+        if route == "/charlist":
+            src = (q.get("src") or [""])[0]
+            items = {"favorites": [["yae miko", "genshin impact", 0, ""], ["doll (one piece)", "one piece", 0, ""]],
+                     "refs": [["yae miko", "genshin impact", 1, ""]],
+                     "aliases": [["jjk", "jujutsu kaisen"]]}.get(src, [["kugisaki nobara", "jujutsu kaisen", 5, ""]])
+            if (q.get("v") or [""])[0] == "1":
+                return self._send(200, {"v": "1", "same": True})
+            return self._send(200, {"v": "1", "items": items})
         if route == "/crefs":
             return self._send(200, {"chars": [{"name": "yae miko", "mode": None, "count": 1},
                                               {"name": "tsukumo yuki", "mode": "character&style", "count": 1}]})
@@ -804,6 +825,20 @@ class H(BaseHTTPRequestHandler):
                     cur.append(b.get("label"))
                 LABEL_EDITS[p] = cur
                 resp = {"ok": True, "queued": True, "labels": cur}
+            elif u.path == "/prompt_edit":
+                if b.get("remove"):
+                    PEDITS.pop(b.get("p"), None)
+                else:
+                    PEDITS[b.get("p")] = {"base": b.get("base"), "boxes": b.get("boxes"), "neg": b.get("neg")}
+                resp = {"ok": True}
+            elif u.path == "/grid_pins":
+                cur = PINS.setdefault(b.get("view"), [])
+                for it in b.get("items") or []:
+                    if b.get("on") and it["p"] not in cur:
+                        cur.append(it["p"])
+                    elif not b.get("on") and it["p"] in cur:
+                        cur.remove(it["p"])
+                resp = {"ok": True, "changed": 1}
             elif u.path == "/label_batch":
                 # #84 tests: labels change in memory only (no files, no DOpus)
                 changes, results = [], {}

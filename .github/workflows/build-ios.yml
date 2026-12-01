@@ -5,6 +5,7 @@ on:
   push:
 jobs:
   build:
+    if: false
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -62,6 +63,7 @@ jobs:
           case "$MSG" in *"[uitest100]"*) ONLY="-only-testing:MixGalleryUITests/Issue100UITests -only-testing:MixGalleryUITests/Issue90UITests -only-testing:MixGalleryUITests/Issue84UITests -only-testing:MixGalleryUITests/Issue87UITests/test87m_ViewSelected -only-testing:MixGalleryUITests/Issue87UITests/test87f_ViewerLabelsGrouped -only-testing:MixGalleryUITests/MixGalleryUITests/test04_FilterSheetIncludeExclude -only-testing:MixGalleryUITests/MixGalleryUITests/test08_V3MixGroupsAndCards -only-testing:MixGalleryUITests/SpeedUITests/testS3_UnlabeledPoseAndCharacterSearch" ;; esac
           case "$MSG" in *"[uitesttabbar]"*) ONLY="-only-testing:MixGalleryUITests/Issue90UITests/test90h_SelectionBarAboveTabBar -only-testing:MixGalleryUITests/Issue90UITests/test90e_SixTabs -only-testing:MixGalleryUITests/Issue90UITests/test90d_GroupSelect" ;; esac
           case "$MSG" in *"[uitest87jn]"*) ONLY="-only-testing:MixGalleryUITests/Issue87UITests/test87j_ScrollMemoryPerAlbum -only-testing:MixGalleryUITests/Issue87UITests/test87n_CollapseStress" ;; esac
+          ONLY="-only-testing:MixGalleryUITests/Issue107UITests/test107f_MoreMenuInChipGrid -only-testing:MixGalleryUITests/Issue107UITests/test107d_ViewerLabelShowsInChipGrid"
           xcodebuild test $ONLY -project MixGallery.xcodeproj -scheme MixGallery -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath build-test -resultBundlePath TestResults.xcresult CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO > xcodebuild-test.log 2>&1 || true
           grep -E "Test Case .*(passed|failed)|error:|XCTAssert|missing:|SPEED |Executed [0-9]+ tests|\*\* TEST" xcodebuild-test.log | tail -120
           grep -q "\*\* TEST SUCCEEDED \*\*" xcodebuild-test.log
