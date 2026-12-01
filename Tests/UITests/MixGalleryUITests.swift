@@ -423,6 +423,8 @@ final class MixGalleryUITests: XCTestCase {
     func test15_JobsCharPicker() {
         launch()
         tab("Jobs")
+        var swipes = 0
+        while !(el("jobs-addchars").exists && el("jobs-addchars").isHittable) && swipes < 25 { app.swipeUp(); swipes += 1 }
         need(el("jobs-addchars"), "queue characters link")
         el("jobs-addchars").tap()
         need(el("job-chars"), "pick characters button")

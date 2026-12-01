@@ -466,7 +466,7 @@ final class Issue87UITests: XCTestCase {
         while !text("Framing").exists && tries < 6 { app.swipeUp(); tries += 1 }
         need(text("Framing"), "Framing group header")
         tries = 0
-        while !el("label-add-lower body").isHittable && tries < 4 { app.swipeUp(); tries += 1 }
+        while !(el("label-add-lower body").isHittable && el("label-add-lower body").frame.maxY < app.frame.maxY - 60) && tries < 4 { app.swipeUp(); tries += 1 }
         need(el("label-add-lower body"), "lower body listed under Framing")
         shot("f1 viewer labels grouped")
         el("label-add-lower body").tap()

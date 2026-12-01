@@ -63,7 +63,7 @@ final class Issue107UITests: XCTestCase {
 
     private func find(_ e: XCUIElement, _ n: Int = 8) {
         var tries = 0
-        while !(e.exists && e.isHittable) && tries < n { app.swipeUp(); tries += 1 }
+        while !(e.exists && e.isHittable && e.frame.maxY < app.frame.maxY - 60) && tries < n { app.swipeUp(); tries += 1 }
     }
 
     func test107a_FiltersHideMenuAndClear() {
@@ -89,6 +89,7 @@ final class Issue107UITests: XCTestCase {
     func test107b_PickerTabs() {
         launch()
         app.tabBars.buttons["Jobs"].exists ? app.tabBars.buttons["Jobs"].tap() : app.buttons["Jobs"].firstMatch.tap()
+        find(el("jobs-addchars"), 25)
         need(el("jobs-addchars"), "queue characters link")
         el("jobs-addchars").tap()
         need(el("job-chars"), "pick characters button")
@@ -138,8 +139,8 @@ final class Issue107UITests: XCTestCase {
         shot("c2 full prompt")
         el("prompt-edit").tap()
         need(el("prompt-edit-save"), "edit sheet")
-        XCTAssertFalse(el("prompt-edit-save").isEnabled, "Save is off until something changed")
-        let box = app.textViews.firstMatch
+        XCTAssertFalse(app.buttons["prompt-edit-save"].firstMatch.isEnabled, "Save is off until something changed")
+        let box = app.textViews["prompt-edit-base"].firstMatch
         box.tap()
         box.typeText("zzz ")
         shot("c3 edit")
@@ -167,6 +168,7 @@ final class Issue107UITests: XCTestCase {
         need(el("viewer-more"), "viewer more")
         el("viewer-more").tap()
         let item = app.buttons["Labels and quick tags"]
+        if !item.waitForExistence(timeout: 4) { el("viewer-more").tap() }     // first tap can land while the viewer opens
         need(item, "Labels and quick tags")
         item.tap()
         find(el("label-add-lower body"), 10)
