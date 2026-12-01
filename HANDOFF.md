@@ -2,6 +2,24 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-12-01 - round 107 checklist (branch fix/107-round = 7e004ed + fix/106-round; NO CODE YET)
+Plain summary: every open item of #106, #107 and #17, checked against both handoffs, branches and past sessions before building.
+Already done, not to be redone:
+- Unlabeled thumbs slow / blank (#106 comment 3): diagnosed 2026-11-29 (session "Gallery worktree performance with large albums": 38,307 of 38,316 thumbs of that album exist, cause = app tiles not refilled). Fix b2a976c is in IPA 7e004ed. The owner's phone screenshot of 2026-12-01 has no Hide moved pill = an older build. Re-check on 7e004ed first. Cold first page 1.6-2.5 s, 0.03-0.04 s when repeated (PC localhost).
+- Fix / Body menu order (#106 comment 2): e885b60, in IPA 7e004ed.
+- Filters label picks / style labels: 09fb794, 7d26319, in this branch, in no IPA yet.
+- Randomizer data for #107: /prompt section_random LIVE (ddb65b9, 31416b3). Only the app toggle is missing.
+To build (owner said "do all" 2026-12-01, mockups approved):
+- [ ] #107 labels from single view not shown in mix / prompt chip grids: GridVC.apply has no redraw for same rows with changed labels when grouped (non fixedSections); toggleLabel and ImageTools post imagesLabeled without adds / removes; applyLabels marks refused labels as applied. From code, not reproduced.
+- [ ] #107 Actual / Randomizer toggle per section + All
+- [ ] #107 Mix card button in the Artist mix header
+- [ ] Prompt edit + Original / Edited toggle. Stored in the gallery only (by signed_hash), never in an image file or XMP; imports and char gen dev + v5 use it
+- [ ] #106 pin to top per album / pose label view (by hash or file id, never filename)
+- [ ] #106 hide after labeling by label type (label_groups.txt tabs)
+- [ ] Filters: one Hide button (Posed, Moved, After labeling, Which label types); Clear button missing on the phone
+- [ ] #17 character picker. Earlier spec below ("UI rework plans", /charlist, never built) + 2026-12-01: tabs Refs, Favorites, Genned (most used first), Danbooru, Database html, Waifulist, Clips; order in Settings > Order; s: series search (gallery char_series + aliases first); hold = v4.5 / v3 style; wide ref thumb covers its name. Formats are known now: char_gen_settings.html v4.5 `1.6::tag, series::`, v3 `{{{tag,series}}` (one } short there, app uses three)
+- [ ] One IPA
+
 ## 2026-11-29 (later) - Filters sheet label picks filter the pose drawer grid (app fix/106-round + gallery LIVE 8899, NO IPA yet)
 Plain summary: ticking or excluding a label in a pose drawer's Filters sheet now narrows its grid (picks are always AND). Before, included labels were dropped by the app and the server, and label excludes did nothing on V3 rows.
 - App: Source.swift ptKeys sends "label". Server: `_pt_labels` + `_pt_filtered` (gallery_server.py) use the V3 / V5 label maps for those rows. /pose_base_imgs, /posetag_imgs and /facets?source=posetag; the web drawer gets the V3 exclude fix too.
