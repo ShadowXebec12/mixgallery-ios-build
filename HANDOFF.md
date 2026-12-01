@@ -11,7 +11,8 @@ Plain summary: every item of the round 107 checklist is coded. Prompt edits, pin
 - #17 picker: tabs Recent, Favorites, Refs, Genned, Danbooru, Database, Waifulist, Clips (order in Settings > Order), s: series search, hold = v3 / v4.5 style, A-Z rail, wide ref thumb fix.
 - Server: gallery 5dd0ea4 LIVE on 8899. "Character lists warmed at startup" is committed, live after the next restart (until then the first open of own lists takes 10-13 s after a restart).
 - Verified: server live + module tests on synthetic PNGs. Simulator run 1 (d302f00): whole app compiled, pins and Filters passed; 5 tests failed from test mistakes (below the fold, wrong text box, tap too early, old count text), fixed in 9e7752f.
-- IPA 9e7752f built (run 46720975096 attempt 2), in ios appsMixGallery. Open: UI test results of that run.
+- IPA 9e7752f (run 46720975096) is in ios apps. UI tests (run 46729565960, same app code): all #107 checks, pins, Filters and the Jobs picker pass. The label-in-chip-grid test fails on 7e004ed (run 46729574170) and passes here.
+- Open: in the simulator the viewer ... menu does not open in a viewer opened from a mix chip grid; same on 7e004ed, so not from this round, cause unknown (test107f). test87f fails only because its new scroll rule goes past the row. Not on a phone yet.
 
 ## 2026-12-01 - round 107 checklist (branch fix/107-round = 7e004ed + fix/106-round; ALL CODED, see above)
 Plain summary: every open item of #106, #107 and #17, checked against both handoffs, branches and past sessions before building.
