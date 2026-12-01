@@ -154,7 +154,7 @@ final class Issue107UITests: XCTestCase {
 
     /// The reported bug: a label set in the single viewer of a mix / prompt chip view (grouped by album).
     func test107d_ViewerLabelShowsInChipGrid() {
-        launch(["chipScope_mix=true"])
+        launch(["chipScope_mix=true", "viewerLabelButtons=lower body"])
         openAlbum()
         grid.cells.element(boundBy: 0).tap()
         need(el("viewer-chip-mix"), "mix chip")
@@ -165,22 +165,33 @@ final class Issue107UITests: XCTestCase {
         let cap = NSPredicate(format: "label CONTAINS %@", "lower body")
         let before = app.staticTexts.matching(cap).count
         grid.cells.element(boundBy: 0).tap()
-        need(el("viewer-more"), "viewer more")
-        el("viewer-more").tap()
-        let item = app.buttons["Labels and quick tags"]
-        if !item.waitForExistence(timeout: 4) { el("viewer-more").tap() }     // first tap can land while the viewer opens
-        need(item, "Labels and quick tags")
-        item.tap()
-        find(el("label-add-lower body"), 10)
-        need(el("label-add-lower body"), "lower body")
-        el("label-add-lower body").tap()
+        need(el("viewer-lb-lower body"), "lower body label button")
+        el("viewer-lb-lower body").tap()
         sleep(2)
-        app.swipeDown(velocity: .fast)
-        sleep(1)
+        XCTAssertEqual(posts("/label").count + posts("/label_batch").count, 1, "one label sent")
         if el("viewer-close").exists { el("viewer-close").tap() }
         sleep(2)
         shot("d2 chip grid after")
         XCTAssertGreaterThan(app.staticTexts.matching(cap).count, before, "the tile shows the label set in the viewer")
+    }
+
+    /// The ... menu must also open in a viewer opened from a chip grid.
+    func test107f_MoreMenuInChipGrid() {
+        launch(["chipScope_mix=true"])
+        openAlbum()
+        grid.cells.element(boundBy: 0).tap()
+        need(el("viewer-chip-mix"), "mix chip")
+        el("viewer-chip-mix").tap()
+        sleep(6)
+        shot("f1 chip grid")
+        grid.cells.element(boundBy: 0).tap()
+        need(el("viewer-more"), "viewer more")
+        sleep(4)
+        el("viewer-more").tap()
+        need(app.buttons["Labels and quick tags"], "menu in the chip grid viewer", timeout: 6)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.9)).tap()
+        sleep(1)
+        shot("f2 after menu")
     }
 
     func test107e_Pin() {

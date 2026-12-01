@@ -307,6 +307,7 @@ class H(BaseHTTPRequestHandler):
                 LABEL_EDITS.clear()
                 QUICK.clear()
                 POSELISTS.clear()
+                PINS.clear()
                 for k in FAVS:
                     FAVS[k].clear()
             return self._send(200, {"ok": True})
