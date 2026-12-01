@@ -1037,10 +1037,10 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         let v3 = isV3
         Task { @MainActor [weak self] in
             guard let self = self else { return }
-            guard let info = try? await API.promptJSON(r.p, v3: v3) else {
+            guard let sent = try? await API.promptJSON(r.p, v3: v3) else {
                 self.onCopied?("Could not read the prompt"); return
             }
-            let info = (info["edited"] as? [String: Any]) ?? info      // an edited prompt is what gets copied
+            let info = (sent["edited"] as? [String: Any]) ?? sent      // an edited prompt is what gets copied
             let secs = (info["sections"] as? [String: Any]) ?? [:]
             func text(_ v: Any?) -> String {
                 if let s = v as? String { return s }
