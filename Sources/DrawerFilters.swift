@@ -179,7 +179,7 @@ struct DrawerAllFilters: View {
         var counts = facets.labels
         if counts.isEmpty { for n in catalog.names { counts[n] = 0 } }
         for n in f.include + f.exclude where counts[n] == nil { counts[n] = 0 }
-        for s in facets.styles.keys { counts[s] = nil }
+        if !groupTabNames.contains("Style") { for s in facets.styles.keys { counts[s] = nil } }
         return counts
     }
 

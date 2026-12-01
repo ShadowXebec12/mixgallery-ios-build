@@ -267,7 +267,9 @@ struct FilterSheet: View {
         var counts = facets.labels
         if counts.isEmpty { for n in catalog.names { counts[n] = 0 } }
         for n in draft.include + draft.exclude where counts[n] == nil { counts[n] = 0 }
-        for s in facets.styles.keys { counts[s] = nil }
+        // only when Style is the old separate tab: label_groups.txt has its own Style tab now, and dropping
+        // them here put every style label (also char ref, Vibe transfer) under "Not in this view"
+        if !groupTabNames.contains("Style") { for s in facets.styles.keys { counts[s] = nil } }
         return counts
     }
 
@@ -286,7 +288,7 @@ struct FilterSheet: View {
         if t == Self.ungrouped {
             let g = groupedSet
             var all = Set(labelCounts.keys)
-            for n in catalog.names where facets.styles[n] == nil { all.insert(n) }
+            for n in catalog.names where groupTabNames.contains("Style") || facets.styles[n] == nil { all.insert(n) }
             return sorted(all.filter { !g.contains($0) })
         }
         var seen = Set<String>()

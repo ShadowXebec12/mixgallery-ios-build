@@ -2,6 +2,18 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-11-29 (later) - Filters sheet label picks filter the pose drawer grid (app fix/106-round + gallery LIVE 8899, NO IPA yet)
+Plain summary: ticking or excluding a label in a pose drawer's Filters sheet now narrows its grid (picks are always AND). Before, included labels were dropped by the app and the server, and label excludes did nothing on V3 rows.
+- App: Source.swift ptKeys sends "label". Server: `_pt_labels` + `_pt_filtered` (gallery_server.py) use the V3 / V5 label maps for those rows. /pose_base_imgs, /posetag_imgs and /facets?source=posetag; the web drawer gets the V3 exclude fix too.
+- Verified live: include + exclude = total, and /facets total = grid: v4.5 doggystyle 7969 + 9786 = 17755, v3 frontal 2013 + 2605, v5 95 + 823, all 10588 + 20122. Handles flat (212-226). Swift NOT compiled.
+- Still open: sheet counts come from the search index, not the grid's rows (V5 boy and girl frontal 808 vs 204); top row pills wrap mid-word.
+
+## 2026-11-29 - Filters sheet: style labels under "Not in this view" (branch fix/106-round, app only, NO IPA yet)
+Plain summary: style labels (plus char ref / Vibe transfer, flagged as styles by the server) now list under "In this view"; yamathegod style now shows in Ungrouped. Pose drawer views and albums.
+- Cause: `labelCounts` (FilterSheet, DrawerFilters) removed every `facets.styles` key, a leftover from the old separate Style tab. label_groups.txt has its own Style tab, so those labels counted as 0 there. Now removed only when label_groups has no Style tab.
+- Verified: old vs new grouping logic replayed against live 8899. Swift NOT compiled.
+- Still open: drawer counts come from the search index, not the grid's rows (V5 boy and girl frontal 808 vs 204); top row pills wrap mid-word.
+
 ## 2026-11-29 - round 106 (branch fix/106-round, app e885b60 + peer 8543c77 merged, gallery 2293453 LIVE 8899; CI run 46280383006; NOT phone-tested)
 Plain summary:
 - Wrong thumbs after a sort change: tiles the grid had prepared just off screen kept the old order's image. GridVC refills every tile in willDisplay (b2a976c).

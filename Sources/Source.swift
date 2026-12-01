@@ -235,7 +235,7 @@ private func listRequest(_ s: Source, _ page: Int) -> (String, [(String, String)
         (s.tags ?? []).forEach { items.append(("tag", $0)) }
         // chips tapped in the viewer narrow the drawer result (mix / character / prompt id)
         // Filters sheet in the drawer view (#74 item 1): only the keys /posetag_imgs reads
-        let ptKeys: Set<String> = ["exclude", "char", "mix", "pid", "fav", "qt", "qt_exclude"]
+        let ptKeys: Set<String> = ["label", "exclude", "char", "mix", "pid", "fav", "qt", "qt_exclude"]
         items += withPermaExclude(s.filter, keep: s.tags ?? []).items().filter { ptKeys.contains($0.0) }
         if !s.filter.sort.isEmpty { items.append(("sort", s.filter.sort)) }
         if let sb = s.sub, !sb.isEmpty { items.append(("sub", sb)) }
@@ -424,7 +424,7 @@ private func fetchFacetsScoped(_ s: Source) async throws -> FacetsResponse {
                 items.append(("base", "1"))
                 if let sb = s.sub, !sb.isEmpty { items.append(("sub", sb)) }
             }
-            let ptKeys: Set<String> = ["exclude", "char", "mix", "pid", "fav", "qt", "qt_exclude"]
+            let ptKeys: Set<String> = ["label", "exclude", "char", "mix", "pid", "fav", "qt", "qt_exclude"]
             items += s.filter.items().filter { ptKeys.contains($0.0) }
             if let r = try? await API.get(FacetsResponse.self, "/facets", items: items) {
                 out.chars = r.chars
