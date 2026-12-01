@@ -11,7 +11,7 @@ Plain summary: every item of the round 107 checklist is coded. Prompt edits, pin
 - #17 picker: tabs Recent, Favorites, Refs, Genned, Danbooru, Database, Waifulist, Clips (order in Settings > Order), s: series search, hold = v3 / v4.5 style, A-Z rail, wide ref thumb fix.
 - Server: gallery 5dd0ea4 LIVE on 8899. "Character lists warmed at startup" is committed, live after the next restart (until then the first open of own lists takes 10-13 s after a restart).
 - Verified: server live + module tests on synthetic PNGs. Simulator run 1 (d302f00): whole app compiled, pins and Filters passed; 5 tests failed from test mistakes (below the fold, wrong text box, tap too early, old count text), fixed in 9e7752f.
-- Open: results of run 46720975096, IPA.
+- IPA 9e7752f built (run 46720975096 attempt 2), in ios appsMixGallery. Open: UI test results of that run.
 
 ## 2026-12-01 - round 107 checklist (branch fix/107-round = 7e004ed + fix/106-round; ALL CODED, see above)
 Plain summary: every open item of #106, #107 and #17, checked against both handoffs, branches and past sessions before building.
@@ -29,7 +29,7 @@ To build (owner said "do all" 2026-12-01, mockups approved):
 - [x] #106 hide after labeling by label type (label_groups.txt tabs)
 - [x] Filters: one Hide button (Posed, Moved, After labeling, Which label types); Clear button missing on the phone
 - [x] #17 character picker. Earlier spec below ("UI rework plans", /charlist, never built) + 2026-12-01: tabs Refs, Favorites, Genned (most used first), Danbooru, Database html, Waifulist, Clips; order in Settings > Order; s: series search (gallery char_series + aliases first); hold = v4.5 / v3 style; wide ref thumb covers its name. Formats are known now: char_gen_settings.html v4.5 `1.6::tag, series::`, v3 `{{{tag,series}}` (one } short there, app uses three)
-- [ ] One IPA
+- [x] One IPA (9e7752f, built 2026-12-01)
 
 ## 2026-11-29 (later) - Filters sheet label picks filter the pose drawer grid (app fix/106-round + gallery LIVE 8899, NO IPA yet)
 Plain summary: ticking or excluding a label in a pose drawer's Filters sheet now narrows its grid (picks are always AND). Before, included labels were dropped by the app and the server, and label excludes did nothing on V3 rows.
