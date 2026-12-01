@@ -2,7 +2,18 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
-## 2026-12-01 - round 107 checklist (branch fix/107-round = 7e004ed + fix/106-round; NO CODE YET)
+## 2026-12-01 - round 107: labels in chip grids, randomizer / mix card / edit in prompt info, pins, hide by label type, character picker tabs (branch fix/107-round, 9e7752f, CI run 46720975096)
+Plain summary: every item of the round 107 checklist is coded. Prompt edits, pins and character lists live in the gallery only.
+- #107 labels: GridVC redraws same rows with changed labels in grouped grids; viewer and label page send adds / removes; a label the server refuses no longer shows as applied (labels are tried one by one). Cause seen in the log: Nov 30 18:55 "buttjob grinding humping" was unknown, "bimbo lips" sent with it was dropped.
+- Prompt info: Actual / Random per section + All, Mix card link, Edit with Original / Edited switch (PromptEdit.swift). Imports and char gen dev + v5 use the edit. Web gallery and Immich still show the original.
+- #106: Pin to top per album / pose label view (by hash or file id). Grouped sorts show a "Pinned" header, others only a badge. Hide after labeling by label type (Settings + Filters > Hide). Unlabeled / Untagged views still drop labeled images themselves.
+- Filters: one Hide menu, Clear fixed at 110 wide.
+- #17 picker: tabs Recent, Favorites, Refs, Genned, Danbooru, Database, Waifulist, Clips (order in Settings > Order), s: series search, hold = v3 / v4.5 style, A-Z rail, wide ref thumb fix.
+- Server: gallery 5dd0ea4 LIVE on 8899. "Character lists warmed at startup" is committed, live after the next restart (until then the first open of own lists takes 10-13 s after a restart).
+- Verified: server live + module tests on synthetic PNGs. Simulator run 1 (d302f00): whole app compiled, pins and Filters passed; 5 tests failed from test mistakes (below the fold, wrong text box, tap too early, old count text), fixed in 9e7752f.
+- Open: results of run 46720975096, IPA.
+
+## 2026-12-01 - round 107 checklist (branch fix/107-round = 7e004ed + fix/106-round; ALL CODED, see above)
 Plain summary: every open item of #106, #107 and #17, checked against both handoffs, branches and past sessions before building.
 Already done, not to be redone:
 - Unlabeled thumbs slow / blank (#106 comment 3): diagnosed 2026-11-29 (session "Gallery worktree performance with large albums": 38,307 of 38,316 thumbs of that album exist, cause = app tiles not refilled). Fix b2a976c is in IPA 7e004ed. The owner's phone screenshot of 2026-12-01 has no Hide moved pill = an older build. Re-check on 7e004ed first. Cold first page 1.6-2.5 s, 0.03-0.04 s when repeated (PC localhost).
@@ -10,14 +21,14 @@ Already done, not to be redone:
 - Filters label picks / style labels: 09fb794, 7d26319, in this branch, in no IPA yet.
 - Randomizer data for #107: /prompt section_random LIVE (ddb65b9, 31416b3). Only the app toggle is missing.
 To build (owner said "do all" 2026-12-01, mockups approved):
-- [ ] #107 labels from single view not shown in mix / prompt chip grids: GridVC.apply has no redraw for same rows with changed labels when grouped (non fixedSections); toggleLabel and ImageTools post imagesLabeled without adds / removes; applyLabels marks refused labels as applied. From code, not reproduced.
-- [ ] #107 Actual / Randomizer toggle per section + All
-- [ ] #107 Mix card button in the Artist mix header
-- [ ] Prompt edit + Original / Edited toggle. Stored in the gallery only (by signed_hash), never in an image file or XMP; imports and char gen dev + v5 use it
-- [ ] #106 pin to top per album / pose label view (by hash or file id, never filename)
-- [ ] #106 hide after labeling by label type (label_groups.txt tabs)
-- [ ] Filters: one Hide button (Posed, Moved, After labeling, Which label types); Clear button missing on the phone
-- [ ] #17 character picker. Earlier spec below ("UI rework plans", /charlist, never built) + 2026-12-01: tabs Refs, Favorites, Genned (most used first), Danbooru, Database html, Waifulist, Clips; order in Settings > Order; s: series search (gallery char_series + aliases first); hold = v4.5 / v3 style; wide ref thumb covers its name. Formats are known now: char_gen_settings.html v4.5 `1.6::tag, series::`, v3 `{{{tag,series}}` (one } short there, app uses three)
+- [x] #107 labels from single view not shown in mix / prompt chip grids: GridVC.apply has no redraw for same rows with changed labels when grouped (non fixedSections); toggleLabel and ImageTools post imagesLabeled without adds / removes; applyLabels marks refused labels as applied. From code, not reproduced.
+- [x] #107 Actual / Randomizer toggle per section + All
+- [x] #107 Mix card button in the Artist mix header
+- [x] Prompt edit + Original / Edited toggle. Stored in the gallery only (by signed_hash), never in an image file or XMP; imports and char gen dev + v5 use it
+- [x] #106 pin to top per album / pose label view (by hash or file id, never filename)
+- [x] #106 hide after labeling by label type (label_groups.txt tabs)
+- [x] Filters: one Hide button (Posed, Moved, After labeling, Which label types); Clear button missing on the phone
+- [x] #17 character picker. Earlier spec below ("UI rework plans", /charlist, never built) + 2026-12-01: tabs Refs, Favorites, Genned (most used first), Danbooru, Database html, Waifulist, Clips; order in Settings > Order; s: series search (gallery char_series + aliases first); hold = v4.5 / v3 style; wide ref thumb covers its name. Formats are known now: char_gen_settings.html v4.5 `1.6::tag, series::`, v3 `{{{tag,series}}` (one } short there, app uses three)
 - [ ] One IPA
 
 ## 2026-11-29 (later) - Filters sheet label picks filter the pose drawer grid (app fix/106-round + gallery LIVE 8899, NO IPA yet)
