@@ -2,6 +2,13 @@
 
 Last updated: 2026-11-07 (sort + mix id round, IPA 67264fc)
 
+## 2026-12-09 - #109 Refs tab crash (branch fix/107-round, 7189158, IPA 7189158, CI run 48447522108)
+- Crash (MixGallery-2026-12-09-200537.ips, phone on 85ecb6f, iOS 26.5.1): UIKit assertion after 100-deep `UICollectionView _updateVisibleCellsNow` recursion = endless relayout of the Form row holding the ref grid (LazyVGrid inside a Form row changes height as tiles appear; worst after Show all, 335 live refs).
+- Fix: `GenRefGrid` (Sources/GenRefs.swift) lays tiles out as fixed rows of 5 (VStack of HStacks), no LazyVGrid.
+- Test: mock /gen_refs now 335 refs (2 dead paths -> 404, some with no char); `Issue109UITests.test109a_RefsShowAll` (`[uitest109]`: open Refs, Show all, scroll, hold a far ref, filter) + test100a pass. The simulator did NOT reproduce the crash on the old code (run 48447332040), so the fix is NOT phone-verified.
+- Old IPA `past versions\MixGallery 0.9 9e7752f.ipa`. Build repo set private again.
+- Side note: live /gen_refs lists 2 refs whose files are gone (Temp\regen_phone_y6a_2kdz.png, character VTs\image0.jpg).
+
 ## 2026-12-01 - round 107: labels in chip grids, randomizer / mix card / edit in prompt info, pins, hide by label type, character picker tabs (branch fix/107-round, 9e7752f, CI run 46720975096)
 Plain summary: every item of the round 107 checklist is coded. Prompt edits, pins and character lists live in the gallery only.
 - #107 labels: GridVC redraws same rows with changed labels in grouped grids; viewer and label page send adds / removes; a label the server refuses no longer shows as applied (labels are tried one by one). Cause seen in the log: Nov 30 18:55 "buttjob grinding humping" was unknown, "bimbo lips" sent with it was dropped.
