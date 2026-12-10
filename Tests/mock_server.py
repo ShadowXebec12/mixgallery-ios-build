@@ -725,11 +725,15 @@ class H(BaseHTTPRequestHandler):
 
         if route == "/gen_refs":
             # #100: the Generate page's Refs tab (char ref images + registered vibes)
-            refs = [{"path": "/mock/ref/ref%03d.png" % i, "char": CHARS[i % 3]} for i in range(12)]
+            # #109: live sizes: 335 refs (Show all), some with no char, two whose files are gone (404)
+            refs = [{"path": "/mock/ref/%s%03d.png" % ("dead" if i in (48, 49) else "ref", i),
+                     "char": None if i % 10 == 9 else CHARS[i % 3]} for i in range(335)]
             return self._send(200, {"refs": refs, "vibes": []})
         if route == "/gen_ref_thumb":
             # wide and tall refs on purpose: a wide one used to spill over its neighbours (#100)
             name = q.get("p", [""])[0].rsplit("/", 1)[-1]
+            if name.startswith("dead"):
+                return self._send(404, {"error": "not found"})
             try:
                 i = int(name[3:6])
             except ValueError:
