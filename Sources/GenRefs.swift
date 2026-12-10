@@ -131,7 +131,7 @@ struct GenRefGrid: View {
     @State private var query = ""
     @State private var showAll = false
     @State private var status = ""
-    private let cols = [GridItem(.adaptive(minimum: 64), spacing: 6)]
+    private let perRow = 5
 
     private var shown: [GenRef] {
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -147,25 +147,19 @@ struct GenRefGrid: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled(true)
                     .font(.footnote)
             }
-            LazyVGrid(columns: cols, spacing: 6) {
-                ForEach(shown) { r in
-                    Button {
-                        picked = picked == r.path ? "" : r.path
-                    } label: {
-                        VStack(spacing: 2) {
-                            GenRefThumb(path: r.path, selected: picked == r.path)
-                            Text(r.name).font(.system(size: 10)).lineLimit(1).foregroundColor(.secondary)
+            // #109: not a LazyVGrid. Inside a Form row a lazy grid changes its height as tiles appear, the
+            // Form re-measures the row, and UIKit aborts on the endless relayout (crash 2026-12-09, Show all).
+            // Fixed rows of 5 have one height from the start.
+            let list = shown
+            VStack(spacing: 6) {
+                ForEach(Array(stride(from: 0, to: list.count, by: perRow)), id: \.self) { start in
+                    let row = list[start..<min(start + perRow, list.count)]
+                    HStack(alignment: .top, spacing: 6) {
+                        ForEach(row) { r in tile(r) }
+                        // last row: empty slots keep the tiles the same width as the rows above
+                        ForEach(0..<(perRow - row.count), id: \.self) { _ in
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
                         }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("genref-" + r.name)
-                    // #106: inside a Form row the default lift previewed the whole ref grid (tiny mosaic);
-                    // a preview of its own shows just this ref, large
-                    .contextMenu {
-                        Button { pc(r, keys: nil) } label: { Label("Copy to PC clip", systemImage: "desktopcomputer") }
-                        Button { pc(r, keys: "c") } label: { Label("Copy to PC + paste + Alt+C", systemImage: "keyboard") }
-                    } preview: {
-                        GenRefPreview(path: r.path, name: r.name)
                     }
                 }
             }
@@ -176,6 +170,28 @@ struct GenRefGrid: View {
                 Text(status).font(.caption).foregroundColor(.secondary).accessibilityIdentifier("genref-status")
             }
         }
+    }
+
+    private func tile(_ r: GenRef) -> some View {
+        Button {
+            picked = picked == r.path ? "" : r.path
+        } label: {
+            VStack(spacing: 2) {
+                GenRefThumb(path: r.path, selected: picked == r.path)
+                Text(r.name).font(.system(size: 10)).lineLimit(1).foregroundColor(.secondary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("genref-" + r.name)
+        // #106: inside a Form row the default lift previewed the whole ref grid (tiny mosaic);
+        // a preview of its own shows just this ref, large
+        .contextMenu {
+            Button { pc(r, keys: nil) } label: { Label("Copy to PC clip", systemImage: "desktopcomputer") }
+            Button { pc(r, keys: "c") } label: { Label("Copy to PC + paste + Alt+C", systemImage: "keyboard") }
+        } preview: {
+            GenRefPreview(path: r.path, name: r.name)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     /// Same route as the viewer's Copy to PC menu (keys "c" = paste, then Alt+C on the PC)
