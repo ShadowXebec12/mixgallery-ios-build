@@ -1001,7 +1001,7 @@ final class ViewerVC: UIViewController, UIPageViewControllerDataSource, UIPageVi
     private func applySync(_ changes: [String: [String: [String]]]) {
         var hit = false
         for r in rows {
-            guard let synced = LabelSync.match(r.n, changes)?["l"] else { continue }
+            guard let synced = LabelSync.match(r.p, changes)?["l"] else { continue }
             let all = withLabelDelta(r.p, synced)
             if var m = metaCache[r.p] { m.labels = all; metaCache[r.p] = m }
             chipCache[r.p] = (all, chipCache[r.p]?.chars ?? [])

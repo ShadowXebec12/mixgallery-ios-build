@@ -375,7 +375,7 @@ final class GridModel: ObservableObject {
         var r = rows
         var hit = false
         for i in r.indices where !r[i].isBlank {
-            guard let c = LabelSync.match(r[i].n, changes) else { continue }
+            guard let c = LabelSync.match(r[i].p, changes) else { continue }
             if poseOnly {
                 // #87: every real label (badges) follows DOpus too
                 if let l = c["l"], l != (r[i].rl ?? []) { r[i].rl = l.isEmpty ? nil : l; hit = true }

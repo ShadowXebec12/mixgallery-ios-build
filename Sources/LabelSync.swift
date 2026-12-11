@@ -32,7 +32,10 @@ final class LabelSync {
         guard let d = (try? await API.getAny("/labelchanges", q)) as? [String: Any],
               let s = d["seq"] as? Int, let b = d["boot"] as? String else { return true }
         // a restarted server numbers from 0 again: take its number, changes follow from the next tick
-        let changes = (b == boot ? d["changes"] as? [String: [String: [String]]] : nil) ?? [:]
+        // 2026-12-11: "paths" = every hardlink path of each changed FILE (server matched them by NTFS file id),
+        // lower-case backslash form. The old filename-keyed "changes" is ignored: a same-named different image
+        // must never take another image's labels.
+        let changes = (b == boot ? d["paths"] as? [String: [String: [String]]] : nil) ?? [:]
         boot = b
         seq = s
         if !changes.isEmpty {
@@ -42,17 +45,15 @@ final class LabelSync {
         return Date().timeIntervalSince(t0) < 1
     }
 
-    /// A row's entry in a change list keyed by lower-case NAI gens filename. Album hardlinks are named
-    /// "<nn>_<pose>_<NAI gens name>": the name after each of the first underscores is tried too
-    /// (same rule as the server's _labels_of).
-    nonisolated static func match<T>(_ n: String, _ changes: [String: T]) -> T? {
-        var key = Substring(n.trimmingCharacters(in: .whitespaces).lowercased())
-        if let v = changes[String(key)] { return v }
-        for _ in 0..<6 {
-            guard let i = key.firstIndex(of: "_") else { return nil }
-            key = key[key.index(after: i)...]
-            if let v = changes[String(key)] { return v }
-        }
-        return nil
+    /// A row's entry in a change list keyed by full PC path (lower-case, backslashes: the server's
+    /// os.path.normcase form). The server lists every hardlink of the changed file (NTFS file id), so an
+    /// album hardlink matches by its own path. Never by file name.
+    nonisolated static func match<T>(_ path: String, _ changes: [String: T]) -> T? {
+        guard !path.isEmpty else { return nil }
+        return changes[pathKey(path)]
+    }
+
+    nonisolated static func pathKey(_ path: String) -> String {
+        path.lowercased().replacingOccurrences(of: "/", with: "\\")
     }
 }
