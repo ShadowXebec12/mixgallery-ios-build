@@ -381,14 +381,40 @@ final class ThumbCell: UICollectionViewCell {
 
     func configure(path: String, fit: Bool) {
         iv.contentMode = fit ? .scaleAspectFit : .scaleAspectFill
-        if key == path, iv.image != nil { return }
+        // shown or still loading: leave it alone (it used to cancel and ask again on every page of rows)
+        if key == path, iv.image != nil || token != nil { return }
         key = path
+        thumbTries = 0
         ImageLoader.shared.cancel(token)
+        token = nil
+        loadThumb(path)
+    }
+
+    private var thumbTries = 0
+
+    /// A thumb that failed (server busy, Wi-Fi drop) is asked for again after 1, 2, 4, 8, 15, 15 s while the
+    /// tile still shows this image. It used to stay blank until you scrolled it away and back.
+    private func loadThumb(_ path: String) {
         token = ImageLoader.shared.thumb(path) { [weak self] img in
             guard let self = self, self.key == path else { return }
+            self.token = nil
             self.iv.image = img
             self.accessibilityValue = img == nil ? "empty" : "thumb"
+            guard img == nil, self.thumbTries < 6 else { return }
+            let wait = min(15, pow(2, Double(self.thumbTries)))
+            self.thumbTries += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self = self, self.key == path, self.iv.image == nil, self.token == nil else { return }
+                self.loadThumb(path)
+            }
         }
+    }
+
+    /// Coming on screen without its image and with nothing loading: ask again.
+    func reloadIfEmpty() {
+        guard !key.isEmpty, iv.image == nil, token == nil else { return }
+        thumbTries = 0
+        loadThumb(key)
     }
 
     /// Selection state plus the optional per-image buttons. `shown` is the user's visible-button
@@ -1257,6 +1283,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
             } else if c.stamp != decorStamp {
                 decorate(c, i)      // #107: prepared off screen before the labels changed
             }
+            c.reloadIfEmpty()
         }
         if !sparse && flat(indexPath) >= rows.count - keepAhead { onNearEnd?() }
     }
@@ -1300,7 +1327,20 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         let upFwd = first > 0 ? Array(stride(from: first - 1, through: max(0, first - screen * 6), by: -1)) : []
         let upBack = Array(stride(from: last + 1, to: min(rows.count, last + 1 + screen * 2), by: 1))
         let idx = scrollingDown ? fwd + back : upFwd + upBack
-        ImageLoader.shared.setLookahead(idx.compactMap { rows[$0].isBlank ? thumbPathAt?($0) : rows[$0].p })
+        // at most 480: with many columns 8 screens no longer fit in the thumb memory, so the far ones pushed
+        // the near ones out again
+        ImageLoader.shared.setLookahead(idx.prefix(480).compactMap { rows[$0].isBlank ? thumbPathAt?($0) : rows[$0].p })
+    }
+
+    /// Finger up: the scroll view already knows where this fling stops, so that screen's thumbs load now.
+    func scrollViewWillEndDragging(_ sv: UIScrollView, withVelocity velocity: CGPoint,
+                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        let y = targetContentOffset.pointee.y
+        guard abs(y - sv.contentOffset.y) > sv.bounds.height, !rows.isEmpty else { return }
+        let rect = CGRect(x: 0, y: y, width: sv.bounds.width, height: sv.bounds.height)
+        let idx = (layout.layoutAttributesForElements(in: rect) ?? [])
+            .filter { $0.representedElementCategory == .cell }.map { flat($0.indexPath) }.sorted()
+        ImageLoader.shared.setLanding(idx.compactMap { has($0) ? rows[$0].p : thumbPathAt?($0) })
     }
 
     /// #87: with groups collapsed there may be no tiles on screen to ask for the next page, so the

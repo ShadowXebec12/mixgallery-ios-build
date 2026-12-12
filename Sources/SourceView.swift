@@ -75,20 +75,51 @@ final class GridModel: ObservableObject {
         return thumbPaths[s]
     }
 
+    private var pathBusy = false        // a list is on its way, or waiting for its next try
+    private var pathAgain = false       // asked for while busy: the answer under way may be old already
+
+    /// One request at a time. A failed list, or one out of step with the pages, is asked for again after
+    /// 0.5, 1, 2, 4, 8 s. It used to stop for good after 3 lists per view, also when they were fine: a few
+    /// changes to a big album (new gens, ratings) and tiles further down had no thumbnail until their page came.
     private func loadPaths() {
-        guard sparse, let f = pathFetch, pathTries < 3 else { return }
-        pathTries += 1
+        guard sparse, let f = pathFetch else { return }
+        if pathBusy { pathAgain = true; return }
+        pathBusy = true
+        pathAgain = false
         let g = gen
         Task { [weak self] in
-            guard let got = try? await f(), let self = self, g == self.gen, self.sparse else { return }
-            // only a list that agrees with the pages: same length, same first image
-            guard got.count == self.rows.count + self.skip.count else { return }
-            if self.skip.isEmpty, let r0 = self.rows.first, !r0.isBlank, got.first != r0.p { return }
-            if let k = self.snapKey { PathSnapshots.save(k, got) }
-            guard got != self.thumbPaths else { return }      // the saved list was right: nothing to redraw
-            self.thumbPaths = got
-            self.pathsVersion &+= 1
+            let got = try? await f()
+            guard let self = self, g == self.gen else { return }
+            if let got = got, self.takePaths(got) {
+                self.pathTries = 0
+                self.pathBusy = false
+                if self.pathAgain { self.loadPaths() }
+                return
+            }
+            self.pathTries += 1
+            guard self.pathTries <= 5 else {        // the next page that disagrees starts over
+                self.pathTries = 0
+                self.pathBusy = false
+                return
+            }
+            try? await Task.sleep(nanoseconds: UInt64(250_000_000) << UInt64(self.pathTries))
+            guard g == self.gen else { return }
+            self.pathBusy = false
+            self.loadPaths()
         }
+    }
+
+    /// The newest list is always taken: loaded rows win over it, and being a few images off beats blank
+    /// tiles. (It had to start with the first loaded row: one new gen at the top of the album and no list
+    /// was ever accepted again.) false = its length does not match the pages yet, ask again soon.
+    private func takePaths(_ got: [String]) -> Bool {
+        if got.isEmpty || !sparse { return true }        // this view has no such list
+        if got != thumbPaths {                           // else the saved list was right: nothing to redraw
+            if let k = snapKey { PathSnapshots.save(k, got) }
+            thumbPaths = got
+            pathsVersion &+= 1
+        }
+        return got.count == rows.count + skip.count
     }
 
     private func dropPaths() {
@@ -160,10 +191,10 @@ final class GridModel: ObservableObject {
         var st = max(serverTotal, 0)
         if r.count < per && sa + r.count < st { st = sa + r.count }  // the list ends here, whatever the total said
         // the server's list changed since the path list was read (length, or this page starts with a
-        // different image): forget it and ask again, rather than show a thumbnail in the wrong tile
+        // different image): ask again. The old list stays until the new one is here, a few images off at
+        // most; dropping it blanked every tile whose page was not loaded (a re-sort still drops it, #84)
         if !thumbPaths.isEmpty,
            thumbPaths.count != st || (r.first.map { sa < thumbPaths.count && thumbPaths[sa] != $0.p } ?? false) {
-            dropPaths()
             loadPaths()
         }
         let t = max(0, st - skip.filter { $0 < st }.count)
@@ -277,6 +308,8 @@ final class GridModel: ObservableObject {
         // until page 0 of the new order landed. Drop it now.
         dropPaths()
         pathTries = 0
+        pathBusy = false
+        pathAgain = false
         loading = true      // set now: a near-end scroll before the Task starts would append page 0 again (#6)
         Task { await firstPage() }
     }
@@ -303,9 +336,9 @@ final class GridModel: ObservableObject {
             let (r, t) = try await pg0.value
             guard g == gen else { return }
             failures = 0
-            // the saved list still matches the server (same length, same first image): keep it, the
-            // fresh one below only redraws if something moved
-            let keepSnap = previewing && thumbPaths.count == t && thumbPaths.first == r.first?.p
+            // keep the saved list of this same view until the fresh one below is here. It used to go when
+            // one image was added or rated since, which blanked the screen again right after opening
+            let keepSnap = previewing
             previewing = false
             total = t
             sparse = allowSparse && r.count == Self.per && t > r.count

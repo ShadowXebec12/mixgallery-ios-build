@@ -410,9 +410,11 @@ final class ImageLoader {
     private var high: [String] = []          // wanted by a visible cell, newest last (served first)
     private var low: [String] = []           // look-ahead, nearest first
     private var inFlight = Set<String>()
-    private var batches = 0
-    private var lookBatches = 0              // of `batches`: look-ahead only (never more than 2)
-    private let maxBatches = 4
+    /// What a batch is for. Each kind has its own slots, so one never waits behind another.
+    private enum Slot { case high, landing, look }
+    private var landing: [String] = []       // tiles of the screen a fling is going to stop on
+    private var busy: [Slot: Int] = [:]      // batches under way
+    private let slots: [Slot: Int] = [.high: 4, .landing: 2, .look: 2]
     private var flinging = false
     private var flingUntil: CFTimeInterval = 0
     /// Phone-disk reads of visible tiles (stale ones are skipped when their turn comes).
@@ -460,11 +462,15 @@ final class ImageLoader {
     /// on diskQ: the phone's copy of a visible tile's thumb, else it goes to the server queue.
     private func fromDisk(_ path: String) {
         // the tile scrolled away before its turn (fast fling): skip it, nobody is waiting
-        let wanted = q.sync { !(self.waiters[path]?.isEmpty ?? true) }
-        if !wanted {
-            q.async { self.inFlight.remove(path) }
-            return
+        // Checked and taken off `inFlight` in one step: as two steps, a tile asking for the same thumb in
+        // between saw "already loading", nothing loaded it, and the tile stayed blank. Every page of rows
+        // that landed re-asked for the tiles still loading, so this hit while scrolling big albums.
+        let wanted: Bool = q.sync {
+            let w = !(self.waiters[path]?.isEmpty ?? true)
+            if !w { self.inFlight.remove(path) }
+            return w
         }
+        if !wanted { return }
         if let d = try? Data(contentsOf: diskURL(path)), let img = Self.decode(d) {
             finish(path, img)
             return
@@ -530,31 +536,45 @@ final class ImageLoader {
         }
     }
 
+    /// The finger just let go: these tiles are where the grid will stop. They load during the fling (the
+    /// only server thumbs that do), so they are there when it lands. Replaces the previous landing.
+    func setLanding(_ paths: [String]) {
+        q.async {
+            self.landing = paths
+            self.pump()
+        }
+    }
+
+    /// on q
+    private func hasSlot(_ slot: Slot) -> Bool { (busy[slot] ?? 0) < (slots[slot] ?? 0) }
+
     /// on q
     private func pump() {
+        while hasSlot(.landing), !landing.isEmpty {
+            let take = Array(landing.prefix(batchSize))
+            landing.removeFirst(take.count)
+            let need = take.filter { !inFlight.contains($0) && mem.object(forKey: thumbKey($0)) == nil }
+            if need.isEmpty { continue }
+            startBatch(need, .landing)
+        }
         // tiles on screen: up to 4 batches of their own. Look-ahead: at most 2 more, and never while
         // flinging. Look-ahead used to share the 4 slots, so where you stopped could wait behind it.
-        while !flinging, batches - lookBatches < maxBatches, !high.isEmpty {
+        while !flinging, hasSlot(.high), !high.isEmpty {
             var take: [String] = []
             while take.count < batchSize, let p = high.popLast() {
                 if !inFlight.contains(p) && !take.contains(p) { take.append(p) }
             }
             if take.isEmpty { break }
-            take.forEach { inFlight.insert($0) }
-            batches += 1
-            startBatch(take, look: false)
+            startBatch(take, .high)
         }
-        while !flinging, lookBatches < 2, high.isEmpty, !low.isEmpty {
+        while !flinging, hasSlot(.look), high.isEmpty, !low.isEmpty {
             var take: [String] = []
             while take.count < batchSize, !low.isEmpty {
                 let p = low.removeFirst()
                 if !inFlight.contains(p) && !take.contains(p) && mem.object(forKey: thumbKey(p)) == nil { take.append(p) }
             }
             if take.isEmpty { break }
-            take.forEach { inFlight.insert($0) }
-            batches += 1
-            lookBatches += 1
-            startBatch(take, look: true)
+            startBatch(take, .look)
         }
     }
 
@@ -568,12 +588,18 @@ final class ImageLoader {
         }
     }
 
-    private func batchDone(_ look: Bool) {
+    private func batchDone(_ slot: Slot) {
         q.async {
-            self.batches -= 1
-            if look { self.lookBatches -= 1 }
+            self.busy[slot, default: 1] -= 1
             self.pump()
         }
+    }
+
+    /// Tiles on screen (and where a fling lands) are decoded before look-ahead ones.
+    private func decodeSoon(_ slot: Slot, _ work: @escaping () -> Void) {
+        let op = BlockOperation(block: work)
+        op.queuePriority = slot == .look ? .low : .high
+        decodeQ.addOperation(op)
     }
 
     /// Paths of one batch that were not on disk (filled from several decode threads).
@@ -586,13 +612,16 @@ final class ImageLoader {
 
     /// Thumbs already on the phone are read and decoded side by side (they used to go one after the
     /// other inside one operation: the 30th tile of a cached screen waited for the 29 before it).
-    private func startBatch(_ paths: [String], look: Bool) {
+    /// on q
+    private func startBatch(_ paths: [String], _ slot: Slot) {
+        paths.forEach { inFlight.insert($0) }
+        busy[slot, default: 0] += 1
         let off = batchOff
         let missing = Missing()
         let group = DispatchGroup()
         for p in paths {
             group.enter()
-            decodeQ.addOperation {
+            decodeSoon(slot) {
                 if let d = try? Data(contentsOf: self.diskURL(p)), let img = Self.decode(d) { self.finish(p, img) }
                 else { missing.add(p) }
                 group.leave()
@@ -600,14 +629,14 @@ final class ImageLoader {
         }
         group.notify(queue: q) {
             let need = paths.filter { missing.has($0) }
-            if need.isEmpty { self.batches -= 1; if look { self.lookBatches -= 1 }; self.pump(); return }
-            if off { self.fetchSingles(need, look: look) } else { self.fetchBatch(need, look: look) }
+            if need.isEmpty { self.batchDone(slot); return }
+            if off { self.fetchSingles(need, slot) } else { self.fetchBatch(need, slot) }
         }
     }
 
     /// Holds its batch slot until every single request is back. It used to free the slot at once, so a
     /// slow or failing server got 30 more requests per freed slot piled on top.
-    private func fetchSingles(_ paths: [String], look: Bool) {
+    private func fetchSingles(_ paths: [String], _ slot: Slot) {
         let group = DispatchGroup()
         for p in paths {
             guard let u = API.url("/thumb", ["p": p]) else { finish(p, nil); continue }
@@ -617,38 +646,45 @@ final class ImageLoader {
                 group.leave()
             }
         }
-        group.notify(queue: q) {
-            self.batches -= 1
-            if look { self.lookBatches -= 1 }
-            self.pump()
+        group.notify(queue: q) { self.batchDone(slot) }
+    }
+
+    /// After a failed batch: one request per thumb, only for tiles still on screen. The rest are let go
+    /// (they are asked for again when you scroll there), so dead requests never hold up the screen.
+    private func fetchWanted(_ paths: [String], _ slot: Slot) {
+        q.async {
+            let want = paths.filter { !(self.waiters[$0]?.isEmpty ?? true) }
+            let keep = Set(want)
+            paths.forEach { if !keep.contains($0) { self.inFlight.remove($0) } }
+            self.fetchSingles(want, slot)
         }
     }
 
-    private func fetchBatch(_ paths: [String], look: Bool) {
+    private func fetchBatch(_ paths: [String], _ slot: Slot) {
         guard let u = API.url("/thumbs"), let body = try? JSONSerialization.data(withJSONObject: ["p": paths]) else {
             paths.forEach { finish($0, nil) }
-            batchDone(look)
+            batchDone(slot)
             return
         }
         var req = URLRequest(url: u)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
-        req.timeoutInterval = 90      // 30 cold thumbs (past the prewarmed pages) can take longer than 30 s
+        req.timeoutInterval = 20      // was 90: a stalled batch held its slot and kept its tiles blank that long
         session.dataTask(with: req) { data, resp, _ in
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if code == 404 || code == 405 || code == 501 {
                 self.q.async { self.batchOff = true }
-                self.fetchSingles(paths, look: look)
+                self.fetchWanted(paths, slot)
                 return
             }
             guard code == 200, let data = data else {
                 // a timed-out / failed batch used to leave all 30 thumbs blank for good
                 // (filmstrip "stops showing thumbs", #74 item 16): load them one by one instead
-                self.fetchSingles(paths, look: look)
+                self.fetchWanted(paths, slot)
                 return
             }
-            self.batchDone(look)     // free the slot now; decoding runs in parallel below
+            self.batchDone(slot)     // free the slot now; decoding runs in parallel below
             var off = data.startIndex
             for p in paths {
                 guard off + 4 <= data.endIndex else { self.finish(p, nil); continue }
@@ -658,7 +694,7 @@ final class ImageLoader {
                 let chunk = data.subdata(in: off..<off + n)
                 off += n
                 let file = self.diskURL(p)
-                self.decodeQ.addOperation {
+                self.decodeSoon(slot) {
                     try? chunk.write(to: file)
                     self.finish(p, Self.decode(chunk))
                 }
