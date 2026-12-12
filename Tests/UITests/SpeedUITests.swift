@@ -243,4 +243,50 @@ final class SpeedUITests: XCTestCase {
         XCTAssertEqual((sent.first?["paths"] as? [String])?.count, 1, "exactly the long-pressed image: \(sent)")
         if toast.exists { XCTAssertFalse(toast.label.contains("Nothing selected"), "toast: \(toast.label)") }
     }
+
+    /// Opens the 30k Unlabeled album that loses an image every 2 s while you scroll.
+    private func openDriftAlbum(thumbfail: Int) {
+        setDelay(thumbs: 0.15, page: 0.8, page0: 0.4)
+        _ = mock("/_set?drift=2&thumbfail=\(thumbfail)")
+        launch(["columns=4"])
+        let tab = app.buttons["tab-" + "Unlabeled"]
+        need(tab, "Unlabeled tab")
+        tab.tap()
+        let album = app.staticTexts["Drift riz"]
+        need(album, "Drift riz album card")
+        album.tap()
+        need(grid.cells.firstMatch, "grid cells")
+    }
+
+    /// `rounds` x (4 fast flings, stop, time until every tile on screen has its thumb).
+    private func flingRounds(_ name: String, rounds: Int, flings: Int = 4) {
+        var times: [Double] = [], stuck = 0
+        for round in 1...rounds {
+            for _ in 0..<flings { if round % 4 == 0 { grid.swipeDown(velocity: .fast) } else { grid.swipeUp(velocity: .fast) } }
+            var last = "", same = 0
+            for _ in 0..<60 {
+                let top = visibleCells().first.map { "\($0.0.minY)" } ?? ""
+                if top == last { same += 1; if same >= 3 { break } } else { same = 0; last = top }
+                usleep(50_000)
+            }
+            let (t, d, a) = secondsUntilThumbs(timeout: 6)
+            if t < 0 { stuck += 1; shot(name + " blank tiles round \(round)") } else { times.append(t) }
+            print("SPEED \(name) round \(round): \(t) s (\(d)/\(a))")
+        }
+        times.sort()
+        print("SPEED \(name): \(stuck) of \(rounds) stops kept blank tiles; median \(times.isEmpty ? -1 : times[times.count / 2]) s, worst \(times.last ?? -1) s")
+        XCTAssertEqual(stuck, 0, "\(name): \(stuck) stops still had blank tiles after 6 s")
+    }
+
+    /// Big Unlabeled album that changes while scrolling: no stop may keep blank tiles.
+    func testS5_UnlabeledDriftNoBlanks() {
+        openDriftAlbum(thumbfail: 0)
+        flingRounds("s5 drift", rounds: 16)
+    }
+
+    /// Some thumbs fail the first time: their tiles must fill in by themselves.
+    func testS6_FailedThumbsFillIn() {
+        openDriftAlbum(thumbfail: 1)
+        flingRounds("s6 failed thumbs", rounds: 8, flings: 2)
+    }
 }

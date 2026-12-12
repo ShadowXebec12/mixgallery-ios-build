@@ -61,7 +61,10 @@ PAGEHITS = {}         # "route|name|page" -> times requested (catches a page fet
 LASTPOSE = {}         # query of the latest /pose request (checks what the grid asked for)
 APPDATA = {}          # (app, kind) -> {updatedAt, data}
 # speed tests: latency like the real server over Wi-Fi (set by /_set, cleared by /_reset)
-DELAY = {"thumbs": 0.0, "page": 0.0, "page0": 0.0, "fail502": 0.0}   # fail502: next N /label_batch apply, then 502
+DELAY = {"thumbs": 0.0, "page": 0.0, "page0": 0.0, "fail502": 0.0,
+         "drift": 0.0, "thumbfail": 0.0}   # drift: Unlabeled "Drift riz" (30k) loses an image every N s; thumbfail: some thumbs fail once
+DRIFT = {"t0": 0.0, "n": 30000}
+THUMBFAILED = set()   # fail502: next N /label_batch apply, then 502
 POSEQ = []            # #87: every /pose page query (page 0 too)
 THUMBHITS = [0]       # thumbnails served (POST /thumbs paths + GET /thumb)
 LASTXALBUM = {}       # query of the latest /xalbum page request
@@ -280,6 +283,9 @@ class H(BaseHTTPRequestHandler):
             with LOCK:
                 return self._send(200, LASTPOSE)
         if route == "/_set":
+            if "drift" in q:
+                DRIFT["t0"] = time.time()
+            THUMBFAILED.clear()
             for k in DELAY:
                 if k in q:
                     DELAY[k] = float(q[k][0])
@@ -384,8 +390,11 @@ class H(BaseHTTPRequestHandler):
             with LOCK:
                 return self._send(200, COMBOS)
         if route == "/xalbums":
-            return self._send(200, [{"pose": "mock unlabeled", "count": len(XALB), "sample": XALB[0]["p"],
-                                     "tab": "api", "sub": "Best riz"}])
+            cards = [{"pose": "mock unlabeled", "count": len(XALB), "sample": XALB[0]["p"], "tab": "api", "sub": "Best riz"}]
+            if DELAY["drift"]:
+                cards.append({"pose": "mock drift", "count": DRIFT["n"], "sample": "/mock/dri/dri00000.png",
+                              "tab": "api", "sub": "Drift riz"})
+            return self._send(200, cards)
         if route == "/xtags":
             with LOCK:
                 LOG.append({"method": "GET", "path": "/xtags", "query": q, "json": None, "bytes": 0})
@@ -397,6 +406,21 @@ class H(BaseHTTPRequestHandler):
                     ccnt[c] = ccnt.get(c, 0) + 1
             return self._send(200, {"tags": [{"tag": t, "count": c} for t, c in sorted(cnt.items())],
                                     "chars": [{"char": c, "count": n} for c, n in sorted(ccnt.items())]})
+        if route == "/xalbum" and q.get("name", [""])[0] == "mock drift":
+            # a big album that changes while you scroll (new gens, ratings from elsewhere)
+            gone = int((time.time() - DRIFT["t0"]) / DELAY["drift"]) if DELAY["drift"] else 0
+            ids = range(gone, DRIFT["n"])
+            path = "/mock/dri/dri%05d.png"
+            page = int(q.get("page", ["0"])[0] or 0)
+            per = int(q.get("per", ["200"])[0] or 200)
+            d = DELAY["page0"] if page == 0 else DELAY["page"]
+            if d:
+                time.sleep(d)
+            if q.get("paths"):
+                return self._send(200, {"total": len(ids), "paths": [path % i for i in ids]})
+            rows = [{"p": path % i, "n": "dri%05d.png" % i, "s": str(i), "h": "hashdri%05d" % i, "d": 1760000000 + i,
+                     "stars": 0, "labels": ["cowgirl"], "wd": 1} for i in ids[page * per:(page + 1) * per]]
+            return self._send(200, {"pose": "mock drift", "total": len(ids), "page": page, "per": per, "rows": rows})
         if route == "/xalbum":
             tag = q.get("tag", [""])[0]
             chars = [c for c in q.get("char", []) if c]
@@ -802,6 +826,9 @@ class H(BaseHTTPRequestHandler):
                     i = 0
                 w, h = (180, 120) if i % 5 == 0 else (120, 180)
                 img = png(w, h, (i % 36) / 36.0)
+                if DELAY["thumbfail"] and zlib.crc32(p.encode()) % 12 == 0 and p not in THUMBFAILED:
+                    THUMBFAILED.add(p)      # fails once, fine from then on
+                    img = b""
                 out += struct.pack(">I", len(img)) + img
             return self._send(200, bytes(out), "application/octet-stream")
         b = body if isinstance(body, dict) else {}
