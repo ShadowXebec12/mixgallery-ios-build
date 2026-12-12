@@ -13,9 +13,10 @@ final class SpeedUITests: XCTestCase {
 
     // MARK: helpers
 
-    private func launch(_ sets: [String] = [], reset: Bool = true) {
+    private func launch(_ sets: [String] = [], reset: Bool = true, probe: Bool = false) {
         app = XCUIApplication()
         var args = ["-uiTestNoSync"]
+        if probe { args.append("-uiTestScrollProbe") }
         if reset { args.insert("-uiTestReset", at: 0) }
         for s in ["server=" + server, "sendToPC=false", "viewerAutoHideSecs=0"] + sets {
             args += ["-uiTestSet", s]
@@ -245,10 +246,10 @@ final class SpeedUITests: XCTestCase {
     }
 
     /// Opens the 30k Unlabeled album that loses an image every 2 s while you scroll.
-    private func openDriftAlbum(thumbfail: Int) {
-        setDelay(thumbs: 0.15, page: 0.8, page0: 0.4)
+    private func openDriftAlbum(thumbfail: Int, thumbs: Double = 0.15, probe: Bool = false) {
+        setDelay(thumbs: thumbs, page: 0.8, page0: 0.4)
         _ = mock("/_set?drift=2&thumbfail=\(thumbfail)")
-        launch(["columns=4"])
+        launch(["columns=4"], probe: probe)
         let tab = app.buttons["tab-" + "Unlabeled"]
         need(tab, "Unlabeled tab")
         tab.tap()
@@ -289,4 +290,18 @@ final class SpeedUITests: XCTestCase {
         openDriftAlbum(thumbfail: 1)
         flingRounds("s6 failed thumbs", rounds: 8, flings: 2)
     }
+
+    /// The app scrolls its own grid without a pause (ScrollProbe) and counts blank tiles per frame.
+    private func runProbe(_ name: String, thumbs: Double) {
+        openDriftAlbum(thumbfail: 0, thumbs: thumbs, probe: true)
+        let done = NSPredicate(format: "label BEGINSWITH 'probe done'")
+        let r = XCTWaiter().wait(for: [expectation(for: done, evaluatedWith: grid)], timeout: 180)
+        for part in grid.label.components(separatedBy: " | ") { print("SPEED \(name) \(part)") }
+        XCTAssertEqual(r, .completed, "the scroll probe never finished")
+        XCTAssertFalse(grid.label.contains("STILL BLANK"), grid.label)
+    }
+
+    func testS7_NonstopScroll() { runProbe("s7 server 0.3 s:", thumbs: 0.3) }
+
+    func testS8_NonstopScrollSlowServer() { runProbe("s8 server 1.2 s:", thumbs: 1.2) }
 }

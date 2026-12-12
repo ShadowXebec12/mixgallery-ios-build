@@ -52,6 +52,7 @@ jobs:
           ONLY=""
           case "$MSG" in *"[uitest84]"*) ONLY="-only-testing:MixGalleryUITests/Issue84UITests" ;; esac
           case "$MSG" in *"[uitestspeed]"*) ONLY="-only-testing:MixGalleryUITests/SpeedUITests" ;; esac
+          case "$MSG" in *"[uitestprobe]"*) ONLY="-only-testing:MixGalleryUITests/SpeedUITests/testS7_NonstopScroll -only-testing:MixGalleryUITests/SpeedUITests/testS8_NonstopScrollSlowServer" ;; esac
           case "$MSG" in *"[uitest87]"*) ONLY="-only-testing:MixGalleryUITests/Issue87UITests" ;; esac
           case "$MSG" in *"[uitest87stress]"*) ONLY="-only-testing:MixGalleryUITests/Issue87UITests/test87n_CollapseStress" ;; esac
           case "$MSG" in *"[uitest89]"*) ONLY="-only-testing:MixGalleryUITests/Issue89UITests -only-testing:MixGalleryUITests/Issue87UITests/test87m_ViewSelected -only-testing:MixGalleryUITests/Issue84UITests/test84a_FiltersInViewFirstAndHideHere" ;; esac

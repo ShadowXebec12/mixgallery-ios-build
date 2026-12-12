@@ -553,6 +553,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
 
     private var cv: UICollectionView!
     private let layout = UICollectionViewFlowLayout()
+    private var probe: ScrollProbe?
     private var lastWidth: CGFloat = 0
     private var lastRatings = -1
     private let gap: CGFloat = 2
@@ -563,6 +564,7 @@ final class GridVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         layout.minimumInteritemSpacing = gap
         layout.minimumLineSpacing = gap
         cv = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
+        if ScrollProbe.on { probe = ScrollProbe(cv) }      // simulator speed test only
         cv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         cv.backgroundColor = .black
         cv.alwaysBounceVertical = true
