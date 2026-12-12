@@ -565,6 +565,12 @@ final class ImageLoader {
                 if !inFlight.contains(p) && !take.contains(p) { take.append(p) }
             }
             if take.isEmpty { break }
+            // Fill the batch up with the next rows: while scrolling there is always a tile waiting, so
+            // look-ahead never got a turn and every new row waited a full round trip to the server.
+            while take.count < batchSize, !low.isEmpty {
+                let p = low.removeFirst()
+                if !inFlight.contains(p) && !take.contains(p) && mem.object(forKey: thumbKey(p)) == nil { take.append(p) }
+            }
             startBatch(take, .high)
         }
         while !flinging, hasSlot(.look), high.isEmpty, !low.isEmpty {
